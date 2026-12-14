@@ -104,10 +104,13 @@ fn restore_validates_before_mutating_and_only_replaces_the_encrypted_destination
     assert!(target.restore_with_rollback(&source, |_| Err("unrecognized schema".into())).is_err());
     assert_eq!(fs::read(&target_path).unwrap(), before);
     assert!(!dir.path().join("backups").exists());
-    let rollback = target.restore_with_rollback(&source, |data| {
+    target.last_snapshot = Some(std::time::Instant::now());
+    let outcome = target.restore_with_rollback(&source, |data| {
         assert_eq!(data, b"restored payload");
         Ok(())
     }).unwrap();
+    let rollback = outcome.snapshot.unwrap();
+    assert!(!outcome.cleanup_incomplete);
     assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
     assert_eq!(&*Vault::open(&rollback).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"old");
     assert_eq!(&*Vault::open(&target_path).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"restored payload");
@@ -127,7 +130,7 @@ fn managed_snapshots_are_throttled_and_do_not_remove_unmanaged_files() {
     for i in 0..11 {
         target.last_snapshot = None; // Advance the synthetic interval without sleeping.
         let outcome = target.save_with_snapshots(&[i]).unwrap();
-        assert!(outcome.retention_met);
+        assert!(!outcome.cleanup_incomplete);
         assert!(outcome.snapshot.unwrap().exists());
     }
     assert!(manual.exists());

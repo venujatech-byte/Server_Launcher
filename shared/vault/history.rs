@@ -8,7 +8,8 @@ const KEEP: usize = 10;
 /// A cleanup failure does not mean the vault save failed.
 pub struct SnapshotSave {
     pub snapshot: Option<PathBuf>,
-    pub retention_met: bool,
+    /// True when rotation was attempted and could not keep the configured limit.
+    pub cleanup_incomplete: bool,
 }
 
 impl UnlockedVault {
@@ -29,8 +30,12 @@ impl UnlockedVault {
     pub fn save_with_snapshots(&mut self, data: &[u8]) -> Result<SnapshotSave> {
         if self.last_snapshot.is_some_and(|at| at.elapsed() < EVERY) {
             self.save(data)?;
-            return Ok(SnapshotSave { snapshot: None, retention_met: true });
+            return Ok(SnapshotSave { snapshot: None, cleanup_incomplete: false });
         }
+        self.save_snapshotted(data)
+    }
+
+    pub(super) fn save_snapshotted(&mut self, data: &[u8]) -> Result<SnapshotSave> {
         // Several vaults can share a folder; match this vault's name and its DEK.
         let name = self.vault.path.file_name().ok_or(INVALID)?;
         let name_hash = Sha256::digest(name.as_encoded_bytes());
@@ -38,8 +43,8 @@ impl UnlockedVault {
         let path = self.backup_path(&prefix)?;
         self.save_inner(data, Some(&path))?;
         self.last_snapshot = Some(Instant::now());
-        let retention_met = self.trim_snapshots(&prefix, &path).is_ok();
-        Ok(SnapshotSave { snapshot: Some(path), retention_met })
+        let cleanup_incomplete = self.trim_snapshots(&prefix, &path).is_err();
+        Ok(SnapshotSave { snapshot: Some(path), cleanup_incomplete })
     }
 
     fn trim_snapshots(&self, prefix: &str, current: &Path) -> std::io::Result<()> {

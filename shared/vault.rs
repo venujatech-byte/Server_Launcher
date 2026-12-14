@@ -227,10 +227,10 @@ impl UnlockedVault {
         &mut self,
         source: &UnlockedVault,
         validate: impl FnOnce(&[u8]) -> Result<()>,
-    ) -> Result<PathBuf> {
+    ) -> Result<SnapshotSave> {
         let data = source.read()?;
         validate(&data)?;
-        self.replace_with_rollback(&data)
+        self.save_snapshotted(&data)
     }
 
     fn save_inner(&mut self, data: &[u8], rollback: Option<&Path>) -> Result<()> {

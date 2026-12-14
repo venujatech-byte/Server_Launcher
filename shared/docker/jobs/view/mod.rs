@@ -4,6 +4,7 @@ mod details;
 mod list;
 mod output;
 mod reconcile;
+mod tab_overview;
 mod tab_steps;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,13 @@ enum Filter {
     Unknown,
 }
 
+#[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+enum DetailTab {
+    #[default]
+    Overview,
+    Logs,
+}
+
 #[derive(Default)]
 struct Check {
     epoch: u64,
@@ -46,6 +54,7 @@ pub struct JobsView {
     epoch: u64,
     checks: HashMap<u64, Check>,
     check_revision: Option<u64>,
+    detail_tab: Option<(u64, DetailTab)>,
     raw_output: bool,
     output_report: Option<output::OutputReport>,
     errors_only: bool,

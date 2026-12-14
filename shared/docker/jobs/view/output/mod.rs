@@ -55,38 +55,53 @@ impl JobsView {
     pub(super) fn output(&mut self, ui: &mut Ui, text: &str, job: &JobSnapshot) {
         let build = job.operation == "build";
         let p = page::theme(ui);
-        let mut controls = |ui: &mut Ui| {
+        let has_output = !text.trim().is_empty();
+        ui.horizontal(|ui| {
+            ui.strong("Output");
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
                 |ui| {
+                    if page::action_clicked(
+                        ui,
+                        has_output,
+                        page::focus_button(egui::Button::new(format!("{}  Save log", lucide::DOWNLOAD))),
+                        "No job output is available to save.",
+                    ) {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_file_name("docker-job.log")
+                            .save_file()
+                        {
+                            use std::io::Write;
+                            self.save_error = std::fs::File::create_new(path)
+                                .and_then(|mut file| file.write_all(text.as_bytes()))
+                                .err()
+                                .map(|error| (job.id, format!("Could not save log: {error}")));
+                        }
+                    }
                     let copy = egui::Button::new(format!("{}  Copy", lucide::COPY))
                         .fill(p.bg_button)
                         .stroke(egui::Stroke::NONE)
                         .rounding(100.0);
                     if ui
-                        .add_enabled(!text.trim().is_empty(), page::focus_button(copy))
+                        .add_enabled(has_output, page::focus_button(copy))
                         .on_hover_text("Copy full job output")
                         .on_disabled_hover_text("No output is available to copy.")
                         .clicked()
                     {
                         ui.ctx().copy_text(text.to_owned());
                     }
-                    segments(ui, &mut self.errors_only, "All", "Errors", p.danger);
-                    if build {
-                        segments(ui, &mut self.raw_output, "Steps", "Raw", p.text_muted);
-                    }
                 },
             );
-        };
-        if ui.available_width() >= 380.0 {
-            ui.horizontal(|ui| {
-                ui.strong("Output");
-                controls(ui);
-            });
-        } else {
-            ui.strong("Output");
-            controls(ui);
+        });
+        if let Some((_, error)) = self.save_error.as_ref().filter(|(id, _)| *id == job.id) {
+            ui.colored_label(p.danger, error);
         }
+        ui.horizontal_wrapped(|ui| {
+            if build {
+                segments(ui, &mut self.raw_output, "Steps", "Raw", p.text_muted);
+            }
+            segments(ui, &mut self.errors_only, "All", "Errors", p.danger);
+        });
         ui.add_space(3.0);
 
         if let Some(report) = &mut self.output_report {
@@ -110,7 +125,7 @@ fn segments(ui: &mut Ui, selected: &mut bool, first: &str, second: &str, second_
         .rounding(100.0)
         .inner_margin(2.0)
         .show(ui, |ui| {
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (value, label, color) in
                     [(false, first, p.text_muted), (true, second, second_color)]

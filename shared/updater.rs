@@ -111,19 +111,24 @@ fn fetch_legacy_release() -> Result<Manifest, String> {
     }
     let release: GitHubRelease = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("Invalid GitHub release response: {error}"))?;
+    legacy_manifest(release)
+}
+
+fn legacy_manifest(release: GitHubRelease) -> Result<Manifest, String> {
     let version = release
         .tag_name
         .strip_prefix('v')
         .ok_or("Release has no version tag")?
         .to_owned();
     let mut platforms = HashMap::new();
+    let mut legacy_zip = None;
     for asset in release.assets {
         let name = asset.name.to_ascii_lowercase();
         let key = if name.contains("x64") && name.ends_with("-setup.exe") {
             "windows-x64-exe"
         } else if name.contains("x64") && name.ends_with(".msi") {
             "windows-x64-msi"
-        } else if name == "server_launcher-windows-x86_64.zip" {
+        } else if matches!(name.as_str(), "server_launcher-windows-x86_64.zip" | "server_launcher-windows-x86_64-update.zip") {
             "windows-x64-zip"
         } else if name.contains("amd64") && name.ends_with(".deb") {
             "linux-x64-deb"
@@ -139,18 +144,24 @@ fn fetch_legacy_release() -> Result<Manifest, String> {
             .as_deref()
             .and_then(|value| value.strip_prefix("sha256:"))
         {
-            let previous = platforms.insert(
-                key.to_owned(),
-                Asset {
-                    url: asset.browser_download_url,
-                    sha256: digest.to_owned(),
-                    size: asset.size,
-                },
-            );
+            let asset = Asset {
+                url: asset.browser_download_url,
+                sha256: digest.to_owned(),
+                size: asset.size,
+            };
+            // Full archives may contain installer extras that are rejected by update staging.
+            let previous = if name == "server_launcher-windows-x86_64.zip" {
+                legacy_zip.replace(asset)
+            } else {
+                platforms.insert(key.to_owned(), asset)
+            };
             if previous.is_some() {
                 return Err(format!("GitHub lists multiple packages for {key}"));
             }
         }
+    }
+    if let Some(asset) = legacy_zip {
+        platforms.entry("windows-x64-zip".to_owned()).or_insert(asset);
     }
     Ok(Manifest { version, platforms })
 }
@@ -746,5 +757,26 @@ mod tests {
             "linux-x64-deb"
         );
         assert!(linux_package("ID=arch\n").is_none());
+    }
+}
+
+#[cfg(test)]
+mod legacy_release_tests {
+    use super::{legacy_manifest, GitHubAsset, GitHubRelease};
+
+    #[test]
+    fn prefers_the_staging_compatible_archive_in_either_order() {
+        let api_asset = |suffix: &str| GitHubAsset {
+            name: format!("server_launcher-windows-x86_64{suffix}.zip"),
+            browser_download_url: suffix.to_owned(),
+            digest: Some(format!("sha256:{}", "a".repeat(64))),
+            size: 1,
+        };
+        for assets in [vec![api_asset(""), api_asset("-update")], vec![api_asset("-update"), api_asset("")]] {
+            let manifest = legacy_manifest(GitHubRelease { tag_name: "v0.1.0".into(), assets }).unwrap();
+            assert_eq!(manifest.platforms["windows-x64-zip"].url, "-update");
+        }
+        let manifest = legacy_manifest(GitHubRelease { tag_name: "v0.1.0".into(), assets: vec![api_asset("")] }).unwrap();
+        assert_eq!(manifest.platforms["windows-x64-zip"].url, "");
     }
 }

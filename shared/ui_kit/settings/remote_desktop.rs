@@ -8,21 +8,25 @@ impl LauncherApp {
         let mut remove_pin = None;
         settings_card(ui, palette,
             |ui| {
-                ui.label(RichText::new(format!("{} Remote desktop viewer", SettingsTab::RemoteDesktop.icon())).size(13.0).strong().color(palette.text_primary));
-                ui.add_space(4.0);
-                ui.checkbox(&mut self.remote_desktop_settings.show_live_fps, "Show remote update rates by default");
-                ui.label(RichText::new("Shows received update batches and texture uploads per second in viewer windows.").size(10.5).color(palette.text_muted));
+                panel_title(ui, palette, &format!("{} Remote desktop viewer", SettingsTab::RemoteDesktop.icon()));
+                setting_row(
+                    ui, palette, "Show remote update rates by default",
+                    "Shows received update batches and texture uploads per second in viewer windows.",
+                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.show_live_fps, label); },
+                );
                 setting_row(ui, palette, "Share images by default over RDP",
                     "Applies when clipboard sync is enabled. Per-session overrides still apply; SSH clipboard bridges stay opt-in.",
                     |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.clipboard_images, label); });
-                ui.checkbox(&mut self.remote_desktop_settings.host_key_enabled, "Use Right Ctrl host key (Linux/X11)");
-                ui.label(RichText::new("Right Ctrl + F fullscreen, + S screenshot, + R recording, + D disconnect, + K send keys.").size(10.5).color(palette.text_muted));
+                setting_row(
+                    ui, palette, "Use Right Ctrl host key (Linux/X11)",
+                    "Right Ctrl + F fullscreen, + S screenshot, + R recording, + D disconnect, + K send keys.",
+                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.host_key_enabled, label); },
+                );
                 #[cfg(windows)]
                 if WINDOWS_EDITION {
                     ui.checkbox(&mut self.remote_desktop_settings.send_windows_system_keys, "Send Windows system keys to remote session");
                     let key = &mut self.remote_desktop_settings.windows_capture_release_function_key;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Release capture with Ctrl+Alt+Shift");
+                    panel_control(ui, palette, "Release capture with Ctrl+Alt+Shift", None, |ui| {
                         egui::ComboBox::from_id_salt("windows_capture_release")
                             .selected_text(format!("F{}", (*key).clamp(10, 12)))
                             .show_ui(ui, |ui| {
@@ -35,9 +39,9 @@ impl LauncherApp {
             });
         settings_card(ui, palette,
             |ui| {
-                ui.label(RichText::new("New connection profiles").size(13.0).strong().color(palette.text_primary));
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("New RDP/VNC profile quality");
+                panel_title(ui, palette, "New connection profiles");
+                panel_help(ui, palette, "These apply only when creating new host protocol profiles.");
+                panel_control(ui, palette, "New RDP/VNC profile quality", None, |ui| {
                     egui::ComboBox::from_id_salt("remote_desktop_default_quality")
                         .selected_text(match self.remote_desktop_settings.default_quality {
                             crate::remote_desktop::profile::Quality::Auto => "Auto",
@@ -60,8 +64,7 @@ impl LauncherApp {
                             }
                         });
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("New RDP/VNC profile clipboard");
+                panel_control(ui, palette, "New RDP/VNC profile clipboard", None, |ui| {
                     egui::ComboBox::from_id_salt("remote_desktop_default_clipboard")
                         .selected_text(match self.remote_desktop_settings.default_clipboard {
                             crate::remote_desktop::profile::Clipboard::Both => "Both directions",
@@ -84,16 +87,13 @@ impl LauncherApp {
                             }
                         });
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Clipboard image size limit");
+                panel_control(ui, palette, "Clipboard image size limit", Some("Limits images sent or received through RDP clipboard sharing."), |ui| {
                     ui.add(egui::Slider::new(
                         &mut self.remote_desktop_settings.clipboard_image_limit_mb,
                         1..=64,
                     ).suffix(" MB"));
                 });
-                ui.label(RichText::new("Limits images sent or received through RDP clipboard sharing.").size(10.5).color(palette.text_muted));
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("New viewer scaling");
+                panel_control(ui, palette, "New viewer scaling", None, |ui| {
                     egui::ComboBox::from_id_salt("remote_desktop_default_scaling")
                         .selected_text(match self.remote_desktop_settings.default_scaling {
                             crate::remote_desktop::profile::Scaling::Fit => "Fit",
@@ -118,12 +118,11 @@ impl LauncherApp {
                     &mut self.remote_desktop_settings.default_auto_reconnect,
                     "Auto-reconnect new RDP/VNC profiles",
                 );
-                ui.label(RichText::new("These apply only when creating new host protocol profiles.").size(10.5).color(palette.text_muted));
             });
         settings_card(ui, palette,
             |ui| {
-                ui.label(RichText::new("Decoding and capture").size(13.0).strong().color(palette.text_primary));
-                ui.label(RichText::new("RDP H.264 decoder").size(12.0).strong().color(palette.text_primary));
+                panel_title(ui, palette, "RDP H.264 decoder");
+                panel_help(ui, palette, "Select an official Cisco OpenH264 library. The loader checks supported release hashes; the app does not bundle the decoder.");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose Cisco OpenH264 library…").clicked() {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
@@ -141,14 +140,15 @@ impl LauncherApp {
                         .map_or_else(|| "Not configured; RDP uses its other supported codecs.".to_owned(), |path| path.display().to_string()))
                         .size(10.5).monospace().color(palette.text_muted),
                 );
-                ui.label(RichText::new("Select an official Cisco OpenH264 library. The loader checks supported release hashes; the app does not bundle the decoder.").size(10.5).color(palette.text_muted));
+            });
+        settings_card(ui, palette,
+            |ui| {
+                panel_title(ui, palette, "Screenshots and recording");
                 ui.checkbox(
                     &mut self.remote_desktop_settings.copy_screenshots_to_clipboard,
                     "Copy screenshots to the clipboard by default",
                 );
-                ui.add_space(8.0);
-                ui.checkbox(&mut self.remote_desktop_settings.warn_unencrypted_vnc, "Warn before direct VNC connections to public or unknown hosts");
-                ui.label(RichText::new("Direct classic VNC does not encrypt screen updates or input. The warning offers an SSH tunnel before connecting.").size(10.5).color(palette.text_muted));
+
                 ui.add_space(8.0);
                 ui.label(RichText::new("Screenshot folder").size(12.0).strong().color(palette.text_primary));
                 ui.horizontal_wrapped(|ui| {
@@ -187,8 +187,7 @@ impl LauncherApp {
                         .map_or_else(|| "Default: Pictures/ServerLauncher".to_owned(), |path| path.display().to_string()))
                         .size(10.5).monospace().color(palette.text_muted),
                 );
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Recording frame rate").size(12.0).strong().color(palette.text_primary));
+                panel_control(ui, palette, "Recording frame rate", None, |ui| {
                     egui::ComboBox::from_id_salt("remote_recording_fps")
                         .selected_text(format!("{} FPS", self.remote_desktop_settings.recording_fps))
                         .show_ui(ui, |ui| {
@@ -201,8 +200,7 @@ impl LauncherApp {
                             }
                         });
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Recording format").size(12.0).strong().color(palette.text_primary));
+                panel_control(ui, palette, "Recording format", None, |ui| {
                     egui::ComboBox::from_id_salt("remote_recording_format")
                         .selected_text(match self.remote_desktop_settings.recording_format {
                             crate::config::RemoteRecordingFormat::Mp4 => "MP4 (H.264)",
@@ -258,7 +256,14 @@ impl LauncherApp {
             });
         settings_card(ui, palette,
             |ui| {
-                ui.label(RichText::new("Trusted RDP certificates").size(13.0).strong().color(palette.text_primary));
+                panel_title(ui, palette, "Connection protection");
+                setting_row(
+                    ui, palette, "Warn before direct VNC connections to public or unknown hosts",
+                    "Direct classic VNC does not encrypt screen updates or input. The warning offers an SSH tunnel before connecting.",
+                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.warn_unencrypted_vnc, label); },
+                );
+                ui.add_space(4.0);
+                panel_title(ui, palette, "Trusted RDP certificates");
                 match &saved_pins {
                     Ok(pins) if pins.is_empty() => {
                         ui.label(RichText::new("No saved certificate fingerprints.").size(10.5).color(palette.text_muted));

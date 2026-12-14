@@ -137,3 +137,5 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker guide](DOCKER.md), and [open verification](TODO.md).
 
 - **F-414:** Share the equivalent remote desktop tunnel backend only if platform behavior and SSH options are identical. The viewer and preview controls are excluded.
+- **F-326:** Apply the existing saved-host credential binding to Windows tunnel askpass without changing host trust policy or prompts.
+- **F-415:** Prefer the declared locked Poetry environment over an exported requirements file when appropriate, without changing UI, uv, or the manual Dockerfile route.

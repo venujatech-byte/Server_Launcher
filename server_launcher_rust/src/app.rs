@@ -3,6 +3,7 @@ mod workspace;
 #[path = "../../shared/app/servers.rs"]
 mod servers;
 mod listeners;
+#[path = "../../shared/app/server_detail.rs"]
 mod server_detail;
 mod scripts;
 mod commands;

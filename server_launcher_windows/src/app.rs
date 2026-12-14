@@ -3,6 +3,7 @@ mod commands;
 mod listeners;
 mod scripts;
 mod sensors;
+#[path = "../../shared/app/server_detail.rs"]
 mod server_detail;
 #[path = "../../shared/app/servers.rs"]
 mod servers;

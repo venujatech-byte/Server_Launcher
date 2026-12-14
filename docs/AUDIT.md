@@ -323,3 +323,4 @@ Use the native acceptance checklist above for each shared screen.
 
 - **F-614**: L/W `src/adb_view.rs:518/553` duplicate the device views and controls; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). Device enrollment and the Windows-only setup worker remain platform-local.
 - **F-615**: L/W `src/app/sensors/processes.rs:4/4` duplicate the process dialogs and actions; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). The Top Apps table remains platform-local.
+- **F-608**: L/W `src/app/server_detail.rs:1` duplicate the server detail panel; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.

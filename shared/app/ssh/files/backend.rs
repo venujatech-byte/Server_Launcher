@@ -1,5 +1,5 @@
 use super::{model, transfers, SshRemoteHost};
-use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_cancellable};
+use crate::remote::{build_ssh_command, shell_quote, ssh_file_transfer_output, ssh_probe_output_cancellable, TransferCapture, FILE_TRANSFERS};
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -46,14 +46,16 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
-    std::thread::spawn(move || {
-        let outcome = match job {
-            Job::Transfer(request) => transfers::run(&host, request, &tx, &ctx, &worker_cancel)
+    let rejection = matches!(&job, Job::Transfer(_) | Job::DesktopUploadTo(_, _) | Job::DesktopClipboardDownload(_, _))
+        .then(|| (tx.clone(), ctx.clone()));
+    let task = move |proof: Option<&TransferCapture>| {
+        let outcome = match (job, proof) {
+            (Job::Transfer(request), Some(proof)) => transfers::run(&host, request, &tx, &ctx, &worker_cancel, proof)
                 .map(|message| Outcome::Changed {
                     message,
                     moved: false,
                 }),
-            Job::DesktopUploadTo(paths, directory) => (|| {
+            (Job::DesktopUploadTo(paths, directory), Some(proof)) => (|| {
                 let mut host = host;
                 if let Some(reference) = &host.credential_ref {
                     host.password = crate::ssh_credentials::load(
@@ -67,13 +69,14 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                     &tx,
                     &ctx,
                     &worker_cancel,
+                    proof,
                 )
                 .map(|message| Outcome::Changed {
                     message,
                     moved: false,
                 })
             })(),
-            Job::DesktopClipboardDownload(paths, directory) => (|| {
+            (Job::DesktopClipboardDownload(paths, directory), Some(proof)) => (|| {
                 let mut host = host;
                 if let Some(reference) = &host.credential_ref {
                     host.password = crate::ssh_credentials::load(
@@ -87,17 +90,27 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                     &tx,
                     &ctx,
                     &worker_cancel,
+                    proof,
                 )
                 .map(|message| Outcome::Changed {
                     message,
                     moved: false,
                 })
             })(),
-            job => run(&host, job),
+            (job, None) => run(&host, job),
+            _ => Err("Unexpected SSH file transfer job.".into()),
         };
         let _ = tx.send(Event::Finished(outcome));
         ctx.request_repaint();
-    });
+    };
+    if let Some((tx, ctx)) = rejection {
+        if let Err(error) = FILE_TRANSFERS.start(move |proof| task(Some(proof))) {
+            let _ = tx.send(Event::Finished(Err(error.to_string())));
+            ctx.request_repaint();
+        }
+    } else {
+        std::thread::spawn(move || task(None));
+    }
     Worker {
         events: Arc::new(Mutex::new(rx)),
         cancel,
@@ -214,13 +227,28 @@ pub(super) fn execute_cancellable(
     timeout: u64,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<u8>, String> {
-    let output = ssh_probe_output_cancellable(
+    command_output(ssh_probe_output_cancellable(
         Some(host),
         build_ssh_command(host, command),
         Duration::from_secs(timeout),
         cancel,
-    )
-    .map_err(|error| error.to_string())?;
+    ))
+}
+
+pub(super) fn execute_transfer(
+    host: &SshRemoteHost,
+    command: &str,
+    timeout: u64,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    proof: &TransferCapture,
+) -> Result<Vec<u8>, String> {
+    command_output(ssh_file_transfer_output(
+        Some(host), build_ssh_command(host, command), Duration::from_secs(timeout), cancel, proof,
+    ))
+}
+
+fn command_output(output: std::io::Result<std::process::Output>) -> Result<Vec<u8>, String> {
+    let output = output.map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(output.stdout)
     } else {

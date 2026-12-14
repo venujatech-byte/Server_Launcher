@@ -20,12 +20,16 @@ pub(crate) use transport::{ssh_transport, ssh_transport_with_keepalives};
 
 pub(crate) use crate::ssh_credentials::ssh_policy_args;
 
+#[path = "../../shared/remote/ssh_transfer_drain.rs"]
+mod ssh_transfer_drain;
+pub(crate) use ssh_transfer_drain::{TransferCapture, FILE_TRANSFERS};
+
 #[path = "../../shared/remote/capture.rs"]
 mod capture;
 use capture::ssh_probe_output_inner;
 pub(crate) use capture::{
     docker_capture, ssh_probe_output, ssh_probe_output_cancellable,
-    ssh_probe_output_with_diagnostics,
+    ssh_probe_output_with_diagnostics, ssh_file_transfer_output,
 };
 
 pub(crate) fn ssh_clipboard_output(

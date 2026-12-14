@@ -1,4 +1,4 @@
-use super::{tailscale_ssh_check, Command, Level, Run, Source, SshRemoteHost};
+use super::{tailscale_ssh_check, Command, Level, Run, Source, SshRemoteHost, TransferCapture};
 
 // OpenSSH's ConnectTimeout covers the handshake, not the remote command.
 pub(crate) fn ssh_probe_output(
@@ -25,6 +25,27 @@ pub(crate) fn ssh_probe_output_with_limit(
     cancel: Option<&std::sync::atomic::AtomicBool>,
     max_output: u64,
 ) -> std::io::Result<std::process::Output> {
+    capture_probe(host, command, timeout, cancel, max_output, None)
+}
+
+pub(crate) fn ssh_file_transfer_output(
+    host: Option<&SshRemoteHost>,
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    proof: &TransferCapture,
+) -> std::io::Result<std::process::Output> {
+    capture_probe(host, command, timeout, cancel, 4 * 1024 * 1024, Some(proof))
+}
+
+fn capture_probe(
+    host: Option<&SshRemoteHost>,
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    max_output: u64,
+    proof: Option<&TransferCapture>,
+) -> std::io::Result<std::process::Output> {
     let run = match host {
         Some(host) => {
             let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
@@ -33,7 +54,7 @@ pub(crate) fn ssh_probe_output_with_limit(
         }
         None => Run::new(&command, Source::System, None),
     };
-    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, false, Some(run), None, None)
+    capture_inner(command, timeout, cancel, None, None, max_output, false, false, Some(run), None, None, proof)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -62,6 +83,25 @@ pub(crate) fn docker_capture(
 }
 
 pub(super) fn ssh_probe_output_inner(
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    input: Option<&[u8]>,
+    partial: Option<&mut (Vec<u8>, Vec<u8>)>,
+    max_output: u64,
+    docker_capture_mode: bool,
+    open_ssh_auth_prompt: bool,
+    run: Option<Run>,
+    progress: Option<&dyn Fn(u64)>,
+    phase: Option<&mut crate::docker::SshReadDeadline>,
+) -> std::io::Result<std::process::Output> {
+    capture_inner(
+        command, timeout, cancel, input, partial, max_output, docker_capture_mode,
+        open_ssh_auth_prompt, run, progress, phase, None,
+    )
+}
+
+fn capture_inner(
     mut command: Command,
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
@@ -73,6 +113,7 @@ pub(super) fn ssh_probe_output_inner(
     run: Option<Run>,
     progress: Option<&dyn Fn(u64)>,
     phase: Option<&mut crate::docker::SshReadDeadline>,
+    proof: Option<&TransferCapture>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -120,6 +161,9 @@ pub(super) fn ssh_probe_output_inner(
         Some(run) => crate::service::spawn_logged(&mut command, run)?,
         None => command.spawn()?,
     };
+    if let Some(proof) = proof {
+        proof.spawned();
+    }
     let mut deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(report) = progress {
@@ -148,6 +192,9 @@ pub(super) fn ssh_probe_output_inner(
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                if let Some(proof) = proof {
+                    proof.reaped(Some(status));
+                }
                 if let Some(run) = &run {
                     run.finish(Some(status), false);
                 }
@@ -162,6 +209,9 @@ pub(super) fn ssh_probe_output_inner(
                 }
                 let _ = child.kill();
                 let status = child.wait().ok();
+                if let Some(proof) = proof {
+                    proof.reaped(status);
+                }
                 if let Some(run) = &run {
                     run.finish(status, true);
                 }

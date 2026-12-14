@@ -2,7 +2,7 @@ use super::{
     backend::{self, Event},
     model, SshRemoteHost,
 };
-use crate::remote::{build_scp_command, shell_quote, ssh_probe_output_cancellable};
+use crate::remote::{build_scp_command, shell_quote, ssh_file_transfer_output, TransferCapture};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -39,6 +39,7 @@ pub(super) fn run(
     tx: &Sender<Event>,
     ctx: &egui::Context,
     cancel: &AtomicBool,
+    proof: &TransferCapture,
 ) -> Result<String, String> {
     let picker = || rfd::FileDialog::new().set_title("Choose files or a folder");
     match request {
@@ -49,6 +50,7 @@ pub(super) fn run(
             tx,
             ctx,
             cancel,
+            proof,
         ),
         Transfer::UploadFolder(directory) => upload(
             host,
@@ -57,8 +59,9 @@ pub(super) fn run(
             tx,
             ctx,
             cancel,
+            proof,
         ),
-        Transfer::Dropped(directory, paths) => upload(host, &directory, paths, tx, ctx, cancel),
+        Transfer::Dropped(directory, paths) => upload(host, &directory, paths, tx, ctx, cancel, proof),
         Transfer::Download(paths, single_file) => {
             let chosen = if single_file {
                 let Some(path) = picker()
@@ -94,7 +97,7 @@ pub(super) fn run(
                 (directory, destinations?)
             };
             let (directory, destinations) = chosen;
-            download(host, &paths, &directory, destinations, tx, ctx, cancel)
+            download(host, &paths, &directory, destinations, tx, ctx, cancel, proof)
         }
         Transfer::ClipboardDownload(paths, directory) => {
             if paths.is_empty() {
@@ -114,7 +117,7 @@ pub(super) fn run(
                 }
                 Ok::<_, &str>(directory.join(name))
             }).collect::<Result<Vec<_>, _>>()?;
-            download(host, &paths, &directory, destinations, tx, ctx, cancel)
+            download(host, &paths, &directory, destinations, tx, ctx, cancel, proof)
         }
     }
 }
@@ -127,6 +130,7 @@ fn download(
     tx: &Sender<Event>,
     ctx: &egui::Context,
     cancel: &AtomicBool,
+    proof: &TransferCapture,
 ) -> Result<String, String> {
     for destination in &destinations {
         if destination.parent() != Some(directory) {
@@ -164,10 +168,10 @@ fn download(
             completed: index,
             count: paths.len(),
             bytes: 0,
-            total_bytes: remote_bytes(host, source, cancel),
+            total_bytes: remote_bytes(host, source, cancel, proof),
             speed: None,
         };
-        transfer_with_progress(host, command, cancel, tx, ctx, progress, |_| local_bytes(&staged))?;
+        transfer_with_progress(host, command, cancel, tx, ctx, progress, proof, |_| local_bytes(&staged))?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Download cancelled.".into());
         }
@@ -272,6 +276,7 @@ fn upload(
     tx: &Sender<Event>,
     ctx: &egui::Context,
     cancel: &AtomicBool,
+    proof: &TransferCapture,
 ) -> Result<String, String> {
     if paths.is_empty() {
         return Ok("Upload cancelled.".into());
@@ -296,7 +301,7 @@ fn upload(
             return Err(format!("Duplicate upload name: {name}"));
         }
         let target = shell_quote(&model::join(directory, name));
-        backend::execute_cancellable(host, &format!("if [ -e {target} ] || [ -L {target} ]; then printf 'Destination already exists: %s\\n' {target} >&2; exit 1; fi"), 15, Some(cancel))?;
+        backend::execute_transfer(host, &format!("if [ -e {target} ] || [ -L {target} ]; then printf 'Destination already exists: %s\\n' {target} >&2; exit 1; fi"), 15, Some(cancel), proof)?;
     }
     for (index, path) in paths.iter().enumerate() {
         let name = path
@@ -304,7 +309,7 @@ fn upload(
             .and_then(|name| name.to_str())
             .ok_or("Invalid upload name.")?;
 
-        let staging = remote_staging_directory(host, directory, cancel)?;
+        let staging = remote_staging_directory(host, directory, cancel, proof)?;
         let parent = staging.rsplit_once('/')
             .map(|(parent, _)| parent)
             .filter(|parent| !parent.is_empty())
@@ -335,8 +340,8 @@ fn upload(
             total_bytes: local_bytes(path),
             speed: None,
         };
-        let result = transfer_with_progress(host, command, cancel, tx, ctx, progress, |stop| {
-            remote_bytes(host, &staged, stop)
+        let result = transfer_with_progress(host, command, cancel, tx, ctx, progress, proof, |stop| {
+            remote_bytes(host, &staged, stop, proof)
         }).and_then(|()| {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Upload cancelled.".into());
@@ -344,13 +349,15 @@ fn upload(
             let publish = backend::move_without_overwrite(&staged, name);
             let staging = shell_quote(&staging);
             let command = format!("{scope} && [ -d {staging} ] && [ ! -L {staging} ] && {publish}");
-            backend::execute(host, &command, 15).map(|_| ())
+            backend::execute_transfer(host, &command, 15, None, proof).map(|_| ())
         });
         let remove = if result.is_ok() { "rmdir --" } else { "rm -rf --" };
-        let cleanup = backend::execute(
+        let cleanup = backend::execute_transfer(
             host,
             &format!("{scope} && {remove} {staging_arg}"),
             15,
+            None,
+            proof,
         );
         match (result, cleanup) {
             (Ok(()), Ok(_)) => {}
@@ -370,13 +377,15 @@ fn remote_staging_directory(
     host: &SshRemoteHost,
     directory: &str,
     cancel: &AtomicBool,
+    proof: &TransferCapture,
 ) -> Result<String, String> {
     let directory = shell_quote(directory);
-    let output = backend::execute_cancellable(
+    let output = backend::execute_transfer(
         host,
         &format!(r#"CDPATH= cd -P -- {directory} && mktemp -d -- "$(pwd -P)/.server-launcher-XXXXXXXX""#),
         15,
         Some(cancel),
+        proof,
     )?;
     let path = std::str::from_utf8(&output)
         .map_err(|_| "Could not read the temporary upload path.")?
@@ -434,16 +443,17 @@ fn local_bytes(path: &Path) -> Option<u64> {
     Some(bytes)
 }
 
-fn remote_bytes(host: &SshRemoteHost, path: &str, stop: &AtomicBool) -> Option<u64> {
+fn remote_bytes(host: &SshRemoteHost, path: &str, stop: &AtomicBool, proof: &TransferCapture) -> Option<u64> {
     let path = shell_quote(path);
     let command = format!(
         r#"if [ -f {path} ]; then stat -c %s -- {path}; elif [ -d {path} ]; then find {path} -type f -printf '%s\n' | awk '{{sum += $1}} END {{printf "%.0f", sum}}'; fi"#
     );
-    let output = ssh_probe_output_cancellable(
+    let output = ssh_file_transfer_output(
         Some(host),
         crate::remote::build_ssh_command(host, &command),
         Duration::from_secs(5),
         Some(stop),
+        proof,
     )
     .ok()?;
     if !output.status.success() {
@@ -463,6 +473,7 @@ fn transfer_with_progress(
     tx: &Sender<Event>,
     ctx: &egui::Context,
     mut progress: Progress,
+    proof: &TransferCapture,
     measure: impl Fn(&AtomicBool) -> Option<u64> + Send,
 ) -> Result<(), String> {
     let report = |progress: &Progress| {
@@ -493,15 +504,15 @@ fn transfer_with_progress(
                 }
             }
         });
-        let result = transfer(host, command, cancel);
+        let result = transfer(host, command, cancel, proof);
         stop.store(true, Ordering::Relaxed);
         let _ = done.send(());
         result
     })
 }
 
-fn transfer(host: &SshRemoteHost, command: std::process::Command, cancel: &AtomicBool) -> Result<(), String> {
-    let output = ssh_probe_output_cancellable(Some(host), command, Duration::from_secs(3600), Some(cancel))
+fn transfer(host: &SshRemoteHost, command: std::process::Command, cancel: &AtomicBool, proof: &TransferCapture) -> Result<(), String> {
+    let output = ssh_file_transfer_output(Some(host), command, Duration::from_secs(3600), Some(cancel), proof)
         .map_err(|error| error.to_string())?;
     if output.status.success() {
         return Ok(());

@@ -1,5 +1,7 @@
 //! Passphrase vault operations only. The caller owns the trusted profile lease
 //! and must never pass an imported backup as the active profile.
+//! Rewraps keep the same data key: they do not revoke a compromised key or
+//! access through earlier encrypted archives and vault copies.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -16,6 +18,18 @@ pub enum KeyChangeError {
     ReopenRequired,
 }
 
+/// A live key change takes ownership of the unlocked session.
+#[must_use]
+pub enum KeyChangeOutcome {
+    Changed(UnlockedVault),
+    /// Input or preparation was rejected before the writer ran.
+    Rejected(UnlockedVault),
+    /// No unlocked handle survives. Clear any typed settings and credentials
+    /// cached by the caller. Open the vault afresh and authenticate normally;
+    /// never fall back to plaintext or retry the key change automatically.
+    ReopenRequired,
+}
+
 const LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 pub(super) fn decode(text: &str) -> Result<Key> {
@@ -26,8 +40,10 @@ pub(super) fn decode(text: &str) -> Result<Key> {
     Ok(key)
 }
 
-/// An ephemeral display. Drop on cancel, focus loss or expiry. Nothing has
-/// been written; hiding consumes the only plaintext owned by the proposal.
+/// An ephemeral display. Nothing has been written; hiding consumes the only
+/// plaintext owned by the proposal. The TTL controls display and confirmation,
+/// not memory lifetime. The UI must drop this value, wipe any copies and clear
+/// rendered/input state on cancel, focus loss or expiry.
 pub struct RecoveryProposal {
     display: Zeroizing<String>,
     pending: RecoveryConfirmation,
@@ -91,33 +107,38 @@ impl Vault {
         if recovery.len() != 43 || !self.accepts_password(replacement) {
             return Err(Rejected);
         }
-        let mut unlocked = self.recover(recovery).map_err(|_| Rejected)?;
+        let unlocked = self.recover(recovery).map_err(|_| Rejected)?;
         validate(&unlocked.read().map_err(|_| Rejected)?).map_err(|_| Rejected)?;
-        unlocked.install_password(replacement)
+        let header = unlocked
+            .password_header(replacement)
+            .map_err(|_| Rejected)?;
+        unlocked
+            .commit_slot(header, |disk| disk.unlock(replacement))
+            .map(drop)
+            .ok_or(KeyChangeError::ReopenRequired)
     }
 }
 
 impl UnlockedVault {
-    /// For an already validated password profile. The caller must discard this
-    /// session on ReopenRequired, even if the old in-memory data remains valid.
-    pub fn change_password(
-        &mut self,
-        current: &str,
-        replacement: &str,
-    ) -> std::result::Result<(), KeyChangeError> {
-        if current == replacement || !self.vault.accepts_password(replacement) {
-            return Err(KeyChangeError::Rejected);
+    /// For an already validated password profile; takes the unlocked session.
+    pub fn change_password(self, current: &str, replacement: &str) -> KeyChangeOutcome {
+        if current == replacement
+            || !self.vault.accepts_password(replacement)
+            || self.reauthenticate(current).is_err()
+        {
+            return KeyChangeOutcome::Rejected(self);
         }
-        self.reauthenticate(current)
-            .map_err(|_| KeyChangeError::Rejected)?;
-        self.install_password(replacement)
+        let Ok(header) = self.password_header(replacement) else {
+            return KeyChangeOutcome::Rejected(self);
+        };
+        self.commit_slot(header, |disk| disk.unlock(replacement))
+            .map_or(KeyChangeOutcome::ReopenRequired, KeyChangeOutcome::Changed)
     }
 
-    fn install_password(&mut self, replacement: &str) -> std::result::Result<(), KeyChangeError> {
+    fn password_header(&self, replacement: &str) -> Result<Header> {
         let mut header = self.vault.header.clone();
-        (header.key_mode, header.primary) =
-            primary(&self.key, replacement).map_err(|_| KeyChangeError::Rejected)?;
-        self.commit_slot(header, |disk| disk.unlock(replacement))
+        (header.key_mode, header.primary) = primary(&self.key, replacement)?;
+        Ok(header)
     }
 
     fn reauthenticate(&self, current: &str) -> Result<()> {
@@ -148,50 +169,58 @@ impl UnlockedVault {
     /// Consumes the hidden proposal even on failure. Existing encrypted
     /// archives keep their original recovery slots; this changes only this file.
     pub fn confirm_recovery_key(
-        &mut self,
+        self,
         pending: RecoveryConfirmation,
         reentered: &str,
         current: &str,
-    ) -> std::result::Result<(), KeyChangeError> {
-        use KeyChangeError::Rejected;
+    ) -> KeyChangeOutcome {
+        let Ok(header) = self.recovery_header(pending, reentered, current) else {
+            return KeyChangeOutcome::Rejected(self);
+        };
+        self.commit_slot(header, |disk| disk.recover(reentered))
+            .map_or(KeyChangeOutcome::ReopenRequired, KeyChangeOutcome::Changed)
+    }
+
+    fn recovery_header(
+        &self,
+        pending: RecoveryConfirmation,
+        reentered: &str,
+        current: &str,
+    ) -> Result<Header> {
         if pending.expired()
             || pending.path != self.vault.path
             || pending.tag != self.vault.tag
             || pending.body_hash != <[u8; 32]>::from(Sha256::digest(&self.vault.body))
         {
-            return Err(Rejected);
+            return Err(INVALID.into());
         }
         // Verify all 32 bytes by authenticating the actual proposed wrap.
-        let candidate = decode(reentered).map_err(|_| Rejected)?;
+        let candidate = decode(reentered)?;
         self.vault
-            .verify_slot(&pending.slot, &candidate, RECOVERY)
-            .map_err(|_| Rejected)?;
-        self.reauthenticate(current).map_err(|_| Rejected)?;
+            .verify_slot(&pending.slot, &candidate, RECOVERY)?;
+        self.reauthenticate(current)?;
         if pending.expired() {
-            return Err(Rejected);
+            return Err(INVALID.into());
         }
         let mut header = self.vault.header.clone();
         header.recovery = Some(pending.slot);
-        self.commit_slot(header, |disk| disk.recover(reentered))
+        Ok(header)
     }
 
     fn commit_slot(
-        &mut self,
+        mut self,
         header: Header,
         reopen: impl FnOnce(Vault) -> Result<Self>,
-    ) -> std::result::Result<(), KeyChangeError> {
-        use KeyChangeError::ReopenRequired;
+    ) -> Option<Self> {
         let _guard = self
             .commit_guarded(header, self.vault.body.clone(), None)
-            .map_err(|_| ReopenRequired)?;
-        // The normal unlock authenticates both tags. Checking the exact header
-        // tag and ciphertext also excludes another generation using the same key.
-        let fresh = Vault::open(&self.vault.path)
-            .and_then(reopen)
-            .map_err(|_| ReopenRequired)?;
+            .ok()?;
+        // The changed slot authenticates both tags. Check the exact header
+        // tag and ciphertext to exclude another generation using the same key.
+        let fresh = Vault::open(&self.vault.path).and_then(reopen).ok()?;
         if fresh.vault.tag != self.vault.tag || fresh.vault.body != self.vault.body {
-            return Err(ReopenRequired);
+            return None;
         }
-        Ok(())
+        Some(self)
     }
 }

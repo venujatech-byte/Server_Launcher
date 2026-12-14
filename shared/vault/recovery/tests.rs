@@ -91,6 +91,21 @@ fn reset_fails_closed_on_unsupported_mode_or_an_intervening_header_change() {
     assert_eq!(fs::read(&path).unwrap(), os);
 }
 
+fn changed(outcome: KeyChangeOutcome) -> UnlockedVault {
+    let KeyChangeOutcome::Changed(session) = outcome else {
+        panic!("expected verified change");
+    };
+    session
+}
+
+fn rejected(outcome: KeyChangeOutcome) -> UnlockedVault {
+    let KeyChangeOutcome::Rejected(session) = outcome else {
+        panic!("expected pre-write rejection");
+    };
+    assert_eq!(&*session.read().unwrap(), DATA);
+    session
+}
+
 fn stage(vault: &UnlockedVault) -> (RecoveryConfirmation, Zeroizing<String>) {
     let proposal = vault.propose_recovery_key().unwrap();
     let saved = Zeroizing::new(proposal.visible_key().unwrap().to_owned());
@@ -110,43 +125,31 @@ fn rotation_requires_the_exact_hidden_key_current_password_and_generation() {
     let recorded = Zeroizing::new(expired.visible_key().unwrap().to_owned());
     expired.pending.created -= LIFETIME;
     assert!(expired.visible_key().is_none());
-    assert_eq!(
-        vault.confirm_recovery_key(expired.hide(), &recorded, OLD),
-        Err(Rejected)
-    );
+    vault = rejected(vault.confirm_recovery_key(expired.hide(), &recorded, OLD));
     for invalid in [&original[..], &original[..42], ""] {
         let pending = stage(&vault).0;
-        assert_eq!(
-            vault.confirm_recovery_key(pending, invalid, OLD),
-            Err(Rejected)
-        );
+        vault = rejected(vault.confirm_recovery_key(pending, invalid, OLD));
     }
     let (pending, key) = stage(&vault);
-    assert_eq!(
-        vault.confirm_recovery_key(pending, &key, NEW),
-        Err(Rejected)
-    );
+    vault = rejected(vault.confirm_recovery_key(pending, &key, NEW));
     let other = dir.path().join("archive.slbackup");
     fs::copy(&path, &other).unwrap();
-    let mut copy = Vault::open(&other).unwrap().recover(&original).unwrap();
+    let copy = Vault::open(&other).unwrap().recover(&original).unwrap();
     let (pending, key) = stage(&vault);
-    assert_eq!(copy.confirm_recovery_key(pending, &key, OLD), Err(Rejected));
+    drop(rejected(copy.confirm_recovery_key(pending, &key, OLD)));
     assert_eq!(fs::read(&other).unwrap(), before);
     assert_eq!(fs::read(&path).unwrap(), before);
 
-    let mut stale = Vault::open(&path).unwrap().recover(&original).unwrap();
+    let stale = Vault::open(&path).unwrap().recover(&original).unwrap();
     let (pending, key) = stage(&vault);
     let (other_pending, other_key) = stage(&stale);
     vault.rewrap(NEW).unwrap();
     let rewrapped = fs::read(&path).unwrap();
-    assert_eq!(
-        vault.confirm_recovery_key(pending, &key, NEW),
-        Err(Rejected)
-    );
-    assert_eq!(
+    drop(rejected(vault.confirm_recovery_key(pending, &key, NEW)));
+    assert!(matches!(
         stale.confirm_recovery_key(other_pending, &other_key, OLD),
-        Err(ReopenRequired)
-    );
+        KeyChangeOutcome::ReopenRequired
+    ));
     assert_eq!(fs::read(&path).unwrap(), rewrapped);
     assert!(Vault::open(&path).unwrap().recover(&original).is_ok());
 }
@@ -159,14 +162,15 @@ fn staged_issuance_and_rotation_preserve_password_ciphertext_and_old_recovery_ar
     let open = || Vault::open(&path).unwrap();
     let (pending, first) = stage(&vault);
     assert!(open().recover(&first).is_err());
-    vault.confirm_recovery_key(pending, &first, OLD).unwrap();
+    vault = changed(vault.confirm_recovery_key(pending, &first, OLD));
     let prior = vault.replace_with_rollback(DATA).unwrap();
     let bytes = fs::read(&prior).unwrap();
     let before = open();
     let (pending, second) = stage(&vault);
     assert!(open().recover(&first).is_ok());
-    vault.confirm_recovery_key(pending, &second, OLD).unwrap();
-    assert_eq!(open().body, before.body);
+    let changed = changed(vault.confirm_recovery_key(pending, &second, OLD));
+    assert_eq!(changed.vault.body, before.body);
+    drop(changed);
     assert_eq!(open().header.primary.wrapped, before.header.primary.wrapped);
     assert!(open().unlock(OLD).is_ok());
     assert!(open().recover(&first).is_err());
@@ -186,7 +190,7 @@ fn password_change_reauthenticates_and_preserves_the_other_slot_and_ciphertext()
     let mut live = Vault::create(&path, OLD, DATA).unwrap();
     let recovery = live.issue_recovery_key().unwrap();
     let open = || Vault::open(&path).unwrap();
-    let mut stale = open().recover(&recovery).unwrap();
+    let stale = open().recover(&recovery).unwrap();
     let old = fs::read(&path).unwrap();
     for (current, next) in [
         ("wrong", NEW),
@@ -194,11 +198,14 @@ fn password_change_reauthenticates_and_preserves_the_other_slot_and_ciphertext()
         (OLD, &recovery[..]),
         (OLD, "short"),
     ] {
-        assert_eq!(live.change_password(current, next), Err(Rejected));
+        live = rejected(live.change_password(current, next));
         assert_eq!(fs::read(&path).unwrap(), old);
     }
 
-    live.change_password(OLD, NEW).unwrap();
+    let throttle = Instant::now();
+    live.last_snapshot = Some(throttle);
+    live = changed(live.change_password(OLD, NEW));
+    assert_eq!(live.last_snapshot, Some(throttle));
     let fresh = fs::read(&path).unwrap();
     assert_eq!(stale.vault.body, live.vault.body);
     assert_eq!(stale.vault.header.body_nonce, live.vault.header.body_nonce);
@@ -206,7 +213,10 @@ fn password_change_reauthenticates_and_preserves_the_other_slot_and_ciphertext()
         stale.vault.header.primary.wrapped,
         live.vault.header.primary.wrapped
     );
-    assert_eq!(stale.change_password(OLD, NEW), Err(ReopenRequired));
+    assert!(matches!(
+        stale.change_password(OLD, NEW),
+        KeyChangeOutcome::ReopenRequired
+    ));
     assert_eq!(fs::read(&path).unwrap(), fresh);
     assert!(!dir.path().join("backups").exists());
     assert!(open().unlock(OLD).is_err());
@@ -221,14 +231,19 @@ fn commit_rejects_an_authenticated_but_different_reopen_while_holding_the_writer
     let mut vault = Vault::create(&path, OLD, DATA).unwrap();
     let key = vault.issue_recovery_key().unwrap();
     let stale = Vault::open(&path).unwrap().recover(&key).unwrap();
-    let outcome = vault.commit_slot(vault.vault.header.clone(), |disk| {
+    let header = vault.password_header(NEW).unwrap();
+    let outcome = vault.commit_slot(header, |disk| {
         assert!(file::writer_guard(&path).is_err());
         assert_eq!(disk.body, stale.vault.body);
         assert_ne!(disk.tag, stale.vault.tag);
         Ok(stale)
     });
-    assert_eq!(outcome, Err(ReopenRequired));
+    // The replacement is on disk, but proof failed and returned no session.
+    assert!(outcome.is_none());
     assert!(file::writer_guard(&path).is_ok());
+    let open = || Vault::open(&path).unwrap();
+    assert!(open().unlock(OLD).is_err());
+    assert_eq!(&*open().unlock(NEW).unwrap().read().unwrap(), DATA);
     assert_eq!(
         &*Vault::open(&path)
             .unwrap()

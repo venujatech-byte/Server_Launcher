@@ -94,6 +94,8 @@ struct CountReads<R> {
 impl<R: Read> Read for CountReads<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let length = self.stream.read(buffer)?;
+        #[cfg(debug_assertions)]
+        super::stats::bytes(length);
         self.received_bytes
             .fetch_add(length as u64, Ordering::Relaxed);
         Ok(length)

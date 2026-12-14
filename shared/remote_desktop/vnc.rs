@@ -655,6 +655,8 @@ fn run(
                 }
                 state.lock().unwrap().receiving_frame = true;
                 let mut resized = false;
+                #[cfg(debug_assertions)]
+                let started = super::stats::decode_started();
                 for index in 0..count {
                     if let Some(new_size) = read_rectangle(
                         &mut stream,
@@ -670,6 +672,8 @@ fn run(
                         resized = true;
                     }
                 }
+                #[cfg(debug_assertions)]
+                super::stats::decoded(started);
                 state.lock().unwrap().receiving_frame = false;
                 initial_update_received = true;
                 if !continuous_active || resized {

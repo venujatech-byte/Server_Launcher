@@ -711,9 +711,15 @@ fn run(
             Err(_) => return Err(error("The RDP connection closed.")),
         };
         received_bytes.fetch_add(payload.len() as u64, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        super::stats::bytes(payload.len());
+        #[cfg(debug_assertions)]
+        let started = super::stats::decode_started();
         let outputs = stage
             .process(&mut image, action, &payload, framed.last_read_at())
             .map_err(|_| error("The RDP server sent an unsupported or invalid update."))?;
+        #[cfg(debug_assertions)]
+        super::stats::decoded(started);
         for output in outputs {
             match output {
                 ActiveStageOutput::ResponseFrame(frame) => framed.write_all(&frame)?,

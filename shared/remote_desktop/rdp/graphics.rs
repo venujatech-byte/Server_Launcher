@@ -146,6 +146,13 @@ struct EgfxHandler {
 }
 
 impl GraphicsPipelineHandler for EgfxHandler {
+    #[cfg(debug_assertions)]
+    fn on_capabilities_confirmed(&mut self, caps: &ironrdp_egfx::pdu::CapabilitySet) {
+        if super::stats::enabled() {
+            let _ = writeln!(io::stderr(), "[SL_RD] EGFX confirmed {caps:?} decoder={}", self.avc_enabled);
+        }
+    }
+
     fn capabilities(&self) -> Vec<ironrdp_egfx::pdu::CapabilitySet> {
         use ironrdp_egfx::pdu::{CapabilitiesV107Flags, CapabilitiesV8Flags, CapabilitySet as Cap};
         if !self.avc_enabled {

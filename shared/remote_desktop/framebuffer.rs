@@ -248,6 +248,8 @@ impl Framebuffer {
     }
 
     pub(crate) fn take_full_update(&mut self) -> Option<Update> {
+        #[cfg(debug_assertions)]
+        let _frame = super::stats::frame(|| if self.dirty.is_empty() { 0 } else { self.pixels.len() });
         if self.dirty.is_empty() {
             return None;
         }
@@ -261,6 +263,8 @@ impl Framebuffer {
     }
 
     pub(crate) fn take_updates(&mut self) -> Vec<Update> {
+        #[cfg(debug_assertions)]
+        let _frame = super::stats::frame(|| self.dirty.iter().map(|r| r.size[0] * r.size[1]).sum());
         let regions = std::mem::take(&mut self.dirty);
         regions
             .into_iter()

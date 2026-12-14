@@ -1,3 +1,6 @@
+#[cfg(debug_assertions)]
+#[path = "../../../shared/remote_desktop/stats.rs"]
+mod stats;
 #[cfg(all(windows, debug_assertions))]
 #[path = "../../../shared/remote_desktop/key_trace.rs"]
 mod key_trace;

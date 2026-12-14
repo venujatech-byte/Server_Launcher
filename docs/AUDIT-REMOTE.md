@@ -30,3 +30,17 @@ In shared/viewer_input.rs (F-101 lines 149, 177), the viewer stopped egui modifi
 
 ## F-106 | regression coverage | readiness and clipboard policies
 At F-105 the owner decision is is_active(), not Option presence. Use a synthetic, hook-free pending/ready/failed channel, with a synthetic Ctrl modifier. A pending or failed worker must leave the egui route available. At F-104 profiles with clipboard Off, explicit X11 bridge, or VNC must never acquire image sharing from the RDP default. Pure fixtures only, compile-checked and not executed.
+
+## F-107 | performance baseline | RDP/VNC (UNVERIFIED)
+At base, profile.rs:215 selects Tight, ZRLE, CopyRect, Raw by default. VNC keeps decoders and a pixel buffer across reads, implements Fence/ContinuousUpdates, and uses RGB565 on Fast or Auto at ≤16 bits. The viewer coalesces hover moves and uploads partial texture damage except explicit Full Frame, resizing, initial frames or snapshots. take_updates still allocates patches. tunnel.rs:354 configures direct TCP_NODELAY/keepalive. RDP stage responses are written inline; presentation batches buffered damage for up to 4 ms. The decoder requires a configured OpenH264 path; current default None does not enable AVC. A broken explicit library returns an error. Capability negotiation is not proof of use; record actual active codecs on the target. No speculative tuning or claimed speedup.
+
+Set SL_RD_STATS=1 for a debug client, enable existing live FPS, use a fixed size/client/connection and the same 60-second synthetic workload on both revisions. Skip warmup, reconnect and partial samples. Report OSes, resolution, quality and transport. [SL_RD] fps counts nonempty framebuffer deliveries, not monitor refresh. rx_Bps is RDP PDU payload or VNC counted bytes. Divide update_ms, dirty_pixels and ui_copy_ms by frames when nonzero: update_ms includes all RDP stage processing or VNC rectangle reads + decode (not pure codec time); ui_copy_ms measures framebuffer preparation only, not render/present. No uploads or extra repaint timer. No reports while the viewer never requests frames; absence of a line is not zero. Use OS profiler for whole UI-thread time, and a synchronized recording of a harmless key and remote echo for latency; do not estimate from unrelated frame arrivals. Compare idle visible/minimized CPU separately without tracing. Record 60s median and p95 across comparable runs.
+
+| Scenario | RDP BEFORE / AFTER | VNC BEFORE / AFTER |
+|---|---|---|
+| Idle | Not run / Not run | Not run / Not run |
+| Browser scrolling | Not run / Not run | Not run / Not run |
+| 1080p video | Not run / Not run | Not run / Not run |
+| Fast typing | Not run / Not run | Not run / Not run |
+
+Native debug clients and authorized hosts required. No build, test, run, real-key or host access was performed here.

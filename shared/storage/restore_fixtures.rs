@@ -77,7 +77,11 @@ impl SelectedSource {
 
 fn encode(backup: &PortableBackup) -> Result<Zeroizing<Vec<u8>>, String> {
     backup.validate()?;
-    serde_json::to_vec(backup)
+    // Config contains HashMaps. The review compares exact planned bytes,
+    // so independent revalidation must order all object keys identically.
+    let mut canonical = serde_json::to_value(backup).map_err(|_| PLAN_CHANGED)?;
+    canonical.sort_all_objects();
+    serde_json::to_vec(&canonical)
         .map(Zeroizing::new)
         .map_err(|_| PLAN_CHANGED.into())
 }
@@ -389,4 +393,11 @@ fn fixture_merge_declines_existing_keys_and_settings_outside_server_records() {
         let result = plan(admit(ORIGINAL).unwrap(), admit(input).unwrap(), Operation::Merge, Format::Legacy);
         assert!(matches!(result, Err(reason) if reason == UNSUPPORTED_MERGE));
     }
+}
+
+#[test]
+fn revalidated_candidate_uses_identical_bytes_for_unordered_config_maps() {
+    let before = br#"{"servers":[{"key":"svc","name":"Svc","command":"unused","env":{"Z":"z","A":"a"},"headers":{"Z":"z","A":"a"}}],"ssh_hosts":[]}"#;
+    let after = br#"{"ssh_hosts":[],"servers":[{"command":"unused","name":"Svc","key":"svc","headers":{"A":"a","Z":"z"},"env":{"A":"a","Z":"z"}}]}"#;
+    assert_eq!(payload(before), payload(after));
 }

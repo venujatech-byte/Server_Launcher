@@ -236,3 +236,7 @@ mod restore_fixtures;
 #[cfg(test)]
 #[path = "rotation_fixtures.rs"]
 mod rotation_fixtures;
+
+#[cfg(test)]
+#[path = "bound_credential_fixtures.rs"]
+mod bound_credential_fixtures;

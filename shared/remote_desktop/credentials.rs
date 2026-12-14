@@ -107,6 +107,21 @@ fn reference(host: &SshRemoteHost, protocol: DesktopProtocol) -> Option<&String>
     }
 }
 
+// Expose the exact binding/reference pair only to the synthetic app fixture.
+#[cfg(test)]
+pub(crate) fn exact_migration_fixture_target(
+    host: &SshRemoteHost,
+    protocol: DesktopProtocol,
+) -> Result<Option<(&str, String)>, &'static str> {
+    reference(host, protocol)
+        .map(|reference| {
+            binding(host, protocol)
+                .map(|binding| (reference.as_str(), binding))
+                .ok_or("A desktop reference has no exact binding.")
+        })
+        .transpose()
+}
+
 /// Stage a credential on a draft host. Discard the returned reference if saving the draft fails.
 pub fn protect(
     host: &mut SshRemoteHost,

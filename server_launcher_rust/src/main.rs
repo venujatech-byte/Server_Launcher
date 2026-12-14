@@ -31,6 +31,7 @@ pub mod commands;
 pub mod lucide;
 #[path = "../../shared/power.rs"]
 pub mod power;
+#[path = "../../shared/procmgr/mod.rs"]
 pub mod procmgr;
 pub mod scripts;
 pub mod sensors;

@@ -25,7 +25,10 @@ pub mod remote_desktop;
 mod scanner;
 pub mod scripts;
 pub mod sensors;
+#[path = "../../shared/service/mod.rs"]
 mod service;
+#[cfg(not(unix))]
+mod service_platform;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
 pub mod systemd;

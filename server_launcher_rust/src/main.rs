@@ -18,7 +18,10 @@ mod modals;
 mod remote;
 pub mod remote_desktop;
 mod scanner;
+#[path = "../../shared/service/mod.rs"]
 mod service;
+#[cfg(not(unix))]
+mod service_platform;
 mod tauri_app;
 pub mod adb;
 pub mod apps;

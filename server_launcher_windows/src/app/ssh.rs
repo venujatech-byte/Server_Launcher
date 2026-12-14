@@ -4,6 +4,7 @@ mod connection;
 #[path = "../../../shared/app/ssh/files/mod.rs"]
 mod files;
 pub(crate) use files::{DesktopDirectoryPicker, DesktopTransfer};
+#[path = "../../../shared/app/ssh/listeners.rs"]
 mod listeners;
 #[path = "../../../shared/app/ssh/terminal.rs"]
 mod terminal;

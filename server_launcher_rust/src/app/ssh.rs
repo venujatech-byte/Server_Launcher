@@ -1,5 +1,6 @@
 use super::*;
 
+#[path = "../../../shared/app/ssh/listeners.rs"]
 mod listeners;
 #[path = "../../../shared/app/ssh/files/mod.rs"]
 mod files;

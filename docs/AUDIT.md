@@ -328,3 +328,4 @@ Use the native acceptance checklist above for each shared screen.
 - **F-612**: L/W `src/theme.rs:1` duplicate the theme palette and exact style values; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
 - **F-609**: L/W `src/app/commands.rs:1` duplicate the saved command view; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
 - **F-610**: L/W `src/app/scripts.rs:1` duplicate the script list view; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
+- **F-611**: L/W `src/app/ssh/listeners.rs:1` duplicate the remote listener panel; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.

@@ -3,29 +3,31 @@ use crate::config::{RemoteDesktopSettings, SshRemoteHost};
 
 #[path = "session/bootstrap.rs"]
 pub(crate) mod bootstrap;
+#[path = "session/owned.rs"]
+mod owned;
+
 use crate::launcher_logs::{Run, Source, Stream};
+pub(crate) use owned::ViewerRetirement;
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufReader},
     path::Path,
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
         Arc,
     },
-    time::{Duration, Instant},
 };
 
 #[derive(Default)]
 pub(crate) struct Sessions {
     open: HashMap<(String, DesktopProtocol), Session>,
+    owned: owned::OwnedViewers,
 }
 
 struct Session {
-    focus: SyncSender<()>,
+    control: owned::Control,
     edit: Arc<AtomicBool>,
-    closed: Arc<AtomicBool>,
 }
 
 pub(super) const EDIT_SETTINGS: &str = "server-launcher:edit-remote-desktop";
@@ -40,14 +42,15 @@ impl Sessions {
         theme: &str,
         ctx: &egui::Context,
     ) -> io::Result<()> {
+        // Fence before focusing, encoding settings, or spawning a child.
+        self.owned.ensure_admission()?;
         let key = (host.id.clone(), protocol);
-        if let Some(focus) = self.open.get(&key) {
-            if !matches!(
-                focus.focus.try_send(()),
-                Err(TrySendError::Disconnected(()))
-            ) {
-                return Ok(());
-            }
+        if self
+            .open
+            .get(&key)
+            .is_some_and(|session| session.control.focus())
+        {
+            return Ok(());
         }
         // A legacy inline SSH password can still be required by the tunnel helper.
         // Do not silently fall back after a failed framed launch.
@@ -58,7 +61,11 @@ impl Sessions {
         };
         let mut command = Command::new(std::env::current_exe()?);
         command
-            .arg(if frame.is_some() { "--remote-session-stdin" } else { "--remote-session" })
+            .arg(if frame.is_some() {
+                "--remote-session-stdin"
+            } else {
+                "--remote-session"
+            })
             .arg(&host.id)
             .arg(protocol.label())
             .arg(config_path)
@@ -67,76 +74,43 @@ impl Sessions {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let run = Run::remote(&command, Source::RemoteDesktop, &host.id, Some(&host.name));
-        let mut child = crate::service::spawn_logged(&mut command, &run)?;
-        let mut pipe = child.stdin.take().expect("viewer stdin was piped");
-        let (ready, initial) = mpsc::sync_channel(1);
-        // Large settings frames can exceed pipe capacity. Keep this write off
-        // the UI thread and let the child supervisor bound a blocked write.
-        std::thread::spawn(move || {
-            if frame.is_none_or(|frame| pipe.write_all(&frame).is_ok()) {
-                let _ = ready.send(pipe);
-            }
-        });
-        let (focus, commands) = mpsc::sync_channel(1);
-        let output = child.stdout.take().expect("viewer stdout was piped");
-        let errors = child.stderr.take().expect("viewer stderr was piped");
         let error_run = run.clone();
-        std::thread::spawn(move || {
-            let mut reader = crate::service::LoggedReader::new(errors, error_run, Stream::Stderr);
-            let _ = io::copy(&mut reader, &mut io::sink());
-        });
         let output_run = run.clone();
+        let spawn_run = run.clone();
         let edit = Arc::new(AtomicBool::new(false));
-        let pending_edit = Arc::clone(&edit);
+        let pending_edit = edit.clone();
         let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if line == EDIT_SETTINGS {
-                    pending_edit.store(true, Ordering::Release);
-                    repaint.request_repaint();
-                } else {
-                    output_run.line(Stream::Stdout, &line);
-                }
-            }
-        });
-        let closed = Arc::new(AtomicBool::new(false));
-        let child_closed = Arc::clone(&closed);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            if let Ok(mut pipe) = initial.recv_timeout(Duration::from_secs(5)) {
-                while matches!(child.try_wait(), Ok(None)) {
-                    match commands.recv_timeout(Duration::from_millis(500)) {
-                        Ok(()) if pipe.write_all(b"f").is_err() => break,
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break,
+        let finished = ctx.clone();
+        let control = self.owned.start(
+            || crate::service::spawn_logged(&mut command, &spawn_run),
+            frame,
+            move |output| {
+                owned::read_output(BufReader::new(output), |line| {
+                    if line == EDIT_SETTINGS {
+                        pending_edit.store(true, Ordering::Release);
+                        repaint.request_repaint();
+                    } else {
+                        output_run.line(Stream::Stdout, line);
                     }
-                }
-            }
-            drop(commands);
-            drop(initial);
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let killed = !matches!(child.try_wait(), Ok(Some(_))) && child.kill().is_ok();
-            run.finish(child.wait().ok(), killed);
-            child_closed.store(true, Ordering::Release);
-            ctx.request_repaint();
-        });
-        self.open.insert(
-            key,
-            Session {
-                focus,
-                edit,
-                closed,
+                })
             },
-        );
+            move |errors| {
+                let mut reader =
+                    crate::service::LoggedReader::new(errors, error_run, Stream::Stderr);
+                io::copy(&mut reader, &mut io::sink()).is_ok()
+            },
+            move |exit, killed| {
+                run.finish(exit, killed);
+                finished.request_repaint();
+            },
+        )?;
+        self.open.insert(key, Session { control, edit });
         Ok(())
     }
 
     pub(crate) fn open_count(&mut self, id: &str) -> usize {
-        self.open
-            .retain(|_, session| !session.closed.load(Ordering::Acquire));
+        self.owned.collect();
+        self.open.retain(|_, session| !session.control.closed());
         self.open
             .keys()
             .filter(|(host_id, _)| host_id == id)
@@ -150,6 +124,19 @@ impl Sessions {
                 .swap(false, Ordering::AcqRel)
                 .then(|| key.clone())
         })
+    }
+
+    /// Close admission before dropping all live focus channels. Removed rows
+    /// already sent the same stop request; their owned receipts remain.
+    #[allow(dead_code)] // The full app lock is intentionally not routed.
+    pub(crate) fn fence_for_lock(&mut self) {
+        self.owned.fence();
+        self.open.clear();
+    }
+
+    #[allow(dead_code)] // A future coordinator supplies its own time budget.
+    pub(crate) fn lock_retirement(&mut self) -> ViewerRetirement {
+        self.owned.poll()
     }
 
     pub(crate) fn close_host(&mut self, id: &str) {

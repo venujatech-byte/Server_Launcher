@@ -361,6 +361,10 @@ For these three follow-ups alone, estimated non-test Rust outside `shared/docker
 
 Continuing the same isolated estimate, Bluetooth changes 122,338 → 121,878 and Data Usage → 121,681. All five follow-ups together remove 1,125 non-test lines (1,113 physical Rust lines, net). Recount after integrating other branches.
 
+### F-894 · ADB cockpit duplication (low)
+
+`server_launcher_{rust,windows}/src/tauri_app.rs:1` matched in all 5,253 normalized tokens; only two commands differed in formatting and equivalent closure/trailing separators. Include one file per edition at the existing module scope, with the same Tauri command names, invoke registrations, device behavior and presentation bridge. The Tauri macro still loads each package's own context via its manifest directory. Native WebView and device interactions remain unverified.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

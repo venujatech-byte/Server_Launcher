@@ -15,10 +15,12 @@ use zeroize::Zeroizing;
 mod file;
 mod history;
 pub mod profile;
+mod recovery;
 #[cfg(test)]
 mod tests;
 pub use file::read_legacy;
 pub use history::SnapshotSave;
+pub use recovery::KeyChangeError;
 
 type Key = Zeroizing<[u8; 32]>;
 type Nonce = [u8; 24];

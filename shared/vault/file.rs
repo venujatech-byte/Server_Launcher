@@ -163,7 +163,12 @@ pub(super) fn writer_guard(path: &Path) -> Result<fs::File> {
 }
 
 impl UnlockedVault {
-    pub(super) fn commit(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
+    pub(super) fn commit(&mut self, header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
+        self.commit_guarded(header, body, rollback).map(drop)
+    }
+
+    // Slot changes must hold the same writer lease through a fresh, independent unlock.
+    pub(super) fn commit_guarded(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<fs::File> {
         header.header_nonce = random()?;
         let mut next = Vault {
             path: self.vault.path.clone(),
@@ -171,7 +176,7 @@ impl UnlockedVault {
             tag: [0; 16],
             body,
         };
-        let _guard = writer_guard(&next.path)?;
+        let guard = writer_guard(&next.path)?;
         let mut disk = Vault::open(&next.path)?;
         disk.verify(&self.key)?;
         if disk.tag != self.vault.tag || disk.body != self.vault.body {
@@ -189,6 +194,6 @@ impl UnlockedVault {
         }
         next.persist(&self.key, true)?;
         self.vault = next;
-        Ok(())
+        Ok(guard)
     }
 }

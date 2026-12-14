@@ -20,3 +20,20 @@ fn desktop_distinguishes_windows_10_from_early_windows_11() {
         assert!(Plan::build(&facts, Mode::Engine, false).is_err());
     }
 }
+
+#[test]
+fn desktop_preflights_wsl_and_reuses_an_existing_install() {
+    let mut facts = windows("AMD64", 1, 26100);
+    facts.engine_installed = true;
+    let plan = Plan::build(&facts, Mode::Engine, false).unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    let setup = plan.steps[0].script;
+    for check in ["LanmanServer", "8GB", "HypervisorPresent", "2.1.5", "--install --no-distribution", "--update"] {
+        assert!(setup.find(check).unwrap() < setup.find("-Verb RunAs").unwrap());
+    }
+    assert!(!setup.contains("Set-Service"));
+    let verify = plan.steps[1].script;
+    assert!(verify.contains("if (Test-DesktopReady)"));
+    assert!(verify.contains("--context desktop-linux info"));
+    assert!(!plan.steps.iter().any(|s| s.script.contains("Invoke-WebRequest")));
+}

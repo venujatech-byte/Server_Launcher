@@ -72,22 +72,37 @@ docker --host unix:///var/run/docker.sock buildx version
 
 const WINDOWS_WSL: &str = r#"
 $ErrorActionPreference = 'Stop'
-function Test-WslReady {
-    $output = (& wsl.exe --version 2>$null | Out-String) -replace '\x00', ''
-    if ($LASTEXITCODE -ne 0 -or $output -notmatch '(?m)^[^\r\n]+:\s*(\d+\.\d+\.\d+(?:\.\d+)?)') { return $false }
-    if ([version]$Matches[1] -lt [version]'2.1.5') { return $false }
-    & wsl.exe --status 2>$null | Out-Null
-    return ($LASTEXITCODE -eq 0)
+$server = Get-Service -Name LanmanServer
+if ($server.StartType -ne 'Automatic') { throw 'Docker Desktop requires the Server (LanmanServer) service set to Automatic.' }
+$ram = (Get-CimInstance Win32_PhysicalMemory | Measure-Object Capacity -Sum).Sum
+if ($ram -and $ram -lt 8GB) { throw 'Docker Desktop requires at least 8 GB of memory.' }
+if (!(Get-CimInstance Win32_ComputerSystem).HypervisorPresent) {
+    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+    if ($cpu.Architecture -eq 9 -and ($cpu.VirtualizationFirmwareEnabled -eq $false -or $cpu.SecondLevelAddressTranslationExtensions -eq $false)) {
+        throw 'WSL 2 requires hardware virtualization and SLAT. Check the firmware or VM settings.'
+    }
 }
-if (Test-WslReady) { & wsl.exe --version; exit 0 }
-# WSL feature setup can require an administrator and a reboot.
-& wsl.exe --status 2>$null | Out-Null
-$wslArgs = if ($LASTEXITCODE -eq 0) { '--update' } else { '--install --no-distribution' }
-$setup = Start-Process wsl.exe -Verb RunAs -ArgumentList $wslArgs -Wait -PassThru
-if ($setup.ExitCode -ne 0 -or !(Test-WslReady)) {
-    throw 'WSL 2 is not ready. Complete Windows setup, restart if prompted, and retry Docker Desktop installation.'
+$wsl = Join-Path $env:SystemRoot 'System32\wsl.exe'
+if (!(Test-Path -LiteralPath $wsl -PathType Leaf)) { throw 'Install the Windows Subsystem for Linux before continuing.' }
+function Get-WslSetup {
+    # Windows PowerShell 5.1 can otherwise terminate on expected native probe stderr.
+    $ErrorActionPreference = 'Continue'
+    & $wsl --status 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return '--install --no-distribution' }
+    $output = (& $wsl --version 2>$null | Out-String) -replace '\x00', ''
+    if ($LASTEXITCODE -ne 0 -or $output -notmatch '^\s*[^:\r\n：]+[:：]\s*(\d+\.\d+\.\d+(?:\.\d+)?)' -or [version]$Matches[1] -lt [version]'2.1.5') {
+        return '--update'
+    }
 }
-& wsl.exe --version
+$wslArgs = Get-WslSetup
+if ($wslArgs) {
+    $setup = Start-Process -FilePath $wsl -Verb RunAs -ArgumentList $wslArgs -Wait -PassThru
+    if ($setup.ExitCode -ne 0 -or (Get-WslSetup)) {
+        throw 'WSL 2 is not ready. Complete Windows setup, restart if prompted, and retry Docker Desktop installation.'
+    }
+}
+& $wsl --version
+exit $LASTEXITCODE
 "#;
 
 const WINDOWS_INSTALL: &str = r#"
@@ -131,10 +146,14 @@ if (!(Test-Path -LiteralPath $cli)) { throw 'Docker Desktop did not provide dock
 Remove-Item Env:DOCKER_HOST,Env:DOCKER_CONTEXT,Env:DOCKER_TLS_VERIFY,Env:DOCKER_CERT_PATH,Env:DOCKER_CONFIG,Env:DOCKER_TLS,Env:DOCKER_API_VERSION,Env:DOCKER_DEFAULT_PLATFORM,Env:BUILDX_BUILDER,Env:BUILDKIT_HOST -ErrorAction SilentlyContinue
 'Starting Docker Desktop. Review and accept its agreement in the Desktop window if prompted.'
 Start-Process -FilePath $desktop
+function Test-DesktopReady {
+    $ErrorActionPreference = 'Continue'
+    $os = & $cli --context desktop-linux info --format '{{.OSType}}' 2>$null | Out-String
+    return ($LASTEXITCODE -eq 0 -and $os.Trim() -eq 'linux')
+}
 $deadline = (Get-Date).AddMinutes(3)
 do {
-    $os = & $cli --context desktop-linux info --format '{{.OSType}}' 2>$null | Out-String
-    if ($LASTEXITCODE -eq 0 -and $os.Trim() -eq 'linux') {
+    if (Test-DesktopReady) {
         & $cli --context desktop-linux version
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & $cli --context desktop-linux compose version

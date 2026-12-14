@@ -56,7 +56,7 @@ use std::{
 use x509_cert::der::Decode;
 use zeroize::Zeroizing;
 
-include!("../../../shared/remote_desktop/rdp/audio.rs");
+include!("rdp/audio.rs");
 
 fn run(
     host: &SshRemoteHost,
@@ -169,6 +169,7 @@ fn run(
             ).with_image_gate(image_gate),
         )));
     }
+    // An SSH audio stream is independent of the RDP sound channels.
     let playback = if profile.audio == Audio::Local {
         let (status, muted) = {
             let connection = state.lock().unwrap();
@@ -829,10 +830,10 @@ fn run(
     }
 }
 
-include!("../../../shared/remote_desktop/rdp/gateway.rs");
+include!("rdp/gateway.rs");
 
-include!("../../../shared/remote_desktop/rdp/graphics.rs");
+include!("rdp/graphics.rs");
 
-include!("../../../shared/remote_desktop/rdp/display_config.rs");
+include!("rdp/display_config.rs");
 
-include!("../../../shared/remote_desktop/rdp/tests.rs");
+include!("rdp/tests.rs");

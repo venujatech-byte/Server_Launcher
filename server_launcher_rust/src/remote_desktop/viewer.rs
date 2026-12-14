@@ -88,7 +88,7 @@ pub(crate) fn run(
 ) -> eframe::Result<()> {
     let config = ConfigFile::load_from_file(path);
     let show_update_rate = config.remote_desktop.show_live_fps;
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     let host_key_enabled = config.remote_desktop.host_key_enabled;
     let screenshot_folder = config.remote_desktop.screenshot_folder.clone();
     let recording_folder = config.remote_desktop.recording_folder.clone();
@@ -293,11 +293,15 @@ pub(crate) fn run(
                 native_keyboard: None,
                 #[cfg(target_os = "windows")]
                 native_keyboard_attempted: false,
+                #[cfg(windows)]
+                windows_system_keys: config.remote_desktop.send_windows_system_keys,
+                #[cfg(windows)]
+                windows_capture_release_key: config.remote_desktop.windows_capture_release_function_key.clamp(10, 12),
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 native_shortcut_tx,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 native_shortcut_rx,
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                #[cfg(target_os = "linux")]
                 host_key_enabled,
                 show_send_keys: false,
                 keyboard_capture_feedback: None,
@@ -443,11 +447,15 @@ struct Viewer {
     native_keyboard: Option<super::windows_keyboard::NativeKeyboardCapture>,
     #[cfg(target_os = "windows")]
     native_keyboard_attempted: bool,
+    #[cfg(windows)]
+    windows_system_keys: bool,
+    #[cfg(windows)]
+    windows_capture_release_key: u8,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     native_shortcut_tx: mpsc::Sender<super::input::HostShortcut>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     native_shortcut_rx: mpsc::Receiver<super::input::HostShortcut>,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     host_key_enabled: bool,
     show_send_keys: bool,
     keyboard_capture_feedback: Option<String>,
@@ -665,24 +673,6 @@ impl Viewer {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn handle_native_shortcuts(&mut self, ctx: &egui::Context) {
-        while let Ok(shortcut) = self.native_shortcut_rx.try_recv() {
-            match shortcut {
-                super::input::HostShortcut::Fullscreen => {
-                    self.fullscreen = !self.fullscreen;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-                }
-                super::input::HostShortcut::Screenshot => self.take_screenshot(ctx),
-                super::input::HostShortcut::Recording => self.toggle_recording(ctx),
-                super::input::HostShortcut::Disconnect => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                super::input::HostShortcut::SendKeys => self.show_send_keys = true,
-            }
-        }
-    }
-
     fn reconnect(&mut self, ctx: &egui::Context) {
         let Some(host) = self.session_host.clone() else { return };
         #[cfg(any(windows, target_os = "linux"))]
@@ -760,148 +750,9 @@ impl Viewer {
             self.send_keys(&keys);
         }
     }
-
-    fn send_input(
-        &mut self,
-        ctx: &egui::Context,
-        canvas: egui::Rect,
-        clip: egui::Rect,
-        size: [usize; 2],
-        transfer_overlay: Option<egui::Rect>,
-    ) {
-        let Some(connection) = &self.connection else {
-            #[cfg(target_os = "linux")]
-            {
-                self.native_keyboard.take();
-                self.native_keyboard_attempted = false;
-            }
-            #[cfg(target_os = "windows")]
-            {
-                self.native_keyboard.take();
-                self.native_keyboard_attempted = false;
-            }
-            return;
-        };
-        let connection = connection.lock().unwrap();
-        if !connection.connected || self.view_only {
-            self.capture.release(|event| connection.send_input(event));
-            return;
-        }
-        ctx.input(|input| {
-            self.capture.events(
-                super::input::events_outside_overlay(
-                    &input.events,
-                    transfer_overlay,
-                    input.pointer.hover_pos(),
-                ),
-                input.modifiers,
-                input.focused,
-                canvas,
-                clip,
-                size,
-                input.pointer.hover_pos(),
-                |event| {
-                    if self.send_clipboard
-                        || !matches!(
-                            event,
-                            Input::ClipboardText(_)
-                                | Input::ClipboardImage(_)
-                                | Input::ClipboardFiles(_)
-                        )
-                    {
-                        connection.send_input(event);
-                    }
-                },
-            );
-        });
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn sync_native_keyboard_capture(
-        &mut self,
-        ctx: &egui::Context,
-        focused: bool,
-        connected: bool,
-    ) {
-        if !connected || self.view_only || !self.capture.keyboard_capture() {
-            self.native_keyboard.take();
-            self.native_keyboard_attempted = false;
-            self.keyboard_capture_feedback = None;
-        } else if focused && self.native_keyboard.is_none() && !self.native_keyboard_attempted {
-            self.native_keyboard_attempted = true;
-            if let Some(connection) = &self.connection {
-                #[cfg(target_os = "linux")]
-                {
-                    self.native_keyboard = Some(super::x11_keyboard::NativeKeyboardCapture::start(
-                        connection.clone(),
-                        ctx.clone(),
-                        format!("{} - {}", self.host_name, self.protocol.label()),
-                        self.native_shortcut_tx.clone(),
-                        self.host_key_enabled,
-                    ));
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    self.native_keyboard =
-                        Some(super::windows_keyboard::NativeKeyboardCapture::start(
-                            connection.clone(),
-                            self.protocol,
-                            self.host_key_enabled,
-                            self.native_shortcut_tx.clone(),
-                            ctx.clone(),
-                        ));
-                }
-            }
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(capture) = &self.native_keyboard {
-            capture.set_focused(focused);
-        }
-        if let Some(Err(error)) = self
-            .native_keyboard
-            .as_mut()
-            .and_then(|capture| capture.poll_ready())
-        {
-            self.native_keyboard.take();
-            self.keyboard_capture_feedback = Some(format!(
-                "System shortcuts may stay local; use Send keys if needed. {error}"
-            ));
-        }
-    }
-
-    fn send_loading_keyboard(&mut self, ctx: &egui::Context) {
-        let Some(connection) = &self.connection else {
-            return;
-        };
-        let connection = connection.lock().unwrap();
-        if !connection.connected || self.view_only {
-            return;
-        }
-        ctx.input(|input| {
-            self.capture.events(
-                &input.events,
-                input.modifiers,
-                input.focused,
-                egui::Rect::NOTHING,
-                egui::Rect::NOTHING,
-                [0, 0],
-                None,
-                |event| {
-                    if self.send_clipboard
-                        || !matches!(
-                            event,
-                            Input::ClipboardText(_)
-                                | Input::ClipboardImage(_)
-                                | Input::ClipboardFiles(_)
-                        )
-                    {
-                        connection.send_input(event);
-                    }
-                },
-            );
-        });
-    }
 }
+
+include!("../../../shared/remote_desktop/viewer_input.rs");
 
 impl Drop for Viewer {
     fn drop(&mut self) {
@@ -1144,8 +995,10 @@ impl eframe::App for Viewer {
             self.last_connection_error = Some(status.clone());
             self.connection_error_notice = Some((Instant::now(), status.clone()));
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        self.sync_native_keyboard_capture(ctx, ctx.input(|input| input.focused), connected);
+        #[cfg(windows)]
+        self.sync_native_keyboard_capture(ctx, self.windows_viewer_has_keyboard_focus(ctx), connected);
+        #[cfg(target_os = "linux")]
+        self.sync_native_keyboard_capture(ctx, viewer_has_focus(ctx), connected);
         if self.clipboard_remote_prompt_revision != remote_clipboard_revision {
             self.clipboard_remote_prompt_revision = remote_clipboard_revision;
             self.clipboard_prompt_dismissed = false;

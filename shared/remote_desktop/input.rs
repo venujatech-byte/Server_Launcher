@@ -123,6 +123,9 @@ impl Capture {
                         Event::Paste(_) => b'v',
                         _ => unreachable!(),
                     };
+                    #[cfg(not(windows))]
+                    let shift = modifiers.shift;
+                    #[cfg(windows)]
                     let shift = modifiers.shift || (!modifiers.ctrl
                         && self.modifiers.ctrl && self.modifiers.shift);
                     self.sync_modifiers(Modifiers { ctrl: true, shift, ..modifiers }, &mut send);
@@ -510,6 +513,7 @@ mod tests {
         assert_eq!(keys, [(0xffe1, true), (0xffe3, true), (c, true), (c, false)]);
     }
 
+    #[cfg(windows)]
     #[test]
     fn synthesized_copy_keeps_shift_if_the_modifiers_were_released_in_the_frame() {
         let mut capture = Capture::new(false, false);

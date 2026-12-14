@@ -60,6 +60,8 @@ pub(crate) enum Input {
         extended: bool,
         pressed: bool,
     },
+    #[cfg(windows)]
+    RdpKeyboardSync(u8),
     Pointer {
         x: u16,
         y: u16,
@@ -107,7 +109,7 @@ impl Input {
                 Ok(false)
             }
             #[cfg(target_os = "windows")]
-            Self::RdpKey { .. } => Ok(false),
+            Self::RdpKey { .. } | Self::RdpKeyboardSync(_) => Ok(false),
             Self::UnicodeText(ch) => {
                 let codepoint = u32::from(ch);
                 let keysym = if codepoint <= 0xff {
@@ -212,6 +214,7 @@ pub(crate) struct Connection {
     pub(crate) remote_offer_has_non_image: bool,
     pub(crate) remote_clipboard_offer: (u64, usize),
     pub(crate) clipboard_file_download: Option<String>,
+    pub(crate) receiving_clipboard_image: bool,
     pub(crate) clipboard_file_download_progress: Option<super::rdp_clipboard::RemoteDownloadProgress>,
     pub(crate) vnc_screen: Option<[u8; 16]>,
     pub(crate) vnc_cursor: Option<Arc<egui::ColorImage>>,
@@ -276,6 +279,7 @@ impl Connection {
             remote_offer_has_non_image: false,
             remote_clipboard_offer: (0, 0),
             clipboard_file_download: None,
+            receiving_clipboard_image: false,
             clipboard_file_download_progress: None,
             vnc_screen: None,
             vnc_cursor: None,
@@ -406,7 +410,7 @@ impl Connection {
     }
 }
 
-include!("../../../shared/remote_desktop/vnc/connection_policy.rs");
+include!("vnc/connection_policy.rs");
 
 fn run(
     host: &SshRemoteHost,
@@ -558,7 +562,8 @@ fn run(
     }
     stream.write_all(&encodings)?;
     let writer = Arc::new(Mutex::new(stream.input_socket()?));
-    if !profile.view_only {
+    // The Windows toolbar can turn off view-only mode without reconnecting.
+    if cfg!(windows) || !profile.view_only {
         let (pending, overflow) = state.lock().unwrap().open_input();
         let writer = writer.clone();
         let clipboard_sent = state.lock().unwrap().clipboard_sent.clone();
@@ -720,12 +725,12 @@ fn run(
     }
 }
 
-include!("../../../shared/remote_desktop/vnc/protocol.rs");
+include!("vnc/protocol.rs");
 
-include!("../../../shared/remote_desktop/vnc/framebuffer.rs");
+include!("vnc/framebuffer.rs");
 
-include!("../../../shared/remote_desktop/vnc/tight.rs");
+include!("vnc/tight.rs");
 
-include!("../../../shared/remote_desktop/vnc/zrle.rs");
+include!("vnc/zrle.rs");
 
-include!("../../../shared/remote_desktop/vnc/tests.rs");
+include!("vnc/tests.rs");

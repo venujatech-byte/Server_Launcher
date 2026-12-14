@@ -86,7 +86,9 @@ impl ProfileTransitionLease {
     /// completed a durable activation. Move the same locked descriptor into
     /// the active lease without releasing or reacquiring it. The current
     /// profile and complete active layout must still match. This does not
-    /// authenticate settings. A failed promotion returns no active guard.
+    /// authenticate settings. On error the reservation is dropped and no
+    /// active lease is returned. Never continue with a stale state decision
+    /// or fall back to legacy storage after a failed promotion.
     pub fn promote(self, config_home: &File) -> io::Result<ProfileLease> {
         if !matches!(self.intent, ProfileTransitionIntent::ReserveActivation) {
             return Err(unsafe_layout());

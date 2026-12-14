@@ -224,6 +224,56 @@ fn incomplete_complete_or_linked_vault_never_admits_a_legacy_writer_or_first_act
     fixture.deny_inactive_modes();
 }
 
+fn stage_layout(profile: &Path) {
+    let vault = profile.join(".launcher-vault");
+    private_dir(&vault);
+    private_file(&vault.join("settings.slvault"), b"synthetic layout bytes");
+    private_file(&vault.join("active.v1"), b"");
+}
+
+#[test]
+fn shared_guard_cannot_promote_even_if_a_complete_layout_appears() {
+    let fixture = Fixture::new();
+    let shared = fixture.admit(Intent::SharedLegacy).unwrap();
+    stage_layout(&fixture.profile());
+    assert!(matches!(shared.promote(&fixture.config_home), Err(error)
+        if error.kind() == io::ErrorKind::InvalidData));
+    fixture.deny_inactive_modes();
+}
+
+#[test]
+fn incomplete_promotion_drops_reservation_but_does_not_allow_legacy_writes() {
+    let fixture = Fixture::new();
+    let reserve = fixture.admit(Intent::ReserveActivation).unwrap();
+    let vault = fixture.profile().join(".launcher-vault");
+    private_dir(&vault);
+    private_file(&vault.join("settings.slvault"), b"synthetic layout bytes");
+
+    assert!(matches!(reserve.promote(&fixture.config_home), Err(error)
+        if error.kind() == io::ErrorKind::NotFound));
+    // InvalidData (rather than WouldBlock) proves the reservation was dropped
+    // but the incomplete storage still closes both admission modes.
+    for intent in [Intent::SharedLegacy, Intent::ReserveActivation] {
+        assert!(matches!(fixture.admit(intent), Err(error)
+            if error.kind() == io::ErrorKind::InvalidData));
+    }
+}
+
+#[test]
+fn reserved_profile_cannot_promote_through_a_replaced_canonical_directory() {
+    let fixture = Fixture::new();
+    let reserve = fixture.admit(Intent::ReserveActivation).unwrap();
+    stage_layout(&fixture.profile());
+
+    let moved = fixture.temp.path().join("moved");
+    fs::rename(fixture.profile(), moved).unwrap();
+    private_dir(&fixture.profile());
+    stage_layout(&fixture.profile());
+    assert!(matches!(reserve.promote(&fixture.config_home), Err(error)
+        if error.kind() == io::ErrorKind::InvalidData));
+    fixture.deny_inactive_modes();
+}
+
 #[test]
 fn cooperating_active_reader_contends_through_same_descriptor_handoff() {
     let fixture = Fixture::new();
@@ -234,10 +284,7 @@ fn cooperating_active_reader_contends_through_same_descriptor_handoff() {
     let flags = unsafe { libc::fcntl(original_fd, libc::F_GETFD) };
     assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
 
-    let vault = fixture.profile().join(".launcher-vault");
-    private_dir(&vault);
-    private_file(&vault.join("settings.slvault"), b"synthetic layout bytes");
-    private_file(&vault.join("active.v1"), b"");
+    stage_layout(&fixture.profile());
     gate.recheck(&fixture.config_home).unwrap();
 
     fixture.compete(Intent::SharedLegacy);

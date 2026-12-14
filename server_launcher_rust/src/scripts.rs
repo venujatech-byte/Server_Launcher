@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
+#[path = "../../shared/script_askpass.rs"]
+mod askpass;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptRunStatus {
     Idle,
@@ -216,53 +219,7 @@ pub fn execute_local_script(
         script.shell.trim()
     };
 
-    let askpass_setup: Option<(std::path::PathBuf, std::path::PathBuf)> =
-        if let Some(pwd) = sudo_password {
-        if !pwd.is_empty() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let dir = std::env::temp_dir().join(format!(
-                    ".sl_askpass_{}_{}",
-                    std::process::id(),
-                    chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
-                ));
-                if std::fs::create_dir_all(&dir).is_ok() {
-                    let askpass_path = dir.join("askpass");
-                    let askpass_content = format!(
-                        "#!/bin/sh\ncat << '__LAUNCHER_SUDO_PASS_EOF__'\n{}\n__LAUNCHER_SUDO_PASS_EOF__\n",
-                        pwd
-                    );
-                    if std::fs::write(&askpass_path, askpass_content).is_ok() {
-                        let _ = std::fs::set_permissions(&askpass_path, std::fs::Permissions::from_mode(0o700));
-
-                        let sudo_wrapper_path = dir.join("sudo");
-                        let real_sudo = which_sudo().unwrap_or_else(|| "/usr/bin/sudo".to_string());
-                        let sudo_wrapper_content = format!(
-                            "#!/bin/sh\nexport SUDO_ASKPASS='{}'\nexec \"{}\" -A \"$@\"\n",
-                            askpass_path.display(),
-                            real_sudo
-                        );
-                        let _ = std::fs::write(&sudo_wrapper_path, sudo_wrapper_content);
-                        let _ = std::fs::set_permissions(&sudo_wrapper_path, std::fs::Permissions::from_mode(0o700));
-                        Some((dir, askpass_path))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let askpass_setup = askpass::setup(sudo_password);
 
     let mut cmd = Command::new(shell);
     let script_cmd = if askpass_setup.is_some() && (shell == "bash" || shell == "sh" || shell == "zsh") {

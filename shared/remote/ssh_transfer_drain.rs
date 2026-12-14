@@ -55,7 +55,7 @@ impl State {
 }
 
 impl TransferDrain {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(Mutex::new(State {
             accepting: true,
             workers: Vec::new(),
@@ -121,5 +121,52 @@ impl TransferDrain {
                 return false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn missing_os_exit_keeps_a_joined_worker_unconfirmed() {
+        let workers = TransferDrain::new();
+        let (sent, entered) = mpsc::channel();
+        workers
+            .start(move |proof| {
+                proof.spawned();
+                proof.reaped(None);
+                sent.send(()).unwrap();
+            })
+            .unwrap();
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(workers.fence());
+        assert!(!workers.wait(Duration::from_millis(100)));
+        assert!(workers.0.lock().unwrap().unconfirmed);
+    }
+
+    #[test]
+    fn a_worker_panic_cannot_certify_completion() {
+        let workers = TransferDrain::new();
+        let (sent, entered) = mpsc::channel();
+        workers
+            .start(move |_| {
+                sent.send(()).unwrap();
+                panic!("synthetic transfer worker error");
+            })
+            .unwrap();
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(workers.fence());
+        assert!(!workers.wait(Duration::from_millis(100)));
+        assert!(workers.0.lock().unwrap().unconfirmed);
+    }
+
+    #[test]
+    fn open_tracker_is_not_a_drained_tracker() {
+        let workers = TransferDrain::new();
+        assert!(!workers.wait(Duration::ZERO));
+        assert!(workers.fence());
+        assert!(workers.wait(Duration::ZERO));
     }
 }

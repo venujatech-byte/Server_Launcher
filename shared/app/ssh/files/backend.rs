@@ -22,6 +22,12 @@ pub(super) enum Job {
     DesktopClipboardDownload(Vec<String>, std::path::PathBuf),
 }
 
+impl Job {
+    fn owns_data_transfer(&self) -> bool {
+        matches!(self, Self::Transfer(_) | Self::DesktopUploadTo(_, _) | Self::DesktopClipboardDownload(_, _))
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Outcome {
     Listing(model::Listing),
@@ -46,7 +52,7 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
-    let rejection = matches!(&job, Job::Transfer(_) | Job::DesktopUploadTo(_, _) | Job::DesktopClipboardDownload(_, _))
+    let rejection = job.owns_data_transfer()
         .then(|| (tx.clone(), ctx.clone()));
     let task = move |proof: Option<&TransferCapture>| {
         let outcome = match (job, proof) {
@@ -397,4 +403,16 @@ done"#,
         | Job::DesktopUploadTo(_, _)
         | Job::DesktopClipboardDownload(_, _) => unreachable!(),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn only_data_transfer_jobs_own_the_transfer_registry() {
+    assert!(Job::Transfer(transfers::Transfer::Dropped(String::new(), Vec::new())).owns_data_transfer());
+    assert!(Job::DesktopUploadTo(Vec::new(), String::new()).owns_data_transfer());
+    assert!(Job::DesktopClipboardDownload(Vec::new(), std::path::PathBuf::new()).owns_data_transfer());
+    assert!(!Job::List(String::new()).owns_data_transfer());
+    assert!(!Job::RunShell(String::new(), Vec::new()).owns_data_transfer());
+    assert!(!Job::Micro(String::new(), false).owns_data_transfer());
+    assert!(!Job::Delete(Vec::new()).owns_data_transfer());
 }

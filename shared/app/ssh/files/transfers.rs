@@ -561,3 +561,8 @@ mod tests {
         assert_eq!(absolute_upload_path(absolute_path.clone(), working_directory), absolute_path);
     }
 }
+
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "transfer_retirement_fixture.rs"]
+mod retirement_fixture;

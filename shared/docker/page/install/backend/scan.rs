@@ -23,7 +23,9 @@ if [ -n "$manager" ] && command -v "$manager" >/dev/null 2>&1; then printf 'mana
 if command -v docker >/dev/null 2>&1; then printf 'docker=yes\n'; else printf 'docker=no\n'; fi
 if command -v dockerd >/dev/null 2>&1; then printf 'engine_binary=yes\n'; fi
 state=absent
+service_config=
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    service_config=/etc/systemd/system/docker.service.d
     printf 'init=systemd\n'
     case "$(systemctl show docker.service -p LoadState --value 2>/dev/null)" in
         loaded) state=installed ;;
@@ -37,9 +39,16 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     esac
     if systemctl is-active --quiet docker.service 2>/dev/null; then printf 'engine_running=yes\n'; fi
 elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    service_config=/etc/conf.d/docker
     printf 'init=openrc\n'
     if [ -x /etc/init.d/docker ]; then state=installed; fi
     if rc-service docker status >/dev/null 2>&1; then printf 'engine_running=yes\n'; fi
+fi
+# A fresh install can start the daemon before verification and reuse old settings.
+if [ "$state" = absent ]; then
+    for path in /etc/docker/daemon.json "$service_config"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then state=unknown; fi
+    done
 fi
 if [ "$state" = installed ]; then printf 'engine_installed=yes\n'; fi
 if [ "$state" = unknown ] || { [ "$state" = absent ] && [ -S /var/run/docker.sock ]; } ||
@@ -234,5 +243,21 @@ fn ambiguous_scan_cannot_select_an_install_plan() {
     let scan = "platform=linux\nid=debian\narch=x86_64\nprivilege=sudo\ndocker=no\n";
     for extra in ["docker=yes", "privilege=root", "engine_running=yes", "engine_installed=unknown"] {
         assert!(Facts::parse(format!("{scan}{extra}").as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn retained_daemon_settings_only_block_new_engine_setup() {
+    for (id, version, manager, init, path) in [
+        ("debian", "13", "apt-get", "systemd", "/etc/systemd/system/docker.service.d"),
+        ("alpine", "3.25.0", "apk", "openrc", "/etc/conf.d/docker"),
+    ] {
+        assert!(LINUX_SCAN.contains(path));
+        let scan = format!("platform=linux\nid={id}\nversion={version}\nmanager={manager}\ninit={init}\narch=x86_64\nprivilege=root\n");
+        let fresh = Facts::parse(format!("{scan}docker=no\nengine_conflict=yes").as_bytes()).unwrap();
+        assert!(Plan::build(&fresh, Mode::Engine, false).is_err());
+        assert!(Plan::build(&fresh, Mode::Cli, false).is_ok());
+        let existing = Facts::parse(format!("{scan}docker=yes\nengine_installed=yes").as_bytes()).unwrap();
+        assert_eq!(Plan::build(&existing, Mode::Engine, false).unwrap().action, "Start Docker");
     }
 }

@@ -65,3 +65,13 @@ and [aarch64](https://download.docker.com/linux/static/stable/aarch64/).
 Archive data was inspected, not executed. Extract only that member after
 matching the pinned digest. No plugin, daemon or PATH changes. A version bump
 must recheck both digests and member paths. Other Engine targets stay manual.
+
+## F-544: retained Engine configuration
+
+Before a fresh Engine install only, stop for review if the scan sees
+[daemon.json](https://docs.docker.com/engine/daemon/), the
+[systemd service drop-in directory](https://docs.docker.com/engine/daemon/proxy/)
+or [Alpine OpenRC's Docker settings](https://github.com/alpinelinux/aports/blob/3.25-stable/community/docker/docker.confd)
+for the detected init system. Check existence and dangling symlinks only.
+Do not read, change or delete settings. An installed service retains its
+start-only path and this check does not block CLI-only setup.

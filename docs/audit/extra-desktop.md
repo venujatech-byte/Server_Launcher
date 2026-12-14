@@ -54,3 +54,21 @@ table. The 2,221-line file now has 163 lines, with 17 focused files alongside
 the existing input handler. Locked all-targets workspace checks passed on Linux
 and Windows GNU with existing warnings. No native keyboard, image-clipboard,
 transfer, frame-timing or pixel-parity claim.
+
+## F-713 · maintenance · native viewer boundary
+
+In each `src/remote_desktop/viewer.rs:3`, launch configuration and viewer state
+were nearly identical, as was the screenshot result popup at Linux line 384
+and Windows line 385. Extract only matching code to `viewer/launch.rs` and
+`viewer/screenshot_result.rs`. A native state record holds clipboard ownership
+and, on the Linux edition only, custom titlebar data. The decoration choice and
+screenshot error messages remain edition-specific. Keep each edition's menu in
+its own `src/remote_desktop/viewer/clipboard_menu.rs` because progress, resend
+and enable conditions differ.
+
+Source check: normalized entry and screenshot blocks matched byte for byte
+across editions after isolating those native differences. The syntax-tree
+literal multisets were unchanged for Linux (902) and Windows (928) relative
+to F-712, excluding include paths. Both locked all-targets workspace checks
+passed with existing warnings. Native clipboard ownership, window decorations
+and screenshots remain unverified.

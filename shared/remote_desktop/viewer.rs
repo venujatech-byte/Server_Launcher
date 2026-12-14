@@ -18,6 +18,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+include!("viewer/launch.rs");
 include!("viewer/connection.rs");
 include!("viewer/certificate.rs");
 include!("viewer/vnc_warning.rs");
@@ -33,6 +34,7 @@ include!("viewer/send_keys_menu.rs");
 include!("viewer/notifications.rs");
 include!("viewer/file_transfer.rs");
 include!("viewer/recording_result.rs");
+include!("viewer/screenshot_result.rs");
 include!("viewer/connection_overlay.rs");
 include!("viewer/canvas.rs");
 include!("viewer_input.rs");

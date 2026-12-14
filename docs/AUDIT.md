@@ -369,6 +369,10 @@ Continuing the same isolated estimate, Bluetooth changes 122,338 → 121,878 and
 
 `server_launcher_{rust,windows}/src/app/sensors/processes.rs:6` shared 9,839 normalized table tokens after setting aside the native Task Manager link, process grouping and label variants. Keep those exact differences in each edition. Share the rendering and its typed interaction result. Both editions retain byte-for-byte keyboard handling, selection updates and actions after the table. No new process launches, style or timing changes; native pixels and interactions remain unverified.
 
+### F-896 · Shared Windows package discovery (low)
+
+Both editions compile a Windows Apps backend at `src/apps/windows.rs`. Ten inventory, details and parser items are byte-identical and can share source. The local registry and Store discovery, PowerShell encoding, icon handling, application launch, update checks and ordering, privilege handling, and all package mutations remain in the respective edition. The remaining local source in both editions is checked byte-for-byte. No command, privileges, native behavior or package policy changed; no real package jobs ran.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

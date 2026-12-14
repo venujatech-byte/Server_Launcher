@@ -48,7 +48,7 @@ impl Maintenance {
                 ui.label(RichText::new(title).size(21.0).strong());
             };
             let mut header_actions = |ui: &mut Ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                actions_row(ui, |ui| {
                     close = ui.add(page::focus_button(button(lucide::X, p.bg_button, p.text_primary)))
                         .on_hover_text("Close dialog").clicked();
                     refresh = ui.add_enabled(!refreshing && !stale, page::focus_button(button(
@@ -91,10 +91,23 @@ impl Maintenance {
             }
 
             ui.add_space(5.0);
+            // Give the auto-sized form's scroll body its own viewport budget.
+            let header_height = ui.next_widget_position().y - ui.max_rect().top();
+            let footer_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 5.0;
+            let frame_and_screen_padding = 64.0;
+            let body_height =
+                (ctx.screen_rect().height() - header_height - footer_height - frame_and_screen_padding)
+                    .max(48.0);
+            let bounds = egui::Rect::from_min_size(
+                ui.next_widget_position(),
+                egui::vec2(ui.available_width(), body_height),
+            );
+            let mut body = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
             egui::ScrollArea::vertical()
                 .id_salt("maintenance-content")
-                .max_height((ctx.screen_rect().height() - 158.0).max(48.0))
-                .show(ui, |ui| {
+                .max_height(body_height)
+                .min_scrolled_height(48.0)
+                .show(&mut body, |ui| {
                     let can_prune = match &self.report {
                         Some(Ok(report)) => {
                             usage::summary(ui, &report.rows);
@@ -132,7 +145,7 @@ impl Maintenance {
                             if let Some(error) = &self.error {
                                 ui.colored_label(p.danger, error);
                             }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            actions_row(ui, |ui| {
                                 if ui.add_enabled(enabled, page::focus_button(button("Confirm cache cleanup", p.danger, egui::Color32::WHITE)))
                                     .on_disabled_hover_text("Wait for the engine connection and any cleanup job.").clicked()
                                 {
@@ -159,7 +172,7 @@ impl Maintenance {
                                         ui.add_space(4.0);
                                         ui.add(egui::DragValue::new(&mut self.days).range(1..=365).suffix(" days"));
                                     });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                actions_row(ui, |ui| {
                                     if ui.add_enabled(enabled, page::focus_button(page::primary(ui, &format!("{}  Review cleanup", lucide::EYE))))
                                         .on_disabled_hover_text("An online Buildx engine and a current disk usage report are required.").clicked()
                                     {
@@ -170,8 +183,9 @@ impl Maintenance {
                         }
                     });
                 });
+            ui.advance_cursor_after_rect(body.min_rect());
             ui.add_space(5.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            actions_row(ui, |ui| {
                 close |= ui.add(page::focus_button(button("Close", p.bg_button, p.text_primary))).clicked();
             });
             close |= ui.input(|input| input.key_pressed(egui::Key::Escape));
@@ -192,4 +206,12 @@ fn button(label: &str, fill: egui::Color32, text: egui::Color32) -> egui::Button
         .fill(fill)
         .stroke(egui::Stroke::NONE)
         .rounding(100.0)
+}
+
+fn actions_row(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+        egui::Layout::right_to_left(egui::Align::Center),
+        draw,
+    );
 }

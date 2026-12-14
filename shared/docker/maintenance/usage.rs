@@ -56,33 +56,40 @@ pub(super) fn summary(ui: &mut Ui, rows: &[Usage]) {
     let used = sum(rows.iter().map(|row| row.size.value));
     let reclaimable = sum(rows.iter().map(|row| row.reclaimable.value));
     ui_kit::form_section(ui, |ui| {
-        ui.columns(2, |columns| {
-            let value =
-                |total: Option<u64>| total.map_or_else(|| "Unavailable".into(), display_bytes);
-            columns[0].label(RichText::new("Used on this engine").color(p.text_muted));
-            columns[0].label(RichText::new(value(used)).size(23.0).strong());
-            columns[1].with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
-                ui.label(RichText::new("Can be reclaimed").color(p.text_muted));
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-                    |ui| {
-                        if let Some((used, reclaimable)) = used.zip(reclaimable) {
-                            ui_kit::chip(
-                                ui,
-                                &format!("{:.0}%", share(reclaimable, used) * 100.0),
-                                p.warning,
-                            );
-                        }
-                        ui.label(
-                            RichText::new(value(reclaimable))
-                                .color(p.warning)
-                                .size(23.0)
-                                .strong(),
-                        );
-                    },
+        let metric = |ui: &mut Ui, label, total, color, percent| {
+            ui.colored_label(p.text_muted, label);
+            // Start from a row height, not the enclosing scroll area's height.
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(amount(total))
+                        .color(color)
+                        .size(23.0)
+                        .strong(),
                 );
+                if let Some(percent) = percent {
+                    ui_kit::chip(ui, &format!("{percent:.0}%"), p.warning);
+                }
             });
-        });
+        };
+        let used_metric = |ui: &mut Ui| {
+            metric(ui, "Used on this engine", used, p.text_primary, None);
+        };
+        let reclaimable_metric = |ui: &mut Ui| {
+            let percent = reclaimable
+                .zip(used)
+                .map(|(part, total)| share(part, total) * 100.0);
+            metric(ui, "Can be reclaimed", reclaimable, p.warning, percent);
+        };
+        if ui.available_width() >= 320.0 {
+            ui.columns(2, |columns| {
+                used_metric(&mut columns[0]);
+                reclaimable_metric(&mut columns[1]);
+            });
+        } else {
+            used_metric(ui);
+            ui.add_space(3.0);
+            reclaimable_metric(ui);
+        }
         ui.add_space(3.0);
         let (track, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
@@ -105,10 +112,21 @@ pub(super) fn summary(ui: &mut Ui, rows: &[Usage]) {
         }
         ui.horizontal_wrapped(|ui| {
             for row in rows {
-                ui.horizontal(|ui| {
-                    ui.colored_label(category_color(&row.kind, &p), "●");
-                    ui.label(RichText::new(format!("{} {}", row.kind, amount(row.size.value))).small());
-                });
+                let mut entry = egui::text::LayoutJob::default();
+                let font = egui::TextStyle::Small.resolve(ui.style());
+                entry.append(
+                    "●  ",
+                    0.0,
+                    egui::TextFormat::simple(font.clone(), category_color(&row.kind, &p)),
+                );
+                let label = format!("{} {}", row.kind, amount(row.size.value));
+                entry.append(
+                    &label,
+                    0.0,
+                    egui::TextFormat::simple(font, ui.visuals().text_color()),
+                );
+                ui.add(egui::Label::new(entry).truncate())
+                    .on_hover_text(label);
             }
         });
     });
@@ -124,7 +142,11 @@ pub(super) fn table(ui: &mut Ui, rows: &[Usage]) {
             let p = page::theme(ui);
             let content = width - 20.0 - 4.0 * ui.spacing().item_spacing.x;
             let widths = [0.32, 0.11, 0.11, 0.17, 0.29].map(|fraction| content * fraction);
-            page::table_header(ui, ["Type", "Total", "Active", "Size", "Reclaimable"], widths);
+            page::table_header(
+                ui,
+                ["Type", "Total", "Active", "Size", "Reclaimable"],
+                widths,
+            );
             let centered = egui::Layout::left_to_right(egui::Align::Center);
             let label_height = ui.text_style_height(&egui::TextStyle::Body);
             let reclaim_height = label_height + ui.spacing().item_spacing.y + 4.0;
@@ -153,7 +175,9 @@ pub(super) fn table(ui: &mut Ui, rows: &[Usage]) {
                             )
                             .on_hover_text(&row.size.raw);
                             page::column(ui, widths[4], reclaim_height, |ui| {
-                                let fraction = row.reclaimable.value
+                                let fraction = row
+                                    .reclaimable
+                                    .value
                                     .zip(row.size.value)
                                     .map(|(part, total)| share(part, total));
                                 let heading = match fraction {

@@ -35,3 +35,22 @@ command text and control labels. The only omitted literal was a zero for a VNC
 port argument the Host Details tab never used. Locked all-targets workspace
 checks passed for Linux and Windows GNU with existing warnings. Execution,
 cancellation, rescanning, focus and popup visuals still need native checks.
+
+## F-712 · maintenance · viewer pages, menus and overlays
+
+At `viewer.rs:320–1970`, one update method mixed the RDP certificate prompt,
+direct VNC warning, remote frame synchronization, toolbar, file transfer, retry
+and canvas. Keep the rendering sequence in `viewer.rs`. Move the distinct
+views to `viewer/`, giving the toolbar menus their own files. Preserve the
+single snapshot of transport state per frame. Keep the differing native window,
+capture, screenshot and clipboard policies in their respective editions.
+The two Send Keys surfaces at lines 271 and 1246 have the same shortcut table
+but different click handling. Share the table, not the handlers. The RDP and
+VNC size menus intentionally differ.
+
+Source check: both 14-entry shortcut arrays had the same labels, order and key
+sequences. The only viewer string-count difference was removing that duplicate
+table. The 2,221-line file now has 163 lines, with 17 focused files alongside
+the existing input handler. Locked all-targets workspace checks passed on Linux
+and Windows GNU with existing warnings. No native keyboard, image-clipboard,
+transfer, frame-timing or pixel-parity claim.

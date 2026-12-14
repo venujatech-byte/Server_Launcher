@@ -28,6 +28,7 @@ enum Privilege {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Facts {
+    ssh_binding: Option<String>,
     pub(super) windows: bool,
     pub(super) id: String,
     pub(super) version: String,
@@ -195,8 +196,12 @@ pub(super) fn install(
     if password.contains(['\0', '\r', '\n']) {
         return Err("Enter a single-line sudo password.".into());
     }
-    let current = scan(target, cancel)?;
-    if &current != reviewed || Plan::build(&current, plan.mode, plan.remote).as_ref() != Ok(plan) {
+    let remote = target.0.is_some();
+    if plan.remote != remote
+        || reviewed.ssh_binding != target.binding()
+        || Plan::build(reviewed, plan.mode, remote).as_ref() != Ok(plan)
+        || scan(target, cancel)? != *reviewed
+    {
         return Err("The target changed since the review. Scan it again before installing.".into());
     }
     for (index, step) in plan.steps.iter().enumerate() {

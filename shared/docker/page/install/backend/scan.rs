@@ -91,6 +91,7 @@ impl Facts {
                 .collect::<String>()
         };
         Some(Self {
+            ssh_binding: None,
             windows,
             installed,
             privilege,
@@ -108,6 +109,12 @@ impl Facts {
             archive_tools: get("archive_tools") == "yes",
         })
     }
+}
+
+fn scanned_facts(target: &Target, windows: bool, output: &[u8]) -> Option<Facts> {
+    let mut facts = Facts::parse(output)?;
+    facts.ssh_binding = target.binding();
+    (facts.windows == windows).then_some(facts)
 }
 
 fn read(
@@ -132,7 +139,7 @@ pub(in crate::docker::page::install) fn scan(target: &Target, cancel: &AtomicBoo
         (!cfg!(windows) || target.0.is_some()).then(|| read(target, false, LINUX_SCAN, cancel));
     if let Some(Ok(output)) = &linux {
         if output.status.success() {
-            if let Some(facts) = Facts::parse(&output.stdout) {
+            if let Some(facts) = scanned_facts(target, false, &output.stdout) {
                 return Ok(facts);
             }
         } else if output.status.code() == Some(255) {
@@ -145,7 +152,7 @@ pub(in crate::docker::page::install) fn scan(target: &Target, cancel: &AtomicBoo
     if cfg!(windows) || target.0.is_some() {
         if let Ok(output) = read(target, true, WINDOWS_SCAN, cancel) {
             if output.status.success() {
-                if let Some(facts) = Facts::parse(&output.stdout) {
+                if let Some(facts) = scanned_facts(target, true, &output.stdout) {
                     return Ok(facts);
                 }
             }
@@ -156,4 +163,23 @@ pub(in crate::docker::page::install) fn scan(target: &Target, cancel: &AtomicBoo
         _ => "Could not identify a Linux or Windows target. Check the host connection and shell."
             .into(),
     })
+}
+
+#[test]
+fn installation_scan_is_bound_to_the_profile_and_probe_platform() {
+    let mut host: crate::config::SshRemoteHost = serde_json::from_str(
+        r#"{"id":"test","name":"Test","host":"example.invalid"}"#,
+    ).unwrap();
+    let first = Target::new(Some(&host));
+    host.port += 1;
+    let second = Target::new(Some(&host));
+    let probe = b"platform=linux\nid=debian\narch=x86_64\ndocker=no\n";
+    let facts = scanned_facts(&first, false, probe).unwrap();
+    assert_ne!(facts, scanned_facts(&second, false, probe).unwrap());
+    assert_ne!(facts, scanned_facts(&Target::new(None), false, probe).unwrap());
+    assert!(scanned_facts(&first, true, probe).is_none());
+    let command = first.command(false, "docker --version", Privilege::Direct, false);
+    let args: Vec<_> = command.get_args().collect();
+    assert!(args.iter().any(|s| *s == "StrictHostKeyChecking=yes"));
+    assert!(args.windows(2).any(|p| p[0] == "-S" && p[1] == "none"));
 }

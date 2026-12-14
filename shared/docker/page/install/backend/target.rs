@@ -1,7 +1,7 @@
 //! Construct platform-specific installer commands for the reviewed machine.
 
 use super::Privilege;
-use crate::{config::SshRemoteHost, docker::{quote_posix, ssh_engine::build_docker_binary_ssh_command}};
+use crate::{config::SshRemoteHost, docker::{quote_posix, ssh_engine::{fresh_ssh_command, profile_binding}}};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::process::Command;
 
@@ -14,6 +14,10 @@ impl Target {
             host.strict_host_key = true;
             host
         }))
+    }
+
+    pub(super) fn binding(&self) -> Option<String> {
+        self.0.as_ref().map(profile_binding)
     }
 
     pub(super) fn command(
@@ -49,7 +53,7 @@ impl Target {
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            build_docker_binary_ssh_command(host, &command)
+            fresh_ssh_command(host, &command)
         } else {
             let mut command = Command::new(&args[0]);
             command.args(&args[1..]);

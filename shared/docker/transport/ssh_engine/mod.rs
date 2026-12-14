@@ -198,6 +198,11 @@ pub(in crate::docker) fn ssh_query_command(
     ssh_read_command(host, request, socket, false)
 }
 
+// Installer scans and writes must not inherit an existing multiplexed login.
+pub(in crate::docker) fn fresh_ssh_command(host: &SshRemoteHost, request: &str) -> Command {
+    ssh_read_command(host, request, None, true)
+}
+
 fn ssh_read_command(
     host: &SshRemoteHost,
     request: &str,

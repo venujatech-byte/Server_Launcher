@@ -114,6 +114,12 @@ impl Viewer {
                 }
             }
             clipboard.set_focused(connected && clipboard_focused(ctx));
+            if !connected || !self.receive_clipboard || !self.send_clipboard_images {
+                clipboard.take_image_written();
+                self.clipboard_image_written = None;
+            } else if let Some(written) = clipboard.take_image_written() {
+                self.clipboard_image_written = Some(written);
+            }
             if let Some(notice) = clipboard.take_notice() {
                 self.clipboard_notice = Some((Instant::now(), notice.into()));
             }

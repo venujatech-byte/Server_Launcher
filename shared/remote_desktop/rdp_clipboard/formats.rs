@@ -90,6 +90,8 @@ impl CliprdrBackend for ClipboardBackend {
             }
             _ => FormatDataResponse::new_error(),
         });
+        self.reply_is_image = matches!(request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5)
+            && self.reply.as_ref().is_some_and(|reply| !reply.is_error());
         #[cfg(debug_assertions)]
         if let Some(reply) = &self.reply {
             if matches!(request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5) {

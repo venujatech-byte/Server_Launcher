@@ -228,7 +228,7 @@ pub(crate) struct Connection {
     pub(crate) remote_offer_has_non_image: bool,
     pub(crate) remote_clipboard_offer: (u64, usize),
     pub(crate) clipboard_file_download: Option<String>,
-    pub(crate) receiving_clipboard_image: bool,
+    pub(crate) clipboard_image_activity: super::rdp_clipboard::ImageActivity,
     pub(crate) clipboard_file_download_progress: Option<super::rdp_clipboard::RemoteDownloadProgress>,
     pub(crate) vnc_screen: Option<[u8; 16]>,
     pub(crate) vnc_cursor: Option<Arc<egui::ColorImage>>,
@@ -293,7 +293,7 @@ impl Connection {
             remote_offer_has_non_image: false,
             remote_clipboard_offer: (0, 0),
             clipboard_file_download: None,
-            receiving_clipboard_image: false,
+            clipboard_image_activity: Default::default(),
             clipboard_file_download_progress: None,
             vnc_screen: None,
             vnc_cursor: None,
@@ -338,6 +338,7 @@ impl Connection {
                 state.clipboard_unsupported = Arc::new(AtomicBool::new(false));
                 state.clipboard_text = None;
                 state.clipboard_image = None;
+                state.clipboard_image_activity = Default::default();
                 state.remote_clipboard_paths.clear();
                 state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), 0);
                 state.clipboard_file_download = None;

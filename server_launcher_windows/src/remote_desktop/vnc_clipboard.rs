@@ -4,7 +4,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use image::ImageEncoder;
@@ -22,6 +22,7 @@ struct Mailbox {
     remote_photo: Option<(u64, String)>,
     received_image_bytes: u64,
     sending_image: bool,
+    sent_image_at: Option<Instant>,
     photo_result: Option<(u64, Result<ClipboardImage, String>)>,
 }
 
@@ -96,7 +97,11 @@ done
                     (outgoing, remote_photo)
                 };
                 let result = if let Some(ref image) = outgoing {
-                    worker_mailbox.lock().unwrap().sending_image = true;
+                    {
+                        let mut mailbox = worker_mailbox.lock().unwrap();
+                        mailbox.sending_image = true;
+                        mailbox.sent_image_at = None;
+                    }
                     ctx.request_repaint();
                     let result = encode_png(image, limit, max_png).and_then(|png| {
                         let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped, None)?;
@@ -119,7 +124,11 @@ done
                         ctx.request_repaint();
                         Ok(())
                     });
-                    worker_mailbox.lock().unwrap().sending_image = false;
+                    {
+                        let mut mailbox = worker_mailbox.lock().unwrap();
+                        mailbox.sending_image = false;
+                        mailbox.sent_image_at = result.is_ok().then(Instant::now);
+                    }
                     ctx.request_repaint();
                     result
                 } else if let Some((revision, path)) = remote_photo {
@@ -225,9 +234,9 @@ done
         self.worker.unpark();
     }
 
-    pub(super) fn image_progress(&self) -> (bool, u64) {
+    pub(super) fn image_progress(&self) -> (bool, u64, Option<Instant>) {
         let mailbox = self.mailbox.lock().unwrap();
-        (mailbox.sending_image, mailbox.received_image_bytes)
+        (mailbox.sending_image, mailbox.received_image_bytes, mailbox.sent_image_at)
     }
 
     pub(super) fn receive(&self) -> Option<ClipboardImage> {

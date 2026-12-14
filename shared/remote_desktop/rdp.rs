@@ -575,7 +575,7 @@ fn run(
             .map(|clipboard| {
                 let received = clipboard.received.take();
                 let received_image = clipboard.received_image.take();
-                let reply = clipboard.reply.take();
+                let reply = clipboard.take_reply();
                 let file_response = clipboard.take_file_response();
                 let remote_file_request = clipboard.take_remote_file_request();
                 let request_format = if clipboard.ready {
@@ -604,7 +604,7 @@ fn run(
             file_response,
             remote_file_request,
             request_format,
-            receiving_image,
+            mut receiving_image,
             remote_file_offer,
             remote_offer_has_non_image,
             download_progress,
@@ -619,10 +619,11 @@ fn run(
                 state.lock().unwrap().clipboard_image = Some(image);
                 ctx.request_repaint();
             }
-            let sent_clipboard = reply.as_ref().is_some_and(|reply| !reply.is_error());
+            let sent_clipboard = reply.as_ref().is_some_and(|(reply, _)| !reply.is_error());
+            let image_reply = reply.as_ref().is_some_and(|(_, image)| *image);
             #[cfg(debug_assertions)]
             let had_reply = reply.is_some();
-            let response = reply.and_then(|reply| {
+            let response = reply.and_then(|(reply, _)| {
                 stage
                     .get_svc_processor_mut::<CliprdrClient>()?
                     .submit_format_data(reply)
@@ -631,15 +632,22 @@ fn run(
             if let Some(packet) = response
                 .and_then(|message| stage.process_svc_processor_messages(message).ok())
             {
+                if image_reply {
+                    let mut state = state.lock().unwrap();
+                    state.clipboard_image_activity.sending = Some(Instant::now());
+                    state.clipboard_image_activity.sent = None;
+                    ctx.request_repaint();
+                }
                 framed.write_all(&packet)?;
                 #[cfg(debug_assertions)]
                 trace(format_args!("format reply submitted ok={sent_clipboard}"));
                 if sent_clipboard {
-                    state
-                        .lock()
-                        .unwrap()
-                        .clipboard_sent
-                        .store(true, Ordering::Relaxed);
+                    let mut state = state.lock().unwrap();
+                    state.clipboard_sent.store(true, Ordering::Relaxed);
+                    if image_reply {
+                        state.clipboard_image_activity.sending = None;
+                        state.clipboard_image_activity.sent = Some(Instant::now());
+                    }
                     ctx.request_repaint();
                 }
             } else if cfg!(debug_assertions) {
@@ -685,11 +693,12 @@ fn run(
                     })
                 {
                     clipboard.cancel_request();
+                    receiving_image = clipboard.receiving_image();
                 }
             }
             let mut state = state.lock().unwrap();
-            if cfg!(windows) && state.receiving_clipboard_image != receiving_image {
-                state.receiving_clipboard_image = receiving_image;
+            if state.clipboard_image_activity.receiving.is_some() != receiving_image {
+                state.clipboard_image_activity.receiving = receiving_image.then(Instant::now);
                 ctx.request_repaint();
             }
             if state.remote_clipboard_offer != remote_file_offer {

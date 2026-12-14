@@ -6,10 +6,12 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::clipboard_image::{validate_image, ClipboardImage};
+
+type RemoteClipboard = (Instant, PendingClipboard);
 
 pub(crate) struct ClipboardSync {
     send_images: Arc<AtomicBool>,
@@ -17,7 +19,8 @@ pub(crate) struct ClipboardSync {
     focused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     worker: thread::Thread,
-    remote: Arc<Mutex<Option<PendingClipboard>>>,
+    remote: Arc<Mutex<Option<RemoteClipboard>>>,
+    image_written: Arc<Mutex<Option<(Instant, Instant)>>>,
     pending_local: Arc<Mutex<Option<PendingClipboard>>>,
     pending_files: Arc<Mutex<Option<Vec<PathBuf>>>>,
     notice: Arc<Mutex<Option<&'static str>>>,
@@ -44,7 +47,9 @@ impl ClipboardSync {
     pub(crate) fn start(ctx: egui::Context, read_local: bool, max_image_bytes: usize) -> Self {
         let focused = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
-        let remote = Arc::new(Mutex::new(None::<PendingClipboard>));
+        let remote = Arc::new(Mutex::new(None::<RemoteClipboard>));
+        let image_written = Arc::new(Mutex::new(None));
+        let worker_image_written = image_written.clone();
         let pending_local = Arc::new(Mutex::new(None::<PendingClipboard>));
         let notice = Arc::new(Mutex::new(None));
         let pending_files = Arc::new(Mutex::new(None));
@@ -102,7 +107,7 @@ impl ClipboardSync {
                     } else {
                         None
                     };
-                    if let Some(remote) = remote {
+                    if let Some((offered, remote)) = remote {
                         match remote {
                             PendingClipboard::Text(text) => {
                                 if clipboard.set_text(text.clone()).is_ok() {
@@ -124,7 +129,7 @@ impl ClipboardSync {
                                     remote_write_failed = true;
                                     let mut pending = worker_remote.lock().unwrap();
                                     if pending.is_none() {
-                                        *pending = Some(PendingClipboard::Text(text));
+                                        *pending = Some((offered, PendingClipboard::Text(text)));
                                     }
                                 }
                             }
@@ -140,6 +145,7 @@ impl ClipboardSync {
                                 #[cfg(windows)]
                                 let written = write_windows_image(&image, None).is_ok();
                                 if written {
+                                    *worker_image_written.lock().unwrap() = Some((offered, Instant::now()));
                                     last_image = Some(image_fingerprint(&image));
                                     last_clipboard = None;
                                     remote_write_failed = false;
@@ -159,7 +165,7 @@ impl ClipboardSync {
                                     remote_write_failed = true;
                                     let mut pending = worker_remote.lock().unwrap();
                                     if pending.is_none() {
-                                        *pending = Some(PendingClipboard::Image(image));
+                                        *pending = Some((offered, PendingClipboard::Image(image)));
                                     }
                                 }
                             }
@@ -252,6 +258,7 @@ impl ClipboardSync {
             stopped,
             worker: worker.thread().clone(),
             remote,
+            image_written,
             pending_local,
             pending_files,
             notice,
@@ -276,16 +283,16 @@ impl ClipboardSync {
     }
 
     pub(crate) fn set_remote_text(&self, text: String) {
-        queue_latest(&self.remote, PendingClipboard::Text(text));
+        *self.remote.lock().unwrap() = Some((Instant::now(), PendingClipboard::Text(text)));
     }
 
     pub(crate) fn set_remote_image(&self, image: ClipboardImage) {
-        queue_latest(&self.remote, PendingClipboard::Image(image));
+        *self.remote.lock().unwrap() = Some((Instant::now(), PendingClipboard::Image(image)));
     }
 
     pub(crate) fn discard_remote_image(&self) {
         let mut pending = self.remote.lock().unwrap();
-        if matches!(*pending, Some(PendingClipboard::Image(_))) {
+        if matches!(*pending, Some((_, PendingClipboard::Image(_)))) {
             pending.take();
         }
     }
@@ -296,6 +303,10 @@ impl ClipboardSync {
 
     pub(crate) fn take_pending(&self) -> Option<PendingClipboard> {
         self.pending_local.lock().unwrap().take()
+    }
+
+    pub(crate) fn take_image_written(&self) -> Option<(Instant, Instant)> {
+        self.image_written.lock().unwrap().take()
     }
 
     pub(crate) fn take_notice(&self) -> Option<&'static str> {

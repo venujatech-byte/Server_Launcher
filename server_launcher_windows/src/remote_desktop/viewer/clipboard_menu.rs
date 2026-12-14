@@ -23,46 +23,7 @@ impl Viewer {
             self.send_clipboard_images,
             enabled,
         );
-        let (sending_image, ssh_image_bytes) = self.vnc_clipboard.as_ref()
-            .map_or((false, 0), |(_, bridge)| bridge.image_progress());
-        let image_notice = self.clipboard_notice.as_ref().and_then(|(time, text)| {
-            if time.elapsed() >= Duration::from_secs(3) { return None; }
-            match text.as_str() {
-                "Remote clipboard image copied to this device." => Some("Image copied to this PC"),
-                "Image available on the remote clipboard." => Some("Image copied to remote"),
-                _ => None,
-            }
-        });
-        if connected && (sending_image || image_notice.is_some() || ssh_image_bytes > 0 || self.connection.as_ref().is_some_and(|connection| {
-            connection.lock().unwrap().receiving_clipboard_image
-        })) {
-            egui::Area::new(egui::Id::new("clipboard_image_progress"))
-                .order(egui::Order::Foreground)
-                .interactable(false)
-                .fixed_pos(response.rect.left_bottom() + egui::vec2(0.0, 5.0))
-                .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style())
-                        .rounding(10.0)
-                        .inner_margin(egui::Margin::same(8.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                transfer_icon(ui, crate::lucide::CLIPBOARD, true, 22.0);
-                                if sending_image {
-                                    ui.spinner();
-                                    ui.label("Sending clipboard image");
-                                } else if let Some(notice) = image_notice.filter(|_| ssh_image_bytes == 0) {
-                                    ui.label(notice);
-                                } else {
-                                    ui.spinner();
-                                    ui.label("Receiving clipboard image");
-                                }
-                                if ssh_image_bytes > 0 {
-                                    ui.label(crate::sensors::format_bytes(ssh_image_bytes));
-                                }
-                            });
-                        });
-                });
-        }
+        self.show_clipboard_image_popup(ctx, response.rect, connected, connected_since);
         if response.clicked() {
             self.send_clipboard_images = !self.send_clipboard_images;
             ctx.data_mut(|data| data.insert_persisted(egui::Id::new("clipboard_images"), self.send_clipboard_images));

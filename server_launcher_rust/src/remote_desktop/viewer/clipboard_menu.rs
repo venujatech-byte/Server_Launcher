@@ -23,6 +23,7 @@ impl Viewer {
             self.send_clipboard_images,
             enabled,
         );
+        self.show_clipboard_image_popup(ctx, response.rect, connected, connected_since);
         if response.clicked() {
             self.send_clipboard_images = !self.send_clipboard_images;
             ctx.data_mut(|data| data.insert_persisted(egui::Id::new("clipboard_images"), self.send_clipboard_images));

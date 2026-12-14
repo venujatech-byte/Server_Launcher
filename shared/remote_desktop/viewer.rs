@@ -25,6 +25,7 @@ include!("viewer/vnc_warning.rs");
 include!("viewer/password_retry.rs");
 include!("viewer/frame.rs");
 include!("viewer/clipboard.rs");
+include!("viewer/clipboard_popup.rs");
 include!("viewer/toolbar.rs");
 include!("viewer/statistics_menu.rs");
 include!("viewer/resolution_menu.rs");

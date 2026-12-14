@@ -9,12 +9,23 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ImageActivity {
+    pub(crate) receiving: Option<Instant>,
+    pub(crate) sending: Option<Instant>,
+    pub(crate) sent: Option<Instant>,
+}
+
 include!("rdp_clipboard/state.rs");
 
 impl ClipboardBackend {
+    pub(super) fn take_reply(&mut self) -> Option<(OwnedFormatDataResponse, bool)> {
+        let image = std::mem::take(&mut self.reply_is_image);
+        self.reply.take().map(|reply| (reply, image))
+    }
 
     pub(super) fn receiving_image(&self) -> bool {
-        self.image_receive_enabled() && (self.pending.is_some_and(|format| {
+        self.image_receive_enabled() && (!self.superseded && self.pending.is_some_and(|format| {
             Some(format) == self.remote_png
                 || matches!(format, ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5)
         }) || self.active_remote_download.as_ref().is_some_and(|download| download.photo.is_some()))

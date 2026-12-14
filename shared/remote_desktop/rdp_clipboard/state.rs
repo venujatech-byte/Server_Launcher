@@ -60,6 +60,7 @@ pub(super) struct ClipboardBackend {
     pub(super) local_text: Option<String>,
     pub(super) local_image: Option<super::clipboard_image::ClipboardImage>,
     pub(super) reply: Option<OwnedFormatDataResponse>,
+    reply_is_image: bool,
     pending: Option<ClipboardFormatId>,
     superseded: bool,
     pub(super) received: Option<String>,

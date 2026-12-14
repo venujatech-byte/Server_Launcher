@@ -34,9 +34,10 @@ pub(crate) fn ssh_clipboard_output(
     cancel: &std::sync::atomic::AtomicBool,
     input: Option<&[u8]>,
     max_output: usize,
+    progress: Option<&dyn Fn(u64)>,
 ) -> std::io::Result<std::process::Output> {
     // The probe transports clipboard payloads, including bytes and private paths.
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None, None, None)
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None, progress, None)
 }
 
 /// Test connection to remote SSH host with timeout

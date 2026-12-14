@@ -1,4 +1,4 @@
-//! Render the exact popup with synthetic observations and real egui paint.
+// Render the exact popup with synthetic observations and real egui paint.
 
 use super::super::rdp_clipboard::ImageActivity;
 use super::transfer_icon;

@@ -660,6 +660,7 @@ pub struct LauncherApp {
 
     // Settings window open state
     pub settings_modal_open: bool,
+    backup_ui: settings::BackupUiState,
     logs_window: crate::launcher_logs_view::LogsWindow,
     log_settings: crate::launcher_logs::LogSettings,
 
@@ -1223,6 +1224,7 @@ impl LauncherApp {
             }).or(credential_warning),
             notified_ssh_error: None,
             settings_modal_open: false,
+            backup_ui: settings::BackupUiState::default(),
             logs_window: Default::default(),
             log_settings: config_file.logs,
 

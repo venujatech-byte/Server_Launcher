@@ -1,11 +1,14 @@
 use super::*;
 use crate::remote_desktop::ui_kit as kit;
 
+include!("backup.rs");
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
     Appearance,
     Autostart,
+    Security,
     Backup,
     Shortcuts,
     RemoteDesktop,
@@ -18,6 +21,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Autostart => "Startup",
+            SettingsTab::Security => "Security",
             SettingsTab::Backup => "Data & Backup",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::RemoteDesktop => "Remote Desktop",
@@ -30,6 +34,7 @@ impl SettingsTab {
         match self {
             SettingsTab::Appearance => crate::lucide::PALETTE,
             SettingsTab::Autostart => crate::lucide::ROCKET,
+            SettingsTab::Security => crate::lucide::SHIELD,
             SettingsTab::Backup => crate::lucide::PACKAGE,
             SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
             SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
@@ -51,6 +56,17 @@ fn settings_card(ui: &mut Ui, palette: &crate::theme::ThemePalette, contents: im
         });
 }
 
+fn setting_row(
+    ui: &mut Ui,
+    palette: &crate::theme::ThemePalette,
+    label: &str,
+    help: &str,
+    control: impl FnOnce(&mut Ui, &str),
+) {
+    control(ui, label);
+    ui.label(RichText::new(help).size(10.5).color(palette.text_muted));
+}
+
 fn settings_nav(
     ui: &mut Ui,
     palette: &crate::theme::ThemePalette,
@@ -59,7 +75,7 @@ fn settings_nav(
 ) {
     for (heading, tabs) in [
         ("General", &[SettingsTab::Appearance, SettingsTab::Autostart][..]),
-        ("Preferences", &[SettingsTab::Backup, SettingsTab::RemoteDesktop, SettingsTab::Shortcuts][..]),
+        ("Preferences", &[SettingsTab::Security, SettingsTab::Backup, SettingsTab::RemoteDesktop, SettingsTab::Shortcuts][..]),
         ("Support", &[SettingsTab::Logs, SettingsTab::About][..]),
     ] {
         if rail_width.is_some() {
@@ -278,11 +294,13 @@ impl LauncherApp {
         palette: &crate::theme::ThemePalette,
     ) {
         if !self.settings_modal_open {
+            self.backup_ui = BackupUiState::default();
             return;
         }
 
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.settings_modal_open = false;
+            self.backup_ui = BackupUiState::default();
             return;
         }
 
@@ -698,19 +716,29 @@ impl LauncherApp {
                                     self.persist_config();
                                 }
                             }
+                            SettingsTab::Security => {
+                                settings_card(ui, palette, |ui| {
+                                    ui.label(RichText::new("Active configuration").size(13.0).strong().color(palette.text_primary));
+                                    ui.label("The active configuration is not encrypted by the backup feature. A startup lock is not available.");
+                                    if ui.button("Open encrypted backups").clicked() {
+                                        self.settings_active_tab = SettingsTab::Backup;
+                                    }
+                                });
+                            }
                             SettingsTab::Backup => {
+                                self.render_encrypted_backup(ui, palette);
                                 // SERVERS IMPORT / EXPORT CARD
                                 settings_card(ui, palette,
                                     |ui| {
                                         ui.label(RichText::new(format!("{} Configuration Data & Backups", crate::lucide::PACKAGE)).size(13.0).strong().color(palette.text_primary));
                                         ui.add_space(4.0);
-                                        ui.label(RichText::new("Export or import a complete backup including servers, SSH hosts, ADB devices, scripts, saved commands, and preferences.").size(11.0).color(palette.text_muted));
+                                        ui.label(RichText::new("Legacy JSON. This format is readable and may contain sensitive values in commands or environment variables. Prefer an encrypted backup when sharing or archiving.").size(11.0).color(palette.text_muted));
                                         ui.add_space(14.0);
 
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing.x = 10.0;
 
-                                            let btn_import = egui::Button::new(RichText::new(format!("{} Import Backup", crate::lucide::DOWNLOAD)).size(11.5).strong().color(palette.accent_text))
+                                            let btn_import = egui::Button::new(RichText::new(format!("{} Import legacy JSON", crate::lucide::DOWNLOAD)).size(11.5).strong().color(palette.accent_text))
                                                 .fill(palette.accent)
                                                 .stroke(Stroke::NONE)
                                                 .rounding(Rounding::same(999.0))
@@ -719,7 +747,7 @@ impl LauncherApp {
                                                 do_import = true;
                                             }
 
-                                            let btn_export = egui::Button::new(RichText::new(format!("{} Export Full Backup", crate::lucide::UPLOAD)).size(11.5).strong().color(palette.text_primary))
+                                            let btn_export = egui::Button::new(RichText::new(format!("{} Export legacy JSON", crate::lucide::UPLOAD)).size(11.5).strong().color(palette.text_primary))
                                                 .fill(palette.bg_button)
                                                 .stroke(Stroke::NONE)
                                                 .rounding(Rounding::same(999.0))
@@ -792,6 +820,9 @@ impl LauncherApp {
                                         ui.add_space(4.0);
                                         ui.checkbox(&mut self.remote_desktop_settings.show_live_fps, "Show remote update rates by default");
                                         ui.label(RichText::new("Shows received update batches and texture uploads per second in viewer windows.").size(10.5).color(palette.text_muted));
+                                        setting_row(ui, palette, "Share images by default over RDP",
+                                            "Applies when clipboard sync is enabled. Per-session overrides still apply; SSH clipboard bridges stay opt-in.",
+                                            |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.clipboard_images, label); });
                                         ui.checkbox(&mut self.remote_desktop_settings.host_key_enabled, "Use Right Ctrl host key (Linux/X11)");
                                         ui.label(RichText::new("Right Ctrl + F fullscreen, + S screenshot, + R recording, + D disconnect, + K send keys.").size(10.5).color(palette.text_muted));
                                         #[cfg(windows)]
@@ -1249,6 +1280,9 @@ impl LauncherApp {
             self.export_servers_to_file_dialog();
         }
 
+        if !is_open || self.settings_active_tab != SettingsTab::Backup {
+            self.backup_ui = BackupUiState::default();
+        }
         self.settings_modal_open = is_open;
     }
 }

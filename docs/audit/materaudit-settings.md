@@ -11,3 +11,7 @@ Use the same OS, profile, font, scaling, window size, data and theme before and 
 ## F-400 (Settings only) — responsive navigation
 
 The old Settings page compressed seven labels into a fixed segmented strip. Change only the Settings surface: use a scrollable icon rail beside the existing cards on wide windows, with a scrollable top strip on narrow windows. Keep the existing drawer actions, autosave behavior and color palette. Centralize the Settings tab list and retain keyboard-accessible controls. Locked Linux workspace and Windows GNU edition checks passed; native sizing and keyboard focus order require manual confirmation.
+
+## F-401 (Settings only) — use authenticated backups without changing active storage
+
+The previous Backup panel presents only a readable JSON export. Put verified, no-clobber encrypted export and read-only import preview first, while clearly labeling the legacy JSON controls. The Security tab explicitly distinguishes backup encryption from live storage: app lock and active migration are not enabled. The password fields show only mask data to egui and keep the actual input in zeroizing buffers; leaving the panel discards it. Repeated failed previews have capped retry delays. The existing RDP viewer toggle remains as-is; Settings also selects the default when native RDP clipboard sync is on. No SSH clipboard bridge is enabled automatically. Native GUI, recovery and restore were not run.

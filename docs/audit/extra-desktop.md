@@ -72,3 +72,18 @@ literal multisets were unchanged for Linux (902) and Windows (928) relative
 to F-712, excluding include paths. Both locked all-targets workspace checks
 passed with existing warnings. Native clipboard ownership, window decorations
 and screenshots remain unverified.
+
+## F-714 · maintenance · setup action planning
+
+`setup/plan.rs:110–1020` dispatched installation, session, audio, package
+repository and service operations in one method, followed by platform helpers
+and 1,531 lines of fixtures. Keep the guards and dispatch order in that file.
+Move each operation's steps under `setup/plan/` and group its existing tests
+by responsibility in `setup/plan/tests/`. Preserve command strings, approval
+conditions, operator warnings and the original test namespace.
+
+The dispatcher file shrank from 3,587 to 276 lines; this is a split, not a
+3,311-line deletion. Source comparison retained the plan branch bodies
+(except tail-return syntax), all 4,310 setup literals, the test bodies and
+comments. Both locked workspace checks passed with existing warnings.
+No install, uninstall or service command was executed.

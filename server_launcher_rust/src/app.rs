@@ -5,6 +5,7 @@ mod servers;
 mod listeners;
 #[path = "../../shared/app/server_detail.rs"]
 mod server_detail;
+#[path = "../../shared/app/scripts.rs"]
 mod scripts;
 #[path = "../../shared/app/commands.rs"]
 mod commands;

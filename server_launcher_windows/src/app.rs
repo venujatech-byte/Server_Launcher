@@ -2,6 +2,7 @@ use crate::theme::CompactTooltip;
 #[path = "../../shared/app/commands.rs"]
 mod commands;
 mod listeners;
+#[path = "../../shared/app/scripts.rs"]
 mod scripts;
 mod sensors;
 #[path = "../../shared/app/server_detail.rs"]

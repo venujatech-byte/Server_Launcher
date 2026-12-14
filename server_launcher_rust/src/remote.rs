@@ -511,9 +511,7 @@ pub(crate) fn ssh_transport_with_keepalives(
     cmd
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
+pub(crate) use crate::docker::quote_posix as shell_quote;
 
 /// Fetch listening ports and processes on the remote PC
 pub fn fetch_remote_listeners(host: &SshRemoteHost, timeout_seconds: u32) -> Result<Vec<RemoteListener>, String> {

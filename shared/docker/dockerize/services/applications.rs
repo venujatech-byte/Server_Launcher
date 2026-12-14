@@ -104,7 +104,7 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
         "rails" | "bin/rails server -p 3000" => source("Ruby on Rails", "ruby:3.3", 3000,
             "RUN bundle install\n", "bundle exec rails server -b 0.0.0.0 -p @port"),
         "dotnet watch run" => source("ASP.NET Core", "mcr.microsoft.com/dotnet/sdk:8.0", 5000,
-            "RUN dotnet publish -o /publish\n", "dotnet run --no-launch-profile --urls http://0.0.0.0:@port"),
+            "RUN dotnet build\n", "dotnet run --no-build --no-launch-profile --urls http://0.0.0.0:@port"),
         "mix phx.server" => source("Phoenix", "elixir:1.18", 4000,
             "RUN mix local.hex --force && mix local.rebar --force && mix deps.get && mix compile\n", "mix phx.server")
             .note("Configure the Phoenix endpoint to listen on all container interfaces."),
@@ -152,13 +152,14 @@ fn python_image(requirement: Option<&str>) -> &'static str {
 
 pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, String> {
     let files = &facts.manifests;
+    const UVICORN_CHECK: &str = "RUN test -x /app/.venv/bin/uvicorn || { echo 'Add uvicorn to the installed runtime dependencies.' >&2; exit 1; }\n";
     if files.has("uv.lock") {
         if !files.has("pyproject.toml") || files.has("poetry.lock") {
             return Err("Review the Python project. uv.lock needs pyproject.toml and a single lock manager.".into());
         }
         let mut steps = String::from("RUN python -m pip install --no-cache-dir uv\nRUN uv sync --locked --no-dev --no-python-downloads\nENV PATH=/app/.venv/bin:$PATH\n");
         if profile.name == "FastAPI" {
-            steps.push_str("RUN test -x /app/.venv/bin/uvicorn || { echo 'Add uvicorn to the locked runtime dependencies.' >&2; exit 1; }\n");
+            steps.push_str(UVICORN_CHECK);
         }
         return Ok(steps);
     }
@@ -170,8 +171,11 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, St
             steps.push_str("RUN test -s poetry.lock && test -s pyproject.toml || { echo 'Include poetry.lock and pyproject.toml in the build context.' >&2; exit 1; }\n");
         }
         steps.push_str("ENV POETRY_VIRTUALENVS_IN_PROJECT=true\nRUN python -m pip install --no-cache-dir poetry && poetry install --no-root --only main\nENV PATH=/app/.venv/bin:$PATH\n");
-        if profile.name == "FastAPI" && !files.dependencies.contains(&"uvicorn") {
-            steps.push_str("RUN python -m pip install --no-cache-dir uvicorn\n");
+        if profile.name == "FastAPI" {
+            if !files.dependencies.contains(&"uvicorn") {
+                steps.push_str("RUN .venv/bin/python -m pip install --no-cache-dir uvicorn\n");
+            }
+            steps.push_str(UVICORN_CHECK);
         }
         return Ok(steps);
     } else if files.pep621 {

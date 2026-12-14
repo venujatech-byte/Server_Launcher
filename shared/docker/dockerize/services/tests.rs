@@ -80,7 +80,13 @@ fn poetry_lock_takes_priority_over_unlocked_project_install() {
     let (guard, _) = steps.split_once("poetry install --no-root --only main").unwrap();
     assert!(guard.contains("test -s poetry.lock && test -s pyproject.toml"));
     assert!(steps.contains("PATH=/app/.venv/bin:$PATH"));
-    assert!(steps.contains("pip install --no-cache-dir uvicorn"));
+    assert!(steps.contains("RUN .venv/bin/python -m pip install --no-cache-dir uvicorn"));
+    assert!(steps.contains("RUN test -x /app/.venv/bin/uvicorn"));
+    let mut declared = facts;
+    declared.manifests.dependencies.push("uvicorn");
+    let steps = applications::python_setup(&declared, profile).unwrap();
+    assert!(!steps.contains("pip install --no-cache-dir uvicorn"));
+    assert!(steps.contains("RUN test -x /app/.venv/bin/uvicorn"));
 }
 
 #[test]
@@ -190,4 +196,14 @@ fn unlocked_poetry_projects_install_main_dependencies() {
     let steps = applications::python_setup(&facts, profile).unwrap();
     assert!(steps.contains("poetry install --no-root --only main"));
     assert!(!steps.contains("test -s poetry.lock"));
+}
+
+#[test]
+fn dotnet_build_is_reused_at_startup() {
+    let facts = project("{}");
+    let profile = resolve(&facts, Launch::new("dotnet watch run", 5000)).unwrap();
+    let recipe = profile.generate(&facts, 5000, &profile.startup(5000), profile.base, false, None).unwrap();
+    assert!(recipe.dockerfile.contains("RUN dotnet build"));
+    assert!(recipe.dockerfile.contains(r#"CMD ["dotnet","run","--no-build","#));
+    assert!(!recipe.dockerfile.contains("dotnet publish"));
 }

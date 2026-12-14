@@ -13,7 +13,7 @@ Physical Rust lines include tests, comments and blanks. The non-test estimate us
 | shared | 210 | 35,880 |
 | Total | 407 | 238,660 |
 
-Previously measured non-test Rust baseline: 209,937 lines.
+Non-test baseline for this checkpoint: 209,913 lines (syntax-tree estimate; excludes test files and annotated test items; counts whitespace and comments).
 
 ### Shared Docker folders
 
@@ -64,8 +64,8 @@ Previously measured non-test Rust baseline: 209,937 lines.
 | ID | Severity | Location | Fix / decision | Status |
 | --- | --- | --- | --- | --- |
 | F-101 | Low | `shared/docker/*` module roots | Replace sibling module roots with directory `mod.rs` without changing behavior. | Fixed |
-| F-401 | Medium | `src/modals.rs` and server host form | Share exact duplicate UI bodies and preserve both layouts. | In verification |
-| F-402 | Medium | `remote_desktop/probe.rs` | Share identical probe helpers without changing commands or sequence. | In verification |
+| F-401 | Medium | `src/modals.rs` and server host form | Share exact duplicate UI bodies and preserve both layouts. | Fixed |
+| F-402 | Medium | `remote_desktop/probe.rs` | Share identical probe helpers without changing commands or sequence. | Fixed |
 | F-403 | Medium | `remote_desktop/rdp.rs` and `rdp_clipboard.rs` | Share exact common RDP helpers and keep platform-specific paths. | In verification |
 | F-404 | Medium | `remote_desktop/vnc.rs` | Share exact common VNC helpers and keep platform-specific paths. | In verification |
 | F-405 | Medium | `app/commands.rs`, `app/listeners.rs` | Share exact duplicate desktop command and listener helpers. | In verification |
@@ -78,3 +78,20 @@ Previously measured non-test Rust baseline: 209,937 lines.
 | F-217 | Low | `shared/docker/containers/details.rs` | Use a single selection check for all detail tabs. | In verification |
 | F-218 | High | Windows `app.rs` systemd queue | Require previously verified SSH host keys and ignore project CWD for Docker daemon restart. | In verification |
 | F-219 | Medium | Windows `app.rs` systemd results | Report remote Docker restart results in Jobs and refresh the active engine. | In verification |
+| F-002 | Medium | `remote_desktop/setup/`, platform key maps | Share the installer implementation, script assets, and input mapping. | Fixed |
+| F-003 | High | `.github/workflows/build-and-publish.yml` | Limit write permission to the release publishing job. | Fixed |
+| F-005 | High | `shared/docker/transport/ssh_engine.rs` | Constrain noninteractive SSH sessions and preserve explicit forwarding behavior. | Fixed |
+| F-008 | Medium | `.github/workflows/` | Pin third-party actions to verified upstream commits. | Fixed |
+| F-110 | Medium | Remote-desktop profiles, editor and session helpers | Use shared implementations for identical platform code. | Fixed |
+| F-310 | High | SSH control socket directory | Use owner-only access from creation. | Fixed |
+| F-311–312 | High | SSH diagnostics and common quoting | Hold remaining checked changes for the next checkpoint. | In verification |
+| F-313–317 | High | Cargo dependency locks | Narrow security updates after workspace lock consolidation. | Pending integration |
+
+## Checkpoint 1
+
+- Original Rust tree: 238,660 physical lines, 209,913 estimated non-test lines.
+- Checkpoint Rust tree: 214,191 physical lines, 190,594 estimated non-test lines.
+- Git Rust diff: 13,379 additions, 37,848 deletions; net reduction 24,469 physical lines.
+- Estimated non-test reduction: 19,319 lines (9.20%). No user-visible feature removed.
+- Workspace and lock consolidation is not part of this first checkpoint. It and further duplicate reductions are tracked for the next patch.
+- Live SSH/Docker before/after measurements and desktop UI verification are not available. No SSH speed improvement is claimed.

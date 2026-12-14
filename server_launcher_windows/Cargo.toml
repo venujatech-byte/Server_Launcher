@@ -6,6 +6,7 @@ authors = ["Venuka Silva"]
 description = "Cross-platform developer server launcher for Linux & Windows written in Rust"
 
 [dependencies]
+launcher-core = { path = "../shared" }
 getrandom = "0.4"
 regex = "1"
 socket2 = { version = "0.6", features = ["all"] }

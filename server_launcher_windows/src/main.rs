@@ -1,8 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 pub mod adb;
 mod app;
-#[path = "../../shared/launcher_logs.rs"]
-mod launcher_logs;
+pub(crate) use launcher_core::launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
 #[path = "../../shared/docker/mod.rs"]

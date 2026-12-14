@@ -3,8 +3,7 @@ mod updater;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
 mod app;
-#[path = "../../shared/launcher_logs.rs"]
-mod launcher_logs;
+pub(crate) use launcher_core::launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
 #[path = "../../shared/docker/mod.rs"]

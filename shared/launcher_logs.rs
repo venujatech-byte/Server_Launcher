@@ -26,7 +26,7 @@ static LOGGER: OnceLock<Logger> = OnceLock::new();
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Level {
+pub enum Level {
     Debug,
     #[default]
     Info,
@@ -35,9 +35,9 @@ pub(crate) enum Level {
 }
 
 impl Level {
-    pub(crate) const ALL: [Self; 4] = [Self::Debug, Self::Info, Self::Warn, Self::Error];
+    pub const ALL: [Self; 4] = [Self::Debug, Self::Info, Self::Warn, Self::Error];
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Debug => "Debug",
             Self::Info => "Info",
@@ -49,7 +49,7 @@ impl Level {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Source {
+pub enum Source {
     Launcher,
     ServerProcess,
     System,
@@ -58,7 +58,7 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    pub(crate) const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::Launcher,
         Self::ServerProcess,
         Self::System,
@@ -66,7 +66,7 @@ impl Source {
         Self::RemoteDesktop,
     ];
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Launcher => "Launcher",
             Self::ServerProcess => "Server process",
@@ -79,7 +79,7 @@ impl Source {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Kind {
+pub enum Kind {
     Log,
     Command,
     Output,
@@ -87,7 +87,7 @@ pub(crate) enum Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Status {
+pub enum Status {
     Running,
     Success,
     Failed,
@@ -96,38 +96,38 @@ pub(crate) enum Status {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Stream {
+pub enum Stream {
     Stdout,
     Stderr,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CommandRun {
-    pub(crate) run_id: u64,
-    pub(crate) cmd: String,
-    pub(crate) args: Vec<String>,
-    pub(crate) cwd: String,
-    pub(crate) pid: Option<u32>,
+pub struct CommandRun {
+    pub run_id: u64,
+    pub cmd: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+    pub pid: Option<u32>,
     #[serde(with = "timestamp")]
-    pub(crate) started_at: DateTime<Utc>,
+    pub started_at: DateTime<Utc>,
     #[serde(with = "timestamp::optional")]
-    pub(crate) ended_at: Option<DateTime<Utc>>,
-    pub(crate) duration_ms: Option<u64>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) status: Status,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub duration_ms: Option<u64>,
+    pub exit_code: Option<i32>,
+    pub status: Status,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct OutputLine {
+pub struct OutputLine {
     #[serde(with = "timestamp")]
-    pub(crate) ts: DateTime<Utc>,
-    pub(crate) stream: Stream,
-    pub(crate) text: String,
+    pub ts: DateTime<Utc>,
+    pub stream: Stream,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Machine {
+pub enum Machine {
     Local,
     Remote(String),
 }
@@ -147,39 +147,39 @@ impl Machine {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Entry {
-    pub(crate) id: u64,
+pub struct Entry {
+    pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) machine: Option<Machine>,
+    pub machine: Option<Machine>,
     #[serde(with = "timestamp")]
-    pub(crate) ts: DateTime<Utc>,
-    pub(crate) level: Level,
-    pub(crate) source: Source,
-    pub(crate) server: Option<String>,
+    pub ts: DateTime<Utc>,
+    pub level: Level,
+    pub source: Source,
+    pub server: Option<String>,
     #[serde(rename = "type")]
-    pub(crate) kind: Kind,
-    pub(crate) message: String,
+    pub kind: Kind,
+    pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) command: Option<CommandRun>,
+    pub command: Option<CommandRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) output: Option<Vec<OutputLine>>,
+    pub output: Option<Vec<OutputLine>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) run_id: Option<u64>,
+    pub run_id: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct LogSettings {
-    pub(crate) save_to_file: bool,
-    pub(crate) max_file_mb: u32,
-    pub(crate) files_to_keep: u32,
-    pub(crate) min_level: Level,
-    pub(crate) retention_days: u32,
-    pub(crate) save_local: bool,
-    pub(crate) save_remote: bool,
-    pub(crate) save_commands: bool,
-    pub(crate) save_output: bool,
-    pub(crate) save_sources: [bool; Source::ALL.len()],
+pub struct LogSettings {
+    pub save_to_file: bool,
+    pub max_file_mb: u32,
+    pub files_to_keep: u32,
+    pub min_level: Level,
+    pub retention_days: u32,
+    pub save_local: bool,
+    pub save_remote: bool,
+    pub save_commands: bool,
+    pub save_output: bool,
+    pub save_sources: [bool; Source::ALL.len()],
 }
 
 impl Default for LogSettings {
@@ -256,7 +256,7 @@ enum Operation {
     Flush(Sender<()>),
 }
 
-pub(crate) fn init(folder: PathBuf, settings: LogSettings) {
+pub fn init(folder: PathBuf, settings: LogSettings) {
     LOGGER.get_or_init(|| {
         let (sender, receiver) = mpsc::channel();
         let view = Arc::new(RwLock::new(View::default()));
@@ -281,39 +281,39 @@ pub(crate) fn init(folder: PathBuf, settings: LogSettings) {
     });
 }
 
-pub(crate) fn configure(settings: LogSettings) {
+pub fn configure(settings: LogSettings) {
     send(Operation::Configure(settings));
 }
 
-pub(crate) fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     LOGGER.get().map(|logger| logger.folder.clone())
 }
 
-pub(crate) fn clear(saved_only: bool) {
+pub fn clear(saved_only: bool) {
     send(Operation::Clear {
         saved_only,
         machine: None,
     });
 }
 
-pub(crate) fn clear_scope(machine: &Machine) {
+pub fn clear_scope(machine: &Machine) {
     send(Operation::Clear {
         saved_only: false,
         machine: Some(machine.clone()),
     });
 }
 
-pub(crate) fn flush() {
+pub fn flush() {
     let (sent, received) = mpsc::channel();
     send(Operation::Flush(sent));
     let _ = received.recv_timeout(Duration::from_secs(2));
 }
 
-pub(crate) fn warning() -> Option<String> {
+pub fn warning() -> Option<String> {
     LOGGER.get()?.view.try_read().ok()?.warning.clone()
 }
 
-pub(crate) fn revision(machine: &Machine) -> Option<u64> {
+pub fn revision(machine: &Machine) -> Option<u64> {
     let Some(logger) = LOGGER.get() else {
         return Some(0);
     };
@@ -321,7 +321,7 @@ pub(crate) fn revision(machine: &Machine) -> Option<u64> {
     Some(view.machines.get(machine).map_or(0, |scope| scope.revision))
 }
 
-pub(crate) fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
+pub fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
     let Some(logger) = LOGGER.get() else {
         return (0, Vec::new());
     };
@@ -367,11 +367,11 @@ fn merge_snapshot(mut history: &[Arc<Entry>], mut recent: Vec<Arc<Entry>>) -> Ve
     entries
 }
 
-pub(crate) fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {
+pub fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {
     send(Operation::History(machine.clone(), since, false));
 }
 
-pub(crate) fn request_recent_history(machine: &Machine, since: Option<DateTime<Utc>>) {
+pub fn request_recent_history(machine: &Machine, since: Option<DateTime<Utc>>) {
     send(Operation::History(machine.clone(), since, true));
 }
 
@@ -387,11 +387,11 @@ fn send(operation: Operation) {
     }
 }
 
-pub(crate) fn record(level: Level, source: Source, server: Option<&str>, message: impl AsRef<str>) {
+pub fn record(level: Level, source: Source, server: Option<&str>, message: impl AsRef<str>) {
     record_for(Machine::Local, level, source, server, message);
 }
 
-pub(crate) fn record_remote(
+pub fn record_remote(
     level: Level,
     source: Source,
     host_id: &str,
@@ -433,7 +433,7 @@ fn record_for(
 }
 
 #[derive(Clone)]
-pub(crate) struct Run(Arc<RunState>);
+pub struct Run(Arc<RunState>);
 
 struct RunState {
     machine: Machine,
@@ -445,11 +445,11 @@ struct RunState {
 }
 
 impl Run {
-    pub(crate) fn new(command: &Command, source: Source, server: Option<&str>) -> Self {
+    pub fn new(command: &Command, source: Source, server: Option<&str>) -> Self {
         Self::for_machine(command, source, Machine::Local, server)
     }
 
-    pub(crate) fn remote(
+    pub fn remote(
         command: &Command,
         source: Source,
         host_id: &str,
@@ -506,7 +506,7 @@ impl Run {
         }))
     }
 
-    pub(crate) fn event(&self, level: Level, message: impl AsRef<str>) {
+    pub fn event(&self, level: Level, message: impl AsRef<str>) {
         let message = redact_known(message.as_ref(), &self.0.secrets.read().unwrap());
         record_for(
             self.0.machine.clone(),
@@ -517,7 +517,7 @@ impl Run {
         );
     }
 
-    pub(crate) fn started(&self, pid: u32) {
+    pub fn started(&self, pid: u32) {
         let mut metadata = self.0.metadata.lock().unwrap();
         if metadata.ended_at.is_none() {
             metadata.pid = Some(pid);
@@ -525,7 +525,7 @@ impl Run {
         }
     }
 
-    pub(crate) fn redact_secret(&self, secret: &str) {
+    pub fn redact_secret(&self, secret: &str) {
         if secret.is_empty() {
             return;
         }
@@ -536,7 +536,7 @@ impl Run {
         }
     }
 
-    pub(crate) fn line(&self, stream: Stream, line: &str) {
+    pub fn line(&self, stream: Stream, line: &str) {
         if LOGGER.get().is_none() {
             return;
         }
@@ -568,7 +568,7 @@ impl Run {
         }));
     }
 
-    pub(crate) fn finish(&self, exit: Option<ExitStatus>, killed: bool) {
+    pub fn finish(&self, exit: Option<ExitStatus>, killed: bool) {
         let mut metadata = self.0.metadata.lock().unwrap();
         if metadata.ended_at.is_some() {
             return;

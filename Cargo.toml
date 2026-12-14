@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["server_launcher_rust", "server_launcher_windows"]
+members = ["server_launcher_rust", "server_launcher_windows", "shared"]
 
 [profile.release]
 opt-level = 3

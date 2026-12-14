@@ -217,3 +217,9 @@ fn a_verified_rollback_survives_a_later_failed_exchange_preflight() {
         b"independently observed preserved evidence"
     );
 }
+
+#[path = "../ui_kit/settings/protected_restore.rs"]
+mod panel;
+
+#[path = "protected_restore_ui_fixtures.rs"]
+mod ui;

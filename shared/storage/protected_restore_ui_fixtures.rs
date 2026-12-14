@@ -1,0 +1,210 @@
+//! Headless interaction with the exact cold Data & Backup panel and F916.
+use super::{
+    active_for_save, backup, load,
+    panel::{ColdRestorePanel, RestoreOutcome},
+    prepare_credential_free_settings, pristine, Fixture, RestoreOperation, INCOMING, PHRASE,
+    SOURCE_PHRASE, VALID, WRONG,
+};
+use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
+use std::fs::{self, File};
+
+fn draw(
+    ctx: &egui::Context,
+    panel: &mut ColdRestorePanel,
+    focused: bool,
+    events: Vec<Event>,
+) -> FullOutput {
+    ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(550.0, 450.0))),
+            focused,
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui));
+        },
+    )
+}
+
+fn text_rect(output: &FullOutput, label: &str) -> Option<Rect> {
+    output.shapes.iter().find_map(|item| match &item.shape {
+        Shape::Text(text) if text.galley.text() == label => {
+            Some(text.galley.rect.translate(text.pos.to_vec2()))
+        }
+        _ => None,
+    })
+}
+
+fn click(ctx: &egui::Context, panel: &mut ColdRestorePanel, label: &str) -> FullOutput {
+    let output = draw(ctx, panel, true, vec![]);
+    let pos = text_rect(&output, label)
+        .unwrap_or_else(|| panic!("cannot find {label}"))
+        .center();
+    let event = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    draw(
+        ctx,
+        panel,
+        true,
+        vec![Event::PointerMoved(pos), event(true)],
+    );
+    draw(ctx, panel, true, vec![event(false)])
+}
+
+fn type_factor(ctx: &egui::Context, panel: &mut ColdRestorePanel, factor: &str) -> FullOutput {
+    click(ctx, panel, "Backup passphrase");
+    draw(ctx, panel, true, vec![Event::Text(factor.to_owned())])
+}
+
+fn key(code: Key) -> Vec<Event> {
+    vec![Event::Key {
+        key: code,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]
+}
+
+fn masked(output: &FullOutput, secret: &str) {
+    assert!(!output.shapes.iter().any(|item| match &item.shape {
+        Shape::Text(text) => text.galley.text().contains(secret),
+        _ => false,
+    }));
+}
+
+fn rollback_count(f: &Fixture) -> usize {
+    fs::read_dir(f.stage())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-restore-")
+        })
+        .count()
+}
+
+fn fixture() -> (Fixture, std::path::PathBuf, Vec<u8>) {
+    let f = Fixture::new(VALID);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let before = fs::read(f.active()).unwrap();
+    let input = backup(
+        &f,
+        "selected.slbackup",
+        &prepare_credential_free_settings(INCOMING).unwrap(),
+    );
+    (f, input, before)
+}
+
+#[test]
+fn click_review_then_explicitly_confirm_each_operation_before_fresh_authenticated_open() {
+    let (f, input, before) = fixture();
+    let source = fs::read(&input).unwrap();
+    for (operation, mode, confirm) in [
+        (
+            RestoreOperation::MergeServers,
+            "Merge new servers",
+            "Confirm merge",
+        ),
+        (
+            RestoreOperation::Replace,
+            "Replace all settings",
+            "Confirm replacement",
+        ),
+    ] {
+        let previous = fs::read(f.active()).unwrap();
+        let expected_rollbacks = usize::from(operation == RestoreOperation::Replace);
+        let ctx = egui::Context::default();
+        let mut panel =
+            ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
+        click(&ctx, &mut panel, mode);
+        masked(&type_factor(&ctx, &mut panel, SOURCE_PHRASE), SOURCE_PHRASE);
+        click(&ctx, &mut panel, "Review backup");
+        let review = draw(&ctx, &mut panel, true, key(Key::Enter));
+        assert!(text_rect(&review, confirm).is_some());
+        let other = if operation == RestoreOperation::Replace {
+            "Confirm merge"
+        } else {
+            "Confirm replacement"
+        };
+        assert!(text_rect(&review, other).is_none());
+        assert_eq!(panel.outcome(), None);
+        pristine(&f, &previous);
+        assert_eq!(rollback_count(&f), expected_rollbacks);
+        click(&ctx, &mut panel, confirm);
+        let Some(RestoreOutcome::Restored {
+            operation: confirmed,
+            rollback_name,
+        }) = panel.outcome()
+        else {
+            panic!("exact confirmation did not commit: {:?}", panel.outcome());
+        };
+        assert_eq!(*confirmed, operation);
+        let path = f.stage().join(rollback_name);
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        let fresh = active_for_save(&f, PHRASE);
+        let cfg = fresh.config().unwrap();
+        assert_eq!(cfg.servers.len(), 1);
+        assert_eq!(cfg.servers[0].key, "new");
+        assert_eq!(
+            cfg.ssh_hosts.len(),
+            usize::from(operation == RestoreOperation::MergeServers)
+        );
+        assert_eq!(fs::read(&input).unwrap(), source);
+        assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
+        if operation == RestoreOperation::MergeServers {
+            assert_eq!(
+                load(&path, PHRASE),
+                prepare_credential_free_settings(VALID).unwrap()
+            );
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn wrong_factor_focus_loss_back_and_escape_never_publish() {
+    let (f, input, before) = fixture();
+    let source = fs::read(&input).unwrap();
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
+    click(&ctx, &mut panel, "Replace all settings");
+    masked(&type_factor(&ctx, &mut panel, WRONG), WRONG);
+    click(&ctx, &mut panel, "Review backup");
+    let prompt = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&prompt, "Could not unlock this vault.").is_some());
+    assert!(text_rect(&prompt, "Backup passphrase").is_some());
+    assert!(text_rect(&prompt, "Confirm replacement").is_none());
+    pristine(&f, &before);
+
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    draw(&ctx, &mut panel, false, vec![]);
+    click(&ctx, &mut panel, "Review backup");
+    let prompt = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&prompt, "Backup passphrase").is_some());
+    assert!(text_rect(&prompt, "Confirm replacement").is_none());
+
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    click(&ctx, &mut panel, "Back to review options");
+    let prompt = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&prompt, "Backup passphrase").is_some());
+    assert!(text_rect(&prompt, "Confirm replacement").is_none());
+
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    draw(&ctx, &mut panel, true, key(Key::Escape));
+    assert_eq!(panel.outcome(), Some(&RestoreOutcome::Cancelled));
+    assert_eq!(rollback_count(&f), 0);
+    pristine(&f, &before);
+    assert_eq!(fs::read(input).unwrap(), source);
+    assert!(active_for_save(&f, PHRASE).config().is_some());
+}

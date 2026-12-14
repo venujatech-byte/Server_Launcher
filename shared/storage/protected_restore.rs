@@ -39,14 +39,34 @@ impl ProtectedRestoreReview {
         source_passphrase: &str,
         operation: RestoreOperation,
     ) -> Result<Self, String> {
-        let source = ProtectedRestoreSource::authenticate(selected, source_passphrase)?;
-        let (preview, _, candidate) = plan(&destination, &source, operation)?;
+        Self::stage_recoverable(destination, selected, source_passphrase, operation)
+            .map_err(|(_, error)| error)
+    }
+
+    pub(crate) fn stage_recoverable(
+        destination: Box<ProtectedStartup>,
+        selected: File,
+        source_passphrase: &str,
+        operation: RestoreOperation,
+    ) -> Result<Self, (Box<ProtectedStartup>, String)> {
+        let (source, preview, candidate) = match (|| {
+            let source = ProtectedRestoreSource::authenticate(selected, source_passphrase)?;
+            let (preview, _, candidate) = plan(&destination, &source, operation)?;
+            Ok::<_, String>((source, preview, candidate))
+        })() {
+            Ok(review) => review,
+            Err(error) => return Err((destination, error)),
+        };
         Ok(Self {
             destination,
             source,
             preview,
             candidate,
         })
+    }
+
+    pub(crate) fn cancel(self) -> Box<ProtectedStartup> {
+        self.destination
     }
 
     pub(crate) fn preview(&self) -> &RestorePreview {

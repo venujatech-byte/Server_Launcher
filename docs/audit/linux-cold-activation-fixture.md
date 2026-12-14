@@ -264,3 +264,32 @@ This is not enabled login/activation, a real-user lock screen, a normal
 interactive UI test or a test of running background work. The standard
 launcher, child paths, Settings UI, backup/restore and native Windows startup
 remain outside the lab.
+
+### F-918: Cold Data & Backup review in the disposable Linux lab
+
+The same opt-in Linux debug executable accepts one alternative sole flag,
+`--protected-startup-restore-lab`. The original `--protected-startup-lab`
+continues to run the previous startup smoke. Neither mode accepts files,
+factors, profile arguments, or helper requests. Both require a disposable
+Linux test system and an isolated display, with no real HOME, XDG, service
+or SSH context.
+
+The restore window uses a single encrypted archive generated inside the
+fixture. Enter the displayed **synthetic** backup passphrase in the masked
+field; choose **Merge new servers** or **Replace all settings**, click
+**Review backup**, and then click the distinct confirmation. A wrong factor,
+Back, Escape or closing before confirmation publishes nothing. A verified
+rollback must precede any active change. Once the cold window exits, the lab
+drops the old session and performs a fresh authenticated admission, checks the
+selected result and the independently authenticated rollback, and checks
+that the source, legacy bytes and marker identity were unchanged. No
+LauncherApp, provider or saved command starts in this mode. The synthetic
+fixture is removed when the lab exits.
+
+The panel is not mounted in the normal Settings window: that window still
+uses the existing guarded refusal for any protected legacy backup operations.
+This does not provide a production unlock/restart, file picker, merge or
+replace UI, automated recovery, native Windows, or user-profile activation.
+The passphrase check runs synchronously only in this small debug fixture;
+the headless egui/real-writer tests do not verify focus or accessibility on a
+native display, nor power-loss or process recovery on any OS.

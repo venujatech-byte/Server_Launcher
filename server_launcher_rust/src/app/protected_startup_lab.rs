@@ -24,17 +24,21 @@ use std::{
 const FACTOR: &str = "disposable native synthetic settings only";
 const FIXTURE: &[u8] =
     br#"{"servers":[],"ssh_hosts":[],"theme":"dark","journal_refresh_interval":17}"#;
-const FLAG: &str = "--protected-startup-lab";
+mod args;
+mod restore;
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
-    require(
-        args.next().is_some_and(|arg| arg == FLAG)
-            && args.next().is_none()
-            && env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_none(),
-        "Lab accepts only --protected-startup-lab, not helper or other arguments.",
-    )?;
+    let mode = args::mode(
+        env::args_os().skip(1),
+        env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some(),
+    )
+    .ok_or_else(|| io::Error::other(
+        "Lab accepts one exact startup or restore lab flag, not helper or other arguments.",
+    ))?;
     launcher_core::disable_process_dumps()?;
+    if mode == args::Mode::Restore {
+        return restore::run();
+    }
     let home = tempfile::Builder::new()
         .prefix("server-launcher-native-lab.")
         .permissions(fs::Permissions::from_mode(0o700))

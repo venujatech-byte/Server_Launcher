@@ -1,0 +1,373 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_photos_are_excluded_from_file_offers() {
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.on_remote_file_list(&[
+            FileDescriptor::new("photo.PNG"),
+            FileDescriptor::new("picture.webp"),
+            FileDescriptor::new("notes.txt"),
+        ], None);
+        assert_eq!(backend.remote_file_offer().1, 1);
+        assert!(backend.take_remote_file_request().is_none());
+
+        backend.on_remote_file_list(&[FileDescriptor::new("photo.JPG")], None);
+        assert_eq!(backend.remote_file_offer().1, 0);
+        assert!(backend.remote_download_progress().is_none());
+        assert_eq!(backend.take_remote_file_request().unwrap().flags, FileContentsFlags::SIZE);
+    }
+
+    #[test]
+    fn remote_file_names_cannot_escape_the_selected_folder() {
+        for name in ["../outside", r"..\outside", "C:outside", "NUL.txt"] {
+            assert_eq!(safe_remote_filename(name), None);
+        }
+        assert_eq!(
+            safe_remote_filename("report.txt").as_deref(),
+            Some("report.txt")
+        );
+    }
+
+    #[test]
+    fn replacement_file_offer_changes_revision_even_with_the_same_count() {
+        let mut backend = ClipboardBackend::new(true, false, 0);
+        backend.on_remote_file_list(&[FileDescriptor::new("first.txt")], None);
+        let first = backend.remote_file_offer();
+        backend.on_remote_copy(&[]);
+        assert_eq!(backend.remote_file_offer().1, 0);
+        backend.on_remote_file_list(&[FileDescriptor::new("second.txt")], None);
+        let second = backend.remote_file_offer();
+        assert_eq!(first.1, 1);
+        assert_eq!(second.1, 1);
+        assert_ne!(first.0, second.0);
+    }
+
+    #[test]
+    fn failed_request_can_be_followed_by_a_new_offer() {
+        let mut backend = ClipboardBackend::new(
+            true,
+            false,
+            crate::remote_desktop::clipboard_image::MAX_BYTES,
+        );
+        let formats = [ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)];
+        backend.on_remote_copy(&formats);
+        assert_eq!(
+            backend.request_format(),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+        backend.cancel_request();
+        backend.on_remote_copy(&formats);
+        assert_eq!(
+            backend.request_format(),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+    }
+
+    #[test]
+    fn newer_offer_invalidates_in_flight_clipboard_text() {
+        let mut backend = ClipboardBackend {
+            receive_enabled: true,
+            ..Default::default()
+        };
+        let formats = [ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)];
+        backend.on_remote_copy(&formats);
+        assert_eq!(
+            backend.request_format(),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+        backend.on_remote_copy(&[]);
+        backend.on_format_data_response(FormatDataResponse::new_unicode_string("stale"));
+        assert!(backend.received.is_none());
+
+        backend.on_remote_copy(&formats);
+        assert_eq!(
+            backend.request_format(),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+        backend.on_format_data_response(FormatDataResponse::new_unicode_string("hello ✓"));
+        assert_eq!(backend.received.as_deref(), Some("hello ✓"));
+    }
+
+    #[test]
+    fn rejected_image_format_falls_back_to_text_from_same_offer() {
+        let mut backend = ClipboardBackend::new(
+            true,
+            false,
+            crate::remote_desktop::clipboard_image::MAX_BYTES,
+        );
+        let formats = [
+            ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
+            ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
+        ];
+        backend.on_remote_copy(&formats);
+
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId::CF_DIBV5));
+        backend.on_format_data_response(FormatDataResponse::new_error());
+
+        assert_eq!(
+            backend.request_format(),
+            Some(ClipboardFormatId::CF_UNICODETEXT)
+        );
+        backend.on_format_data_response(FormatDataResponse::new_unicode_string("fallback ✓"));
+        assert_eq!(backend.received.as_deref(), Some("fallback ✓"));
+        assert_eq!(backend.request_format(), None);
+    }
+
+    #[test]
+    fn mixed_png_and_file_offer_keeps_both_available() {
+        let mut backend = ClipboardBackend::new(true, true, 4096);
+        let files = ClipboardFormat {
+            id: ClipboardFormatId(0xc401),
+            name: Some(ClipboardFormatName::FILE_LIST),
+        };
+        backend.on_remote_copy(&[png_format(), files]);
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId(0xc401)));
+        backend.on_remote_file_list(&[FileDescriptor::new("notes.txt")], None);
+        assert_eq!(backend.remote_file_offer().1, 1);
+        assert_eq!(backend.request_format(), Some(PNG_FORMAT));
+    }
+
+    #[test]
+    fn registered_png_round_trips_with_a_remote_format_id() {
+        let mut backend = ClipboardBackend::new(true, true, 4096);
+        let image = super::super::clipboard_image::ClipboardImage {
+            width: 1, height: 1, rgba: vec![255, 0, 0, 128],
+        };
+        backend.set_local_image(image.clone());
+        backend.on_format_data_request(FormatDataRequest { format: PNG_FORMAT });
+        let png = backend.reply.take().unwrap();
+        assert!(!png.is_error());
+
+        let mut remote = png_format();
+        remote.id = ClipboardFormatId(0xc400);
+        backend.on_remote_copy(&[remote]);
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId(0xc400)));
+        backend.on_format_data_response(png);
+        assert_eq!(backend.received_image, Some(image));
+    }
+
+    #[test]
+    fn local_image_can_be_requested_in_both_dib_formats() {
+        let image = super::super::clipboard_image::ClipboardImage {
+            width: 1, height: 2, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        };
+        let limit = super::super::clipboard_image::MAX_BYTES;
+        let mut backend = ClipboardBackend::new(true, true, limit);
+        backend.set_local_image(image.clone());
+
+        for (format, header) in [(ClipboardFormatId::CF_DIBV5, 124), (ClipboardFormatId::CF_DIB, 40)] {
+            backend.on_format_data_request(FormatDataRequest { format });
+            let response = backend.reply.take().unwrap();
+            assert!(!response.is_error());
+            assert_eq!(u32::from_le_bytes(response.data()[..4].try_into().unwrap()), header);
+            let decoded = super::super::clipboard_image::decode_dib_with_limit(response.data(), limit).unwrap();
+            assert_eq!(decoded, image);
+        }
+    }
+
+    #[test]
+    fn replacing_shared_files_with_text_or_an_image_revokes_the_old_file_offer() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("shared.txt");
+        std::fs::write(&file, b"private content").unwrap();
+        let mut backend = ClipboardBackend {
+            local_files: shared_file_descriptors(&[file]).0,
+            ..Default::default()
+        };
+
+        backend.set_local_text("new clipboard text".into());
+        assert!(backend.local_files.is_empty());
+        assert_eq!(backend.local_text.as_deref(), Some("new clipboard text"));
+
+        let next = directory.path().join("next.txt");
+        fs::write(&next, b"next").unwrap();
+        backend.set_local_files(shared_file_descriptors(&[next]).0);
+        let image = super::super::clipboard_image::ClipboardImage { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
+        backend.set_local_image(image.clone());
+        assert!(backend.local_files.is_empty());
+        assert!(backend.local_text.is_none());
+        assert_eq!(backend.local_image, Some(image));
+    }
+
+    #[test]
+    fn shared_file_requests_serve_bounded_ranges_and_reject_bad_indexes() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("source.txt");
+        std::fs::write(&file, b"remote clipboard file").unwrap();
+        let (paths, descriptors) = shared_file_descriptors(std::slice::from_ref(&file));
+        assert_eq!(paths.len(), 1);
+        assert_eq!(descriptors.len(), 1);
+        assert_eq!(descriptors[0].name, "source.txt");
+
+        let response = file_contents_response(
+            &paths,
+            FileContentsRequest {
+                stream_id: 7,
+                index: 0,
+                flags: FileContentsFlags::RANGE,
+                position: 7,
+                requested_size: 9,
+                data_id: None,
+            },
+        );
+        assert!(!response.is_error());
+        assert_eq!(response.data(), b"clipboard");
+
+        let invalid = file_contents_response(
+            &paths,
+            FileContentsRequest {
+                stream_id: 8,
+                index: 1,
+                flags: FileContentsFlags::RANGE,
+                position: 0,
+                requested_size: 4,
+                data_id: None,
+            },
+        );
+        assert!(invalid.is_error());
+    }
+
+    #[test]
+    fn stalled_download_discards_partial_output_and_allows_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.on_remote_file_list(&[FileDescriptor::new("file.txt")], None);
+        backend.start_remote_download(directory.path().to_path_buf());
+        assert!(backend.take_remote_file_request().is_some());
+        let path = directory.path().join("file.txt");
+        assert!(path.exists());
+
+        backend.remote_file_deadline = Some(Instant::now());
+        assert!(backend.take_remote_file_request().is_none());
+        assert!(backend.remote_download_progress().is_none());
+        assert!(!path.exists());
+
+        backend.start_remote_download(directory.path().to_path_buf());
+        assert!(backend.take_remote_file_request().is_some());
+    }
+
+    #[test]
+    fn changing_an_offered_file_invalidates_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("file.txt");
+        fs::write(&path, b"original").unwrap();
+        let (files, _) = shared_file_descriptors(std::slice::from_ref(&path));
+        fs::write(path, b"updated content").unwrap();
+        let response = file_contents_response(&files, FileContentsRequest {
+            stream_id: 1,
+            index: 0,
+            flags: FileContentsFlags::RANGE,
+            position: 0,
+            requested_size: 8,
+            data_id: None,
+        });
+        assert!(response.is_error());
+    }
+
+    #[test]
+    fn dropping_backend_removes_incomplete_remote_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("partial.bin");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(b"partial").unwrap();
+        let backend = ClipboardBackend {
+            active_remote_download: Some(RemoteDownload {
+                stream_id: 1,
+                index: 0,
+                data_id: None,
+                path: path.clone(),
+                file: Some(file),
+                size: Some(100),
+                position: 7,
+                completed: false,
+                photo: None,
+            }),
+            ..Default::default()
+        };
+
+        drop(backend);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn remote_download_exposes_current_file_progress() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("partial.bin");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(b"partial").unwrap();
+        let backend = ClipboardBackend {
+            remote_files: vec![FileDescriptor::new("remote.bin").with_file_size(100)],
+            active_remote_download: Some(RemoteDownload {
+                stream_id: 1,
+                index: 0,
+                data_id: None,
+                path,
+                file: Some(file),
+                size: Some(100),
+                position: 7,
+                completed: false,
+                photo: None,
+            }),
+            remote_download_total: 1,
+            ..Default::default()
+        };
+        let progress = backend.remote_download_progress().unwrap();
+        assert_eq!(progress.name, "remote.bin");
+        assert_eq!((progress.completed, progress.total), (0, 1));
+        assert_eq!((progress.bytes, progress.size), (7, Some(100)));
+    }
+
+    #[test]
+    fn shared_file_list_includes_images_and_skips_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("source.png");
+        std::fs::write(&file, b"data").unwrap();
+        let (paths, descriptors) = shared_file_descriptors(&[
+            directory.path().to_path_buf(),
+            file,
+        ]);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(descriptors.len(), 1);
+
+        let response = file_contents_response(
+            &paths,
+            FileContentsRequest {
+                stream_id: 9,
+                index: 0,
+                flags: FileContentsFlags::RANGE,
+                position: 0,
+                requested_size: (MAX_FILE_CHUNK + 1) as u32,
+                data_id: None,
+            },
+        );
+        assert!(response.is_error());
+    }
+
+    #[test]
+    fn locked_remote_paste_keeps_the_original_local_file_list() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("original.txt");
+        let replacement = directory.path().join("replacement.txt");
+        std::fs::write(&original, b"original").unwrap();
+        std::fs::write(&replacement, b"replacement").unwrap();
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.local_files = shared_file_descriptors(&[original]).0;
+        backend.on_lock(LockDataId(4));
+        backend.local_files = shared_file_descriptors(&[replacement]).0;
+
+        backend.on_file_contents_request(FileContentsRequest {
+            stream_id: 12,
+            index: 0,
+            flags: FileContentsFlags::RANGE,
+            position: 0,
+            requested_size: 8,
+            data_id: Some(4),
+        });
+
+        let response = backend.take_file_response().unwrap();
+        assert!(!response.is_error());
+        assert_eq!(response.data(), b"original");
+    }
+}

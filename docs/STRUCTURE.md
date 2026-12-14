@@ -9,3 +9,9 @@ Checkpoint 1 continues to use the platform Cargo packages with shared source:
 - **Unchanged entry points**: the Python launchers and advanced Docker features are still available.
 
 Next: integrate the workspace and lock, finish native/platform factoring, and verify before claiming performance or a clean Clippy run.
+
+## Backend-only follow-up
+
+- `Cargo.toml` at the root owns the workspace and release profile. The root `Cargo.lock` is the lock for both desktop packages.
+- `shared/` doubles as the source area and the small `launcher-core` package. The core starts with the shared log engine; the app crates keep their native entry points.
+- Shared saved configuration, device helpers, protocol code, telemetry, and SSH utilities are backend modules. Native services and platform-specific support retain their existing policies. The UI, web assets and desktop layouts are not part of this refactor.

@@ -124,3 +124,14 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-324 | Share equivalent SSH transport and listener backend helpers. | In verification |
 | F-325 | Share equivalent remote power action helpers without altering authorization or messages. | In verification |
 | F-413 | Review VNC clipboard and other protocol backends for safe sharing without edits to viewer or input files. | In review |
+
+## Previous audit evidence
+
+| Prior audit | Disposition for this work |
+| --- | --- |
+| [App audit](../APP_AUDIT.md) and [desktop roadmap](../AUDIT_FIX_ROADMAP.md) | Their original baseline predates OS-backed SSH credential references, atomic config replacement, guarded actions, and subprocess limits. Preserve those changes. First-use fingerprint enrollment, remaining password transport, release trust, and native measurements remain open. |
+| [Remote desktop audit](audit/AUDIT.md) and [remediation roadmap](audit/ROADMAP.md) | Preserve install, audio, clipboard and service behavior. Shared protocols compile, but the native viewers and installers still need live verification. No viewer or settings UI code changes in this follow-up. |
+| [Docker audit](docker/AUDIT.md) | Prior rounds already added session reuse, per-resource batched reads, stale inventory and cancellation. No new performance claim without SSH measurements. Keep detailed historical findings rather than marking them all resolved. |
+| [Dockerize preset audit](docker/DOCKERIZE_AUDIT.md) | Base includes the custom npm-start and Caddy routing fixes. Retain the preset coverage and manual Dockerfile routes; builds and startup across the matrix are not verified here. |
+
+See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker guide](DOCKER.md), and [open verification](TODO.md).

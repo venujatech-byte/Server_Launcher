@@ -9,10 +9,8 @@ impl LauncherApp {
         // SERVERS IMPORT / EXPORT CARD
         settings_card(ui, palette,
             |ui| {
-                ui.label(RichText::new(format!("{} Configuration Data & Backups", crate::lucide::PACKAGE)).size(13.0).strong().color(palette.text_primary));
-                ui.add_space(4.0);
-                ui.label(RichText::new("Legacy JSON. This format is readable and may contain sensitive values in commands or environment variables. Prefer an encrypted backup when sharing or archiving.").size(11.0).color(palette.text_muted));
-                ui.add_space(14.0);
+                panel_title(ui, palette, &format!("{} Legacy JSON", crate::lucide::PACKAGE));
+                panel_help(ui, palette, "This readable format may contain sensitive values in commands or environment variables. Prefer an encrypted backup when sharing or archiving.");
 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -40,7 +38,7 @@ impl LauncherApp {
                     ui.add_space(10.0);
                     let color = if is_err { palette.danger } else { palette.success };
                     Frame::none()
-                        .fill(palette.bg_subtle)
+                        .fill(palette.bg_card)
                         .stroke(Stroke::NONE)
                         .rounding(Rounding::same(6.0))
                         .inner_margin(egui::Margin::symmetric(10.0, 6.0))

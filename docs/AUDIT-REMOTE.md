@@ -105,3 +105,30 @@ overlapping tests). It used the pinned encoder, not a server. This fixes
 handling **when a commit arrives**, not the general Windows no-input report.
 egui-winit 0.29.1 ignores Linux IME events. Native Windows delivery and the
 F-101 matrix remain **UNVERIFIED**.
+
+## F-901 | high | held modifier during startup handoff (OPEN, synthetic only)
+
+At `85954e31`, a pending worker leaves egui responsible (F-105).
+`input.rs:307–327` represents generic Shift and Ctrl as left-side keys.
+When the worker starts, `windows_keyboard.rs:171–180,422–437` queues any
+held modifiers **before** signalling readiness. The viewer then calls
+`set_native_modifiers(true)` (`viewer_input.rs:182–199`), releasing the old
+window state (`input.rs:47–52,292–305`).
+
+A disposable fixture substituted a synthetic held-state predicate and an
+in-memory sink, not a live hook. Across RDP and VNC, system keys on and off,
+holding **left** Shift or Ctrl produced down, down, up for the same identity
+in all eight cases. The worker still tracked the modifier as down, but the
+last packet was already up before physical release. In eight right-side
+controls, egui's left-side release was necessary: the native worker owned
+and later released only the right side. Blanket suppression could leave the
+left modifier stuck. This characterizes a possible interleaving; it neither
+proves native reproduction nor explains all missing input. No runtime change.
+
+**Native check still required:** on a disposable Windows client, exercise
+each side across first focus and reconnect, while readiness is pending,
+through a chord after readiness, and on release. Repeat with focus leaving
+and returning, a local text edit, View Only, and capture failure or shutdown
+before and after readiness. Confirm the remote modifier stays active until
+release, the next plain input is unmodified, and no input is forwarded while
+disallowed. Use synthetic data and observed behavior only, not a key log.

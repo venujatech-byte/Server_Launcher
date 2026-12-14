@@ -40,6 +40,9 @@ pub(crate) struct SavedPin {
 
 pub(crate) fn saved_pins(config_path: &Path, hosts: &[SshRemoteHost]) -> io::Result<Vec<SavedPin>> {
     let directory = config_path.with_file_name("rdp-trust");
+    if !entry_exists(&directory, true)? {
+        return Ok(Vec::new());
+    }
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -78,6 +81,9 @@ pub(crate) fn saved_pins(config_path: &Path, hosts: &[SshRemoteHost]) -> io::Res
 }
 
 pub(crate) fn remove_saved_pin(path: &Path) -> io::Result<()> {
+    if !entry_exists(store_path(path)?, true)? {
+        return Err(io::ErrorKind::NotFound.into());
+    }
     fs::remove_file(path)
 }
 
@@ -147,11 +153,17 @@ impl Verifier {
         let Some(fingerprint) = self.permanent.lock().unwrap().take() else {
             return Ok(());
         };
-        let directory = self
-            .pin
-            .parent()
-            .ok_or_else(|| io::Error::other("Invalid certificate store path."))?;
-        fs::create_dir_all(directory)?;
+        let directory = store_path(&self.pin)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(directory)?;
+        if !entry_exists(directory, true)? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
         writeln!(file, "{fingerprint}")?;
         file.as_file().sync_all()?;
@@ -186,16 +198,57 @@ fn pin_path(path: &Path, host: &SshRemoteHost) -> PathBuf {
         .join(format!("{:x}.sha256", digest.finalize()))
 }
 
+fn store_path(path: &Path) -> io::Result<&Path> {
+    path.parent().ok_or_else(|| io::Error::other("Invalid certificate store path."))
+}
+
+// Missing is different from malformed. Never follow a link as a new trust decision.
+fn regular_entry(metadata: &fs::Metadata, directory: bool) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other("Unexpected RDP certificate store link."));
+        }
+    }
+    if (directory && metadata.is_dir()) || (!directory && metadata.is_file()) {
+        Ok(())
+    } else {
+        Err(io::Error::other("Unexpected RDP certificate store entry."))
+    }
+}
+
+fn entry_exists(path: &Path, directory: bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => regular_entry(&metadata, directory).map(|_| true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn read_pin(path: &Path) -> io::Result<Option<String>> {
     use std::io::Read;
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    if !entry_exists(store_path(path)?, true)? || !entry_exists(path, false)? {
+        return Ok(None);
+    }
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.read(true).open(path)?;
+    regular_entry(&file.metadata()?, false)?;
     let mut value = String::new();
     file.take(67).read_to_string(&mut value)?;
-    let value = value.trim();
+    let value = value.strip_suffix("\r\n").or_else(|| value.strip_suffix('\n')).unwrap_or(&value);
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(io::Error::other("Invalid RDP certificate fingerprint."));
     }
@@ -318,7 +371,29 @@ mod tests {
         assert!(read_pin(&path).unwrap().is_none());
         fs::write(&path, "junk").unwrap();
         assert!(read_pin(&path).is_err());
-        fs::write(&path, format!("{}\n", "A".repeat(64))).unwrap();
-        assert_eq!(read_pin(&path).unwrap().unwrap(), "a".repeat(64));
+        for ending in ["", "\n", "\r\n"] {
+            fs::write(&path, format!("{}{ending}", "A".repeat(64))).unwrap();
+            assert_eq!(read_pin(&path).unwrap().unwrap(), "a".repeat(64));
+        }
+        for ending in [" ", "\n\n", "\r\n ", "\n  trailing"] {
+            fs::write(&path, format!("{}{ending}", "A".repeat(64))).unwrap();
+            assert!(read_pin(&path).is_err());
+        }
+        assert!(read_pin(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_linked_pins_and_directories() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("pin");
+        fs::write(&pin, "a".repeat(64)).unwrap();
+        let link = dir.path().join("link");
+        symlink(&pin, &link).unwrap();
+        assert!(read_pin(&link).is_err());
+        let store = dir.path().join("rdp-trust");
+        symlink(dir.path(), &store).unwrap();
+        assert!(read_pin(&store.join("pin")).is_err());
     }
 }

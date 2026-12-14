@@ -44,3 +44,8 @@ Set SL_RD_STATS=1 for a debug client, enable existing live FPS, use a fixed size
 | Fast typing | Not run / Not run | Not run / Not run |
 
 Native debug clients and authorized hosts required. No build, test, run, real-key or host access was performed here.
+
+## F-108 | integrity / availability | RDP pin file framing
+At baseline shared/remote_desktop/trust.rs:188, read_pin trimmed a bounded prefix without rejecting unseen bytes or checking file type. The writer stores exactly 64 hexadecimal characters followed by LF. Keep upper/lowercase and files with no terminator, LF, or CRLF. Reject malformed files as errors, never as new trust. Reject links, reparse points and non-regular files, check the rdp-trust directory before listing/using it and create new Unix stores with mode 0700. Preserve named-temp-file no-clobber and confirmation handling. Compile-check positive and negative fixtures. Native GUI trust/reconnect pending.
+
+This is **not** authenticated storage: a writer with config-directory access can still replace a valid digest, remove files or race a parent-directory change. Migration to a vault or authenticated manifest and validating rollback/deletion remain open. Do not interpret this structural validation as resolving the vault requirement.

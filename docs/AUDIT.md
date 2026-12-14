@@ -373,6 +373,10 @@ Continuing the same isolated estimate, Bluetooth changes 122,338 → 121,878 and
 
 Both editions compile a Windows Apps backend at `src/apps/windows.rs`. Ten inventory, details and parser items are byte-identical and can share source. The local registry and Store discovery, PowerShell encoding, icon handling, application launch, update checks and ordering, privilege handling, and all package mutations remain in the respective edition. The remaining local source in both editions is checked byte-for-byte. No command, privileges, native behavior or package policy changed; no real package jobs ran.
 
+### F-897 · Shared package model (low)
+
+Both editions' `src/apps/model.rs` share their package records, source labels, sort columns, actions and events. Use one shared definition for those matching items. Keep the two `AppFilter` enums, filter rules and ordering in their original modules; no filter options or layouts change. Only the `ClearData` action's field formatting differed in shared items. No package job or native UI was run to verify the refactor.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

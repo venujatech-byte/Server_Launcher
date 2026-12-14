@@ -131,8 +131,8 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-128 | Share systemd unit/service handling and retain the native Windows service backend. | Checked on Linux and Windows GNU |
 | F-129 | Share port detection and retain both process-identity policies. | Checked on Linux and Windows GNU |
 | F-414 | Share the equivalent remote desktop tunnel backend and keep original SSH options. | Checked on Linux and Windows GNU |
-| F-326 | Bind Windows tunnel askpass to the saved host while retaining the trust policy and prompt behavior. | Awaiting final integration |
-| F-415 | Prefer the locked Poetry environment over an exported requirements file when applicable. | Awaiting final integration |
+| F-326 | Bind Windows tunnel askpass to the saved host while retaining the trust policy and prompt behavior. | Checked on Linux and Windows GNU; native not run |
+| F-415 | Prefer the locked Poetry environment over an exported requirements file when applicable. | Checked on Linux and Windows GNU; native not run |
 
 ## Previous audit evidence
 
@@ -144,3 +144,18 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | [Dockerize preset audit](docker/DOCKERIZE_AUDIT.md) | Base includes the custom npm-start and Caddy routing fixes. Retain the preset coverage and manual Dockerfile routes; builds and startup across the matrix are not verified here. |
 
 See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker guide](DOCKER.md), and [open verification](TODO.md).
+
+## Backend checkpoint result
+
+| Rust measure | Original baseline | Checkpoint 1 | Backend checkpoint |
+| --- | ---: | ---: | ---: |
+| Physical lines | 238,660 | 214,191 | 198,367 |
+| Estimated physical non-test lines | 209,913 | 190,594 | 177,135 |
+| Tracked Rust files | 407 | 415 | 464 |
+
+- This series adds 13,181 and removes 29,005 Rust lines, net −15,824 physical lines since checkpoint 1. The total estimated non-test reduction is 32,778 lines (15.62%); this does not meet the 30% target. The count uses tracked Rust source and syntax-based test exclusion; assets, lockfiles, and docs do not count toward it.
+- The second series leaves UI files and assets outside the backend diff. The legacy Python launchers, Docker resource workflows, credential types, and platform features remain available.
+- The lockfile rebuild drops Cargo Audit from 11 baseline vulnerabilities to 3. Cargo Deny still flags those 3, one maintenance advisory, and 8 yanked-version warnings. The Tokio patch clears a separate I/O-safety advisory tracked by Cargo Deny. Nothing is suppressed.
+- The remaining vulnerability entries are `quick-xml 0.30.0` (two advisories, constrained by the current D-Bus XML chain) and `rsa 0.10.0-rc.18` (one advisory, constrained by the current RDP stack). Fixes require coordinated upstream updates. Replacing the unmaintained `chrono` crate is separate work.
+- The saved branch's source is verified by Linux and Windows GNU Cargo check and Clippy, with warnings still present. Bash syntax and workflow configuration are checked without running installs or release jobs. Test fixtures compile; `cargo test`, `cargo build`, `cargo run`, native packaging and desktop runtime were not used.
+- Live SSH/Docker and Windows password-prompt compatibility are unverified. First-use fingerprint enrollment and legacy remote script password transport remain open. A disposable host and before CSV are needed for any measured SSH speed work. No feature deletions are approved or required by this checkpoint.

@@ -102,3 +102,14 @@ fn edits_to_language_locks_invalidate_review() {
         assert_ne!(fixture(&[(file, "before")]), fixture(&[(file, "after")]), "{file}");
     }
 }
+
+#[test]
+fn an_unknown_manager_cannot_fall_back_to_an_npm_lock() {
+    for manager in [r#""other@1""#, "null", "false", r#""""#] {
+        let package = format!(r#"{{"packageManager":{manager},"scripts":{{"dev":"vite"}},"dependencies":{{"vite":"7"}}}}"#);
+        let facts = fixture(&[("package.json", &package), ("package-lock.json", r#"{"lockfileVersion":3}"#)]);
+        assert_eq!(facts.lock, LockStatus::Conflicting);
+        assert_eq!(facts.manager, None);
+        assert!(facts.manual_reason.is_some());
+    }
+}

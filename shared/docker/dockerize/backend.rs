@@ -50,7 +50,6 @@ pub(in crate::docker) struct Facts {
     pub(in crate::docker) manifests: manifests::Manifests,
     pub(in crate::docker) name: Option<String>,
     pub(in crate::docker) manager: Option<PackageManager>,
-    pub(in crate::docker) declared_manager: Option<String>,
     pub(in crate::docker) lock: LockStatus,
     pub(in crate::docker) node: Option<String>,
     pub(in crate::docker) build_script: Option<String>,
@@ -157,8 +156,8 @@ pub(in crate::docker) fn detect(
         .filter(|value| !value.trim().is_empty()).map(str::to_owned);
     let build_script = string(&metadata["scripts"]["build"]);
     let dev_script = string(&metadata["scripts"]["dev"]);
-    let declared_manager = string(&metadata["packageManager"]);
-    let declared = declared_manager.as_deref().and_then(PackageManager::parse);
+    let declared_manager = metadata.get("packageManager");
+    let declared = declared_manager.and_then(Value::as_str).and_then(PackageManager::parse);
     let mut found = Vec::new();
     for &entry in LOCKS {
         if exists(entry.0)? { found.push(entry); }
@@ -166,7 +165,7 @@ pub(in crate::docker) fn detect(
     let mut bad_npm_lock = false;
     let lock = match found.as_slice() {
         [] => LockStatus::Unlocked,
-        &[(file, manager)] if declared.is_none_or(|expected| expected == manager) => {
+        &[(file, manager)] if declared_manager.is_none() || declared == Some(manager) => {
             if manager == PackageManager::Npm {
                 bad_npm_lock = read(file, LOCK_LIMIT)?
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -261,7 +260,6 @@ pub(in crate::docker) fn detect(
     Ok(Facts {
         name: string(&metadata["name"]),
         manager,
-        declared_manager,
         lock,
         node: string(&metadata["engines"]["node"]),
         build_script,

@@ -36,6 +36,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D30. An ignored or ungenerated Node entry file fails only at startup | services.rs Profile::generate | High | Check the selected root script after copying files and running install hooks. | Local npm fixture rejected ignored index.js and accepted included index.js using the extracted guard. Rust regression passed on Linux |
 | D31. Missing SPA index can expose the Nginx welcome page | templates.rs generate | High | Require a nonempty index.html in the reviewed SPA output before the Nginx stage. | Extracted check rejected missing and empty files and accepted nonempty output in a disposable Node builder. Rust regression passed on Linux |
 | D32. Standalone template checks miss the saved-server path to the upload snapshot | review/tests.rs saved_vite_server_produces_a_filtered_upload_without_editing_the_project | Medium | Exercise local detection, the saved port and mode, Compose mapping, private file filtering and preservation of existing files in one fixture. | Regression passed on Linux |
+| D33. An npm lock can override an unsupported packageManager | backend.rs detect | High | Infer the manager from a lock only when the declaration is absent. | Regression compiled only |
 
 ## Add Server coverage
 

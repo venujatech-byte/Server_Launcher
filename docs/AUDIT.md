@@ -219,7 +219,7 @@ The 15 largest physical non-Docker Rust files below use L = `server_launcher_rus
 | Feature | Source entry points |
 | --- | --- |
 | Servers, process manager, saved scripts and commands | S/service/lifecycle.rs, S/procmgr/mod.rs; L/W/scripts.rs and commands.rs |
-| Linux systemd and Windows services | S/systemd/services.rs, S/windows_services.rs; Windows local systemd editing is not supported |
+| Linux systemd and Windows services | S/systemd/services.rs, S/systemd/windows_services.rs; Windows local systemd editing is not supported |
 | SSH and file transfer | S/remote/transport.rs, L/W/app/ssh/files/transfers.rs |
 | Android devices and backup cockpit | L/W/adb_view.rs and adb modules; `--adb-cockpit` dispatches to Tauri |
 | Sensors, package management | L/W/sensors.rs, L/apps/linux.rs (DNF/APT), W/apps/windows.rs (WinGet) |
@@ -330,3 +330,46 @@ Use the native acceptance checklist above for each shared screen.
 - **F-610**: L/W `src/app/scripts.rs:1` duplicate the script list view; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
 - **F-611**: L/W `src/app/ssh/listeners.rs:1` duplicate the remote listener panel; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
 - **F-616**: L/W `src/app/systemd.rs:658/1017` duplicate the service file view; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). Local service support and dependency handlers are unchanged.
+
+## Consolidated `materaudit` checkpoint
+
+### Main changes
+
+1. Share equivalent Linux and Windows implementations for desktop sessions, ADB, servers, listeners, settings, package discovery and sensor views, while retaining native adapters and intentional differences.
+2. Report Windows native-input routing without recording typed keys; keep egui modifier handling until native input is ready.
+3. Default clipboard images on only for native RDP profiles that already permit outgoing clipboard data, with a Settings default and the existing session override. SSH clipboard bridges remain opt-in.
+4. Add opt-in input, clipboard and frame/transport counters, plus compiled fixtures and a native test matrix.
+5. Provide a verified, no-clobber encrypted backup export and a read-only, count-only preview. Settings clearly separates backup encryption from active storage.
+6. Validate legacy imports before mutation, preview a Merge, stage changes, publish only after atomic save, and preserve matching credential bindings instead of silently erasing omitted references.
+7. Preserve forward-compatible fields on the config root, server records and global desktop settings; use current-user DPAPI directly on Windows and expire remembered sudo passwords.
+8. Validate RDP certificate pin files, suppress Linux process dumps when the OS allows it, and isolate per-run script status from older workers.
+9. Redesign only Settings, adding responsive navigation and Security status. Other changes share source-equivalent code; native pixel parity has not been checked.
+10. Fix Windows update archive selection, avoid retained checkout tokens in CI, and repair the existing whole-workspace Windows cross-check.
+
+### Five open risks and verification limits
+
+1. **Active vault not enabled.** Active JSON remains readable, including secret-bearing env/header values. OS-wrapped active storage, secure independent-reader handoff, startup lock, automatic migration and backup rotation require separate verification. Encrypted export is not encrypted restore or Replace.
+2. **Native desktop behavior is UNVERIFIED.** The input fix addresses a proven readiness transition, not a confirmed root cause on a real Windows host. Clipboard rendering, existing DPAPI blobs and LF/CRLF trust pin compatibility all need the [native matrix](AUDIT-REMOTE.md).
+3. **No measured speedup or native pixel proof.** Before/after CPU, frame rate, dirty regions and latency were not collected on native machines. The opt-in instrumentation and manual checklist make those tests reproducible; compilation does not establish either result.
+4. **Known supply-chain risk.** Three existing RustSec vulnerability advisories remain, alongside warning findings; the updater checks bytes against release metadata but has no separately trusted signature.
+5. **Credential and process boundaries.** Separate OS-store items cannot be transacted with the JSON file. A crash can leave an orphaned new credential. Remote script sudo delivery, process-tree cleanup and full nested schema retention remain open. With legacy Merge, settings such as the global RDP clipboard preference and log policy are intentionally left as the current app's values, not restored.
+
+Do not assume Tauri is dead: the ADB cockpit uses it. No cut was approved. If live app lock is enabled in a later change, the launch gate must cover start-at-login, tray, and a second instance, and defer autostart jobs until successful unlock. Native profiling, screen comparison, and real desktop tests remain user-run. See the [data format](DATA_FORMAT.md), [cut list](CUTLIST.md), and [open items](TODO.md).
+
+### LOC by phase
+
+The ledger groups commits by finding phase; preparation and integration overlapped. Totals are physical tracked Rust lines outside `shared/docker/**`. Tests, comments and blank lines are included in the physical ledger. The separate non-test estimate uses the same original AST exclusions.
+
+| Phase | Before | After | Net lines | Commits before this summary |
+| --- | ---: | ---: | ---: | ---: |
+| 0: Baseline | 167,701 | 167,753 | +52 | 2 |
+| 1: Remote desktop behavior and traces | 167,753 | 163,457 | -4,296 | 7 |
+| 2: Storage, credentials and backups | 163,457 | 163,546 | +89 | 12 |
+| 3: Shared matching UI and platform code | 163,546 | 138,023 | -25,523 | 18 |
+| 4: Settings/Security surfaces | 138,023 | 138,237 | +214 | 2 |
+| 5: Performance measurements and boundaries | 138,237 | 138,331 | +94 | 2 |
+| 6: Other hardening and audit | 138,331 | 138,443 | +112 | 7 |
+
+Physical Rust: **167,701 → 138,443** (net **−29,258**). Estimated non-test Rust: **151,657 → 123,457** (net **−28,200**, **18.59%**). The 25% target was not reached. No feature cut or whitespace compaction was used to chase it.
+
+The patch starts at `2612fe67d282b3fa1ec388d6f43774c1270a8f97` (`pre-depthaudit2`). Verify it with `git am --3way` in a clean review branch and compare the replay tree. The verification scope is locked workspace Cargo check and Clippy with all targets on Linux and Windows GNU, actionlint, and tracked shell-script syntax. No Cargo build/test/run, no execution of the new application, and no installations or real remote sessions are part of this checkpoint.

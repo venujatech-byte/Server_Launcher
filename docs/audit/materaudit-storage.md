@@ -33,3 +33,7 @@ Locations refer to `2612fe67`. All inputs used for validation are synthetic. Nei
 ## Shared legacy dialog results
 
 - F-206 · Low · `shared/app_storage.rs:81–262` after F-205. Four dialogs repeated serialization, filename handling and result/status construction. Keep their titles, filters, output order, host selection fallback and completion/error messages while sharing common paths. Status: Linux and Windows GNU all-targets checks passed. No native dialog runs.
+
+## Legacy Merge transaction
+
+- F-207 · High · `shared/app_storage.rs:94–104,143–280` after F-206. Both legacy imports changed live records before attempting to save, so a write failure could leave unsaved edits in memory. Stage a full candidate, reject conflicting active records, preview the already-parsed settings before Merge and install only after the atomic settings replacement. Keep runtime service objects and unrelated settings. Stage fresh credential IDs only, discard new IDs on failure, and retire replaced references only after commit. Linux Secret Service and the filesystem have no common transaction: a crash or failed cleanup can leave unreferenced fresh items. This is not a multi-instance lock, encrypted restore or Replace. Status: Linux and Windows GNU all-targets checks passed. Native dialogs, active-state guards and fault injection unverified.

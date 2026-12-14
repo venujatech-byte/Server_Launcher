@@ -316,3 +316,9 @@ history, and [release publishing gets its own token](https://github.com/softprop
 All 20 external action uses are pinned to full SHAs; the reusable workflow
 is local. Default contents:read and publish-only contents:write are unchanged.
 YAML structure and actionlint checked; hosted builds and releases not run.
+
+### Additional shared modules (low, visually UNVERIFIED)
+
+Use the native acceptance checklist above for each shared screen.
+
+- **F-614**: L/W `src/adb_view.rs:518/553` duplicate the device views and controls; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). Device enrollment and the Windows-only setup worker remain platform-local.

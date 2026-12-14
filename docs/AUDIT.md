@@ -159,3 +159,14 @@ See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker 
 - The remaining vulnerability entries are `quick-xml 0.30.0` (two advisories, constrained by the current D-Bus XML chain) and `rsa 0.10.0-rc.18` (one advisory, constrained by the current RDP stack). Fixes require coordinated upstream updates. Replacing the unmaintained `chrono` crate is separate work.
 - The saved branch's source is verified by Linux and Windows GNU Cargo check and Clippy, with warnings still present. Bash syntax and workflow configuration are checked without running installs or release jobs. Test fixtures compile; `cargo test`, `cargo build`, `cargo run`, native packaging and desktop runtime were not used.
 - Live SSH/Docker and Windows password-prompt compatibility are unverified. First-use fingerprint enrollment and legacy remote script password transport remain open. A disposable host and before CSV are needed for any measured SSH speed work. No feature deletions are approved or required by this checkpoint.
+
+## Docker installation audit (backend-only follow-up)
+
+| ID | Planned scope | Status |
+| --- | --- | --- |
+| F-540–549 | Linux distro and architecture support, package source and CLI/Engine recipes. | In audit |
+| F-550–559 | Windows CLI, Desktop, WSL prerequisites, and supported client/architecture rules. | In audit |
+| F-560–569 | Target and fact binding, privilege/stdin separation, native versus remote execution and readiness safety. | In audit |
+| F-570 | Non-installing syntax checks and an explicit operating-system acceptance matrix. | In audit |
+
+No UI changes, destructive installs, personal computer connections, live SSH, or Cargo build/test/run are in this audit. Actual package and daemon startup tests require disposable native fixtures.

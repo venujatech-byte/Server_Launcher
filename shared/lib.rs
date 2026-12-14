@@ -1,3 +1,4 @@
+pub mod credential_store;
 pub mod launcher_logs;
 pub mod vault;
 

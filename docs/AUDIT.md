@@ -354,6 +354,10 @@ All 10,800 filter, sort, direction and search cases returned the same full index
 
 For these three follow-ups alone, estimated non-test Rust outside `shared/docker` changed 122,806 → 122,462 (manager) → 122,326 (waveform) → 122,338 (sort). No feature or visual changes were intended.
 
+### Sensor page follow-up
+
+- **F-892 (low, refactored):** Both editions' `src/app/sensors/bluetooth.rs:7` share 5,435 normalized tokens after excluding the Windows-only local panel. Move the common dashboard to `shared/app/sensors/bluetooth.rs`. Keep the early return inside the Windows edition only, still guarded by `#[cfg(windows)]`. Its controls, the remote 5/15-second intervals and the common view remain unchanged. Source comparison is not a live device or pixel test.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

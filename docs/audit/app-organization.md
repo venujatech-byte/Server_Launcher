@@ -20,3 +20,7 @@ Each `app.rs` now holds state definitions, module wiring and a few small entry p
 - `app/layout/` and `app/tests/layout.rs`: reusable visual components and layout fixtures; platform toolbar differences remain separate.
 
 Verification expanded the new includes and compared the old and new AST items, including comments, attributes and singleton tuples. The only path adjustment was the existing startup icon's relative asset path. Locked Cargo checks passed for the Linux and GNU Windows workspaces.
+
+## Popup implementations
+
+The platform `src/modals.rs` files are now 47-line module maps. Script, remote-start and command-palette renderers have separate files with their original edition-specific layouts and options. The shared command editor, service creation, reboot and shutdown popups are also separate. The SSH host editor keeps its window and validation in `shared/modals/ssh_host.rs`; General, SSH, RDP and VNC bodies are named files in `shared/modals/ssh_host/`. Native renderers match byte-for-byte; the tab bodies match in parsed structure apart from the explicit reborrow for reporting a modal result. Both locked workspace checks passed; native rendering remains unverified.

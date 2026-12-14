@@ -683,7 +683,7 @@ fn run(
                 }
             }
             let mut state = state.lock().unwrap();
-            if state.receiving_clipboard_image != receiving_image {
+            if cfg!(windows) && state.receiving_clipboard_image != receiving_image {
                 state.receiving_clipboard_image = receiving_image;
                 ctx.request_repaint();
             }

@@ -188,6 +188,7 @@ impl DvcChannelListener for AudioInputListener {
 pub(crate) fn start(
     host: SshRemoteHost,
     config_path: PathBuf,
+    options: RuntimeOptions,
     monitor_size: Option<[u32; 2]>,
     fit_window_size: Option<[u32; 2]>,
     session_password: Option<Zeroizing<String>>,
@@ -203,6 +204,7 @@ pub(crate) fn start(
         run(
             &host,
             &config_path,
+            &options,
             monitor_size,
             fit_window_size,
             password,

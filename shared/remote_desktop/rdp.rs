@@ -60,9 +60,16 @@ use zeroize::Zeroizing;
 
 include!("rdp/audio.rs");
 
+#[derive(Clone)]
+pub(crate) struct RuntimeOptions {
+    pub clipboard_image_limit_bytes: usize,
+    pub h264_library_path: Option<PathBuf>,
+}
+
 fn run(
     host: &SshRemoteHost,
     config_path: &Path,
+    options: &RuntimeOptions,
     monitor_size: Option<[u32; 2]>,
     fit_window_size: Option<[u32; 2]>,
     session_password: Option<Zeroizing<String>>,
@@ -76,15 +83,13 @@ fn run(
         .ok_or_else(|| error("RDP is disabled for this host."))?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let use_egfx = bitmap_quality(profile).0 != 8;
-    let desktop_settings = crate::config::ConfigFile::load_from_file(config_path).remote_desktop;
-    let max_clipboard_image_bytes = usize::from(desktop_settings.clipboard_image_limit_mb.clamp(1, 64))
-        * 1024
-        * 1024;
+    let max_clipboard_image_bytes = options.clipboard_image_limit_bytes;
     let h264_decoder = if use_egfx {
-        desktop_settings
+        options
             .h264_library_path
+            .as_ref()
             .map(|path| {
-                ironrdp_egfx::decode::OpenH264Decoder::from_library_path(&path)
+                ironrdp_egfx::decode::OpenH264Decoder::from_library_path(path)
                     .map(|decoder| Box::new(decoder) as Box<dyn H264Decoder>)
                     .map_err(|_| {
                         error(

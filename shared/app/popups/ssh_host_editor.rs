@@ -80,7 +80,7 @@ impl LauncherApp {
                         }),
                         DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
                     } => {
-                        self.desktop_sessions.open(&host.id, &host.name, protocol, &self.config_path, self.theme.id_str(), ctx)
+                        self.desktop_sessions.open(host, &self.remote_desktop_settings, protocol, &self.config_path, self.theme.id_str(), ctx)
                             .map_err(|error| format!("Could not open the {} viewer: {error}", protocol.label()))
                     }
                     _ => Err(if let Some((port, loopback)) = verified_listener {

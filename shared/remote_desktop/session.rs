@@ -1,4 +1,8 @@
 use super::credentials::DesktopProtocol;
+use crate::config::{RemoteDesktopSettings, SshRemoteHost};
+
+#[path = "session/bootstrap.rs"]
+pub(crate) mod bootstrap;
 use crate::launcher_logs::{Run, Source, Stream};
 use std::{
     collections::HashMap,
@@ -29,14 +33,14 @@ pub(super) const EDIT_SETTINGS: &str = "server-launcher:edit-remote-desktop";
 impl Sessions {
     pub(crate) fn open(
         &mut self,
-        host_id: &str,
-        host_name: &str,
+        host: &SshRemoteHost,
+        settings: &RemoteDesktopSettings,
         protocol: DesktopProtocol,
         config_path: &Path,
         theme: &str,
         ctx: &egui::Context,
     ) -> io::Result<()> {
-        let key = (host_id.to_owned(), protocol);
+        let key = (host.id.clone(), protocol);
         if let Some(focus) = self.open.get(&key) {
             if !matches!(
                 focus.focus.try_send(()),
@@ -45,19 +49,34 @@ impl Sessions {
                 return Ok(());
             }
         }
+        // A legacy inline SSH password can still be required by the tunnel helper.
+        // Do not silently fall back after a failed framed launch.
+        let frame = if host.credential_ref.is_none() && !host.password.is_empty() {
+            None
+        } else {
+            Some(bootstrap::encode(host, protocol, settings)?)
+        };
         let mut command = Command::new(std::env::current_exe()?);
         command
-            .arg("--remote-session")
-            .arg(host_id)
+            .arg(if frame.is_some() { "--remote-session-stdin" } else { "--remote-session" })
+            .arg(&host.id)
             .arg(protocol.label())
             .arg(config_path)
             .arg(theme)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let run = Run::remote(&command, Source::RemoteDesktop, host_id, Some(host_name));
+        let run = Run::remote(&command, Source::RemoteDesktop, &host.id, Some(&host.name));
         let mut child = crate::service::spawn_logged(&mut command, &run)?;
         let mut pipe = child.stdin.take().expect("viewer stdin was piped");
+        let (ready, initial) = mpsc::sync_channel(1);
+        // Large settings frames can exceed pipe capacity. Keep this write off
+        // the UI thread and let the child supervisor bound a blocked write.
+        std::thread::spawn(move || {
+            if frame.is_none_or(|frame| pipe.write_all(&frame).is_ok()) {
+                let _ = ready.send(pipe);
+            }
+        });
         let (focus, commands) = mpsc::sync_channel(1);
         let output = child.stdout.take().expect("viewer stdout was piped");
         let errors = child.stderr.take().expect("viewer stderr was piped");
@@ -84,16 +103,17 @@ impl Sessions {
         let child_closed = Arc::clone(&closed);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            while matches!(child.try_wait(), Ok(None)) {
-                match commands.recv_timeout(Duration::from_millis(500)) {
-                    Ok(()) if pipe.write_all(b"f").is_err() => break,
-                    Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
+            if let Ok(mut pipe) = initial.recv_timeout(Duration::from_secs(5)) {
+                while matches!(child.try_wait(), Ok(None)) {
+                    match commands.recv_timeout(Duration::from_millis(500)) {
+                        Ok(()) if pipe.write_all(b"f").is_err() => break,
+                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             }
-
             drop(commands);
-            drop(pipe);
+            drop(initial);
             let deadline = Instant::now() + Duration::from_secs(2);
             while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(25));

@@ -4,22 +4,35 @@ pub(crate) fn run(
     path: &Path,
     theme: &str,
     test_pattern: bool,
+    inherited: bool,
 ) -> eframe::Result<()> {
-    let config = ConfigFile::load_from_file(path);
-    let show_update_rate = config.remote_desktop.show_live_fps;
+    let (selected, settings) = if inherited {
+        let (host, settings) = super::session::bootstrap::read(&mut std::io::stdin().lock(), host_id, protocol)
+            .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+        (Some(host), settings)
+    } else {
+        // The explicit legacy CLI route still supports standalone and test-pattern launches.
+        let config = ConfigFile::load_from_file(path);
+        (config.ssh_hosts.into_iter().find(|host| host.id == host_id), config.remote_desktop)
+    };
+    let show_update_rate = settings.show_live_fps;
     #[cfg(target_os = "linux")]
-    let host_key_enabled = config.remote_desktop.host_key_enabled;
-    let screenshot_folder = config.remote_desktop.screenshot_folder.clone();
-    let recording_folder = config.remote_desktop.recording_folder.clone();
-    let ffmpeg_path = config.remote_desktop.ffmpeg_path.clone();
-    let recording_fps = config.remote_desktop.recording_fps;
-    let recording_format = config.remote_desktop.recording_format;
-    let copy_screenshots_to_clipboard = config.remote_desktop.copy_screenshots_to_clipboard;
+    let host_key_enabled = settings.host_key_enabled;
+    let screenshot_folder = settings.screenshot_folder.clone();
+    let recording_folder = settings.recording_folder.clone();
+    let ffmpeg_path = settings.ffmpeg_path.clone();
+    let recording_fps = settings.recording_fps;
+    let recording_format = settings.recording_format;
+    let copy_screenshots_to_clipboard = settings.copy_screenshots_to_clipboard;
     let clipboard_image_limit_bytes =
-        usize::from(config.remote_desktop.clipboard_image_limit_mb.clamp(1, 64)) * 1024 * 1024;
-    let warn_unencrypted_vnc = config.remote_desktop.warn_unencrypted_vnc;
-    let default_scaling = config.remote_desktop.default_scaling;
-    let profile = config.ssh_hosts.iter().find(|host| host.id == host_id);
+        usize::from(settings.clipboard_image_limit_mb.clamp(1, 64)) * 1024 * 1024;
+    let warn_unencrypted_vnc = settings.warn_unencrypted_vnc;
+    let default_scaling = settings.default_scaling;
+    let rdp_options = super::rdp::RuntimeOptions {
+        clipboard_image_limit_bytes,
+        h264_library_path: settings.h264_library_path.clone(),
+    };
+    let profile = selected.as_ref();
     let name = profile.map_or("Remote Desktop", |host| host.name.as_str());
     let title = format!("{name} - {}", protocol.label());
     let host_name = name.to_owned();
@@ -86,7 +99,7 @@ pub(crate) fn run(
                 profile.resolution == Resolution::FitWindow && !profile.multi_monitor
             });
     let (send_clipboard, receive_clipboard, default_images) = clipboard_policy(
-        viewer_host.as_ref(), protocol, config.remote_desktop.clipboard_images,
+        viewer_host.as_ref(), protocol, settings.clipboard_images,
     );
     let clipboard_enabled = send_clipboard || receive_clipboard;
     let config_path = path.to_owned();
@@ -159,6 +172,7 @@ pub(crate) fn run(
                 transfer_hidden: false,
                 transfer_upload: false,
                 config_path,
+                rdp_options,
                 screenshot_folder,
                 recording_folder,
                 ffmpeg_path,
@@ -194,9 +208,9 @@ pub(crate) fn run(
                 #[cfg(target_os = "windows")]
                 native_keyboard_attempted: false,
                 #[cfg(windows)]
-                windows_system_keys: config.remote_desktop.send_windows_system_keys,
+                windows_system_keys: settings.send_windows_system_keys,
                 #[cfg(windows)]
-                windows_capture_release_key: config.remote_desktop.windows_capture_release_function_key.clamp(10, 12),
+                windows_capture_release_key: settings.windows_capture_release_function_key.clamp(10, 12),
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 native_shortcut_tx,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -262,6 +276,7 @@ struct Viewer {
     transfer_hidden: bool,
     transfer_upload: bool,
     config_path: PathBuf,
+    rdp_options: super::rdp::RuntimeOptions,
     screenshot_folder: Option<PathBuf>,
     recording_folder: Option<PathBuf>,
     ffmpeg_path: Option<PathBuf>,

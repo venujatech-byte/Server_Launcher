@@ -17,8 +17,8 @@ impl LauncherApp {
         if !configured || !has_password {
             self.ssh_host_modal.open_desktop(host, protocol);
         } else if let Err(error) = self.desktop_sessions.open(
-            &host.id,
-            &host.name,
+            host,
+            &self.remote_desktop_settings,
             protocol,
             &self.config_path,
             self.theme.id_str(),

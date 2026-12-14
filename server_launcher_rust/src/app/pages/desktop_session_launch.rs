@@ -12,7 +12,7 @@ impl LauncherApp {
         };
         if !configured {
             self.ssh_host_modal.open_desktop(host, protocol);
-        } else if let Err(error) = self.desktop_sessions.open(&host.id, &host.name, protocol, &self.config_path, self.theme.id_str(), ctx) {
+        } else if let Err(error) = self.desktop_sessions.open(host, &self.remote_desktop_settings, protocol, &self.config_path, self.theme.id_str(), ctx) {
             self.import_status_msg = Some((format!("Could not open {} viewer: {error}", protocol.label()), true, Instant::now()));
         }
     }

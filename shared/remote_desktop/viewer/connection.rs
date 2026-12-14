@@ -18,6 +18,7 @@ fn session_persistence_path(
 fn start_connection(
     host: crate::config::SshRemoteHost,
     config_path: &Path,
+    rdp_options: &super::rdp::RuntimeOptions,
     protocol: DesktopProtocol,
     fit_window_size: Option<[u32; 2]>,
     session_password: Option<Zeroizing<String>>,
@@ -36,6 +37,7 @@ fn start_connection(
             super::rdp::start(
                 host,
                 config_path.to_owned(),
+                rdp_options.clone(),
                 monitor_size,
                 fit_window_size,
                 session_password,
@@ -72,6 +74,7 @@ impl Viewer {
         self.connection = Some(start_connection(
             host,
             &self.config_path,
+            &self.rdp_options,
             self.protocol,
             self.last_window_size,
             self.session_password.clone(),

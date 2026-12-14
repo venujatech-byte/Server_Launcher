@@ -58,6 +58,7 @@ impl Viewer {
                 self.connection = Some(start_connection(
                     host.clone(),
                     &self.config_path,
+                    &self.rdp_options,
                     self.protocol,
                     if self.dynamic_resize {
                         self.last_window_size

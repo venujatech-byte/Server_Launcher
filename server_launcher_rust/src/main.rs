@@ -211,7 +211,9 @@ fn main() -> eframe::Result<()> {
         apps::winget_job::run();
     }
     let mut session_args = std::env::args_os().skip(1);
-    if session_args.next().is_some_and(|arg| arg == "--remote-session") {
+    let session_mode = session_args.next();
+    let inherited = session_mode.as_deref().is_some_and(|arg| arg == "--remote-session-stdin");
+    if inherited || session_mode.as_deref().is_some_and(|arg| arg == "--remote-session") {
         use remote_desktop::credentials::DesktopProtocol;
         let host = session_args.next().and_then(|arg| arg.into_string().ok());
         let protocol = match session_args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -225,7 +227,7 @@ fn main() -> eframe::Result<()> {
             let test_pattern = session_args.next().is_some_and(|arg| arg == "--test-pattern");
             #[cfg(target_os = "linux")]
             remote_desktop::prepare_viewer_display_backend();
-            return remote_desktop::viewer::run(&host, protocol, &path, &theme, test_pattern);
+            return remote_desktop::viewer::run(&host, protocol, &path, &theme, test_pattern, inherited);
         }
         eprintln!("Invalid remote desktop session arguments.");
         return Ok(());

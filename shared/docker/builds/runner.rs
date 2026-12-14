@@ -163,7 +163,7 @@ cat -- "$stage/metadata.json"
             super::super::CLEARED_DOCKER_ENV.join(" "),
         );
         let output = run_progress(
-            super::super::remote_binary_command(ssh, &script),
+            crate::docker::ssh_engine::remote_build_command(ssh, &script),
             input.map(|file| ssh.endpoint.access.input(file)).transpose()?,
             true,
             &self.progress,

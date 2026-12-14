@@ -211,6 +211,19 @@ fn ssh_read_command(
             "-o", "ForwardX11=no", "-S",
         ]).arg(socket);
     }
+    finish_ssh(command, host, request)
+}
+
+pub(in crate::docker) fn remote_build_command(engine: &SshEngine, script: &str) -> Command {
+    sudo::ssh_command(script, &engine.endpoint.access, |request| {
+        // Keep a busy builder connected through brief stalls without extending probe deadlines.
+        let mut command = crate::remote::ssh_transport_with_keepalives(&engine.host, 5, 8);
+        command.args(["-o", "ControlMaster=no", "-S", "none", "-o", "ClearAllForwardings=yes"]);
+        finish_ssh(command, &engine.host, request)
+    })
+}
+
+fn finish_ssh(mut command: Command, host: &SshRemoteHost, request: &str) -> Command {
     command.stdin(std::process::Stdio::null()).args(["-T", "--"]).arg(destination(host)).arg(request);
     #[cfg(windows)]
     crate::commands::hide_console(&mut command);
@@ -262,4 +275,24 @@ fn streams_reuse_the_private_socket_while_writes_stay_independent() {
     let uses_socket = |command: Command| command.get_args().any(|arg| arg == socket.as_os_str());
     assert!(uses_socket(engine.stream_command(DockerCommand::new(engine.target(), "stats"))));
     assert!(!uses_socket(engine.command(DockerCommand::new(engine.target(), "start"))));
+}
+
+#[test]
+fn builds_have_a_private_keepalive_budget_without_changing_probes() {
+    let host = crate::remote::parse_ssh_config_str(
+        "Host fixture\n HostName fixture.invalid\n User deploy\n", std::path::Path::new("/tmp"),
+    ).remove(0);
+    let engine = SshEngine {
+        host, query: QuerySession::default(), platform: None,
+        endpoint: EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap(),
+    };
+    let build = remote_build_command(&engine, "build");
+    let probe = ssh_query_command(&engine.host, "probe", None);
+    for (command, limit) in [(&build, "ServerAliveCountMax=8"), (&probe, "ServerAliveCountMax=2")] {
+        let args: Vec<_> = command.get_args().filter_map(|a| a.to_str()).collect();
+        assert!(args.contains(&"ServerAliveInterval=15"));
+        assert_eq!(args.iter().filter(|a| a.starts_with("ServerAliveCountMax=")).count(), 1);
+        assert!(args.contains(&limit));
+    }
+    assert!(build.get_args().collect::<Vec<_>>().windows(2).any(|pair| pair == ["-S", "none"]));
 }

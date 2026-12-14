@@ -570,6 +570,12 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
 }
 
 pub(crate) fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
+    ssh_transport_with_keepalives(host, connect_timeout_seconds, 2)
+}
+
+pub(crate) fn ssh_transport_with_keepalives(
+    host: &SshRemoteHost, connect_timeout_seconds: u64, missed_replies: u8,
+) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
@@ -590,7 +596,7 @@ pub(crate) fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) 
         .arg("-o")
         .arg("ServerAliveInterval=15")
         .arg("-o")
-        .arg("ServerAliveCountMax=2")
+        .arg(format!("ServerAliveCountMax={missed_replies}"))
         .arg("-p")
         .arg(host.port.to_string());
 

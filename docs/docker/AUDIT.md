@@ -186,6 +186,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A166. Servers Dockerize only recognizes a subset of the 42 presets. | Both modals.rs catalogs and dockerize/backend.rs detect. | High | Track server routing, templates and regressions in DOCKERIZE_AUDIT.md. | Explicit coverage by preset. | 42 catalog entries mapped in DOCKERIZE_AUDIT.md. Tests compiled only. Image builds and startup unverified. |
 | A167. Refresh can reuse a stalled SSH master after a timeout. | page/header.rs header_actions and page/connection.rs refresh | High | Drop the selected session on recovery, including list failures and toolbar reconnect. | Fresh engine probe without restarting the app. Timing not measured. | Implemented, tests compiled only. |
 | A168. Refreshing a remote view leaves the app header offline after an SSH timeout. | Both editions, app/ssh/connection.rs ensure_remote_connected and app/ssh/listeners.rs | High | Retry cached SSH errors on explicit Servers or Docker refresh. Keep automatic checks single-flight. | Update the selected host status without restarting. | Implemented, tests compiled only. |
+| A169. Remote builds use the short SSH keepalive limit. | builds/runner.rs remote and both remote.rs ssh_transport functions | High | Use a dedicated SSH session with eight missed replies at 15-second intervals for builds only. | More tolerance for temporary stalls. Timing not measured. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

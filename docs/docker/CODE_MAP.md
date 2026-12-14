@@ -10,18 +10,18 @@ The paths below are relative to `shared/docker/`.
 | Docker installation progress | `page/install/dialog_progress.rs` | `page/install/mod.rs`, `page/install/backend/mod.rs`, `page/install/backend/target.rs` |
 | Restart Docker confirmation | `page/dialog_restart.rs` | Edition-specific Docker branch in `src/app.rs` |
 | Docker sudo password | `page/dialog_sudo.rs` | `page/connection.rs`, `transport/sudo.rs` |
-| Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events.rs`, `transport/events/record.rs` |
-| Containers list and menu | `containers/view.rs`, `containers/row_menu.rs` | `containers/backend.rs` |
-| Container Overview | `containers/tab_overview.rs`, `containers/tab_stats/overview.rs`, `containers/preview.rs` | `containers/backend.rs`, `containers/preview/backend.rs`, `containers/stats_backend.rs` |
-| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_view/controls.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
-| Container Stats | `containers/tab_stats.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
+| Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events/mod.rs`, `transport/events/record.rs` |
+| Containers list and menu | `containers/view/mod.rs`, `containers/row_menu.rs` | `containers/backend.rs` |
+| Container Overview | `containers/tab_overview.rs`, `containers/tab_stats/overview.rs`, `containers/preview/mod.rs` | `containers/backend.rs`, `containers/preview/backend.rs`, `containers/stats_backend.rs` |
+| Container Logs | `containers/tab_logs.rs`, `containers/log_view/mod.rs`, `containers/log_view/controls.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
+| Container Stats | `containers/tab_stats/mod.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
-| New Container | `containers/dialog_create_container.rs`, `containers/dialog_create_container/fields.rs`, `containers/dialog_create_container/bindings.rs` | `containers/create_backend.rs`, `jobs/queue.rs` |
-| Container lifecycle review | `containers/lifecycle_controls.rs`, `containers/dialog_lifecycle.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
+| New Container | `containers/dialog_create_container/mod.rs`, `containers/dialog_create_container/fields.rs`, `containers/dialog_create_container/bindings.rs` | `containers/create_backend/mod.rs`, `jobs/queue.rs` |
+| Container lifecycle review | `containers/lifecycle_controls.rs`, `containers/dialog_lifecycle/mod.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
 | Rename container | `containers/dialog_rename.rs` | `containers/lifecycle_backend.rs` |
 | Remove container | `containers/dialog_remove.rs` | `containers/lifecycle_backend.rs` |
 | Image list | `images/view.rs` | `images/backend.rs`, `inventory.rs` |
-| Image action buttons and confirmation dispatch | `images/dialog_actions/controls.rs`, `images/dialog_actions.rs` | `images/mutation.rs`, `jobs/mutations.rs` |
+| Image action buttons and confirmation dispatch | `images/dialog_actions/controls.rs`, `images/dialog_actions/mod.rs` | `images/mutation.rs`, `jobs/mutations.rs` |
 | Image Overview | `images/tab_overview.rs` | `images/backend.rs` |
 | Image Layers | `images/tab_layers.rs` | `images/backend.rs` |
 | Image History | `images/tab_history.rs` | `images/backend.rs` |
@@ -30,8 +30,8 @@ The paths below are relative to `shared/docker/`.
 | Remove Image or tag | `images/dialog_confirm_remove.rs` | `images/mutation.rs`, `images/backend.rs` |
 | Registry Login | `images/dialog_login.rs` | `images/registry.rs` |
 | Push Image | `images/dialog_push.rs` | `images/registry.rs` |
-| Import image archive | `images/dialog_import.rs` | `images/archives.rs` |
-| Export image archive | `images/dialog_export.rs` | `images/archives.rs` |
+| Import image archive | `images/dialog_import.rs` | `images/archives/mod.rs` |
+| Export image archive | `images/dialog_export.rs` | `images/archives/mod.rs` |
 | Build history and New Build | `builds/history.rs`, `builds/dialog_build.rs`, `builds/upload_review.rs` | `builds/runner.rs`, `builds/spec.rs`, `context_upload/mod.rs`, `context_upload/paths.rs` |
 | Build Dockerfile | `builds/tab_dockerfile.rs` | `builds/runner.rs` |
 | Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs`, `context_upload/paths.rs` |
@@ -57,10 +57,10 @@ The paths below are relative to `shared/docker/`.
 | Connect network | `networks/dialog_connect.rs` | `networks/actions.rs` |
 | Disconnect network | `networks/dialog_disconnect.rs` | `networks/actions.rs` |
 | Jobs list | `jobs/view/list.rs` | `jobs/backend.rs`, `jobs/queue.rs`, `jobs/worker.rs`, `jobs/history.rs` |
-| Job details and outcome recheck | `jobs/view/details.rs`, `jobs/view/output.rs`, `jobs/view/tab_steps.rs`, `jobs/view/output/tab_raw.rs` | `jobs/details.rs`, `jobs/view/reconcile.rs`, `jobs/output.rs`, `jobs/build_steps.rs` |
+| Job details and outcome recheck | `jobs/view/details.rs`, `jobs/view/output/mod.rs`, `jobs/view/tab_steps.rs`, `jobs/view/output/tab_raw.rs` | `jobs/details.rs`, `jobs/view/reconcile.rs`, `jobs/output.rs`, `jobs/build_steps.rs` |
 | Disk Usage and Maintenance | `maintenance/dialog_prune.rs`, `maintenance/usage.rs` | `maintenance/backend.rs` |
-| Dockerize project and template review | `dockerize/review/dialog_project.rs`, `dockerize/review/form.rs`, `dockerize/review/form/setup.rs`, `dockerize/review/summary.rs`, `dockerize/review/preview.rs` | `dockerize/review/recipe.rs`, `dockerize/backend.rs`, `dockerize/backend/remote.rs`, `dockerize/backend/manifests.rs`, `dockerize/templates.rs`, `dockerize/services.rs`, `dockerize/services/applications.rs`, `dockerize/services/infrastructure.rs` |
-| Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files.rs`, `dockerize/remote_files.rs` |
+| Dockerize project and template review | `dockerize/review/dialog_project.rs`, `dockerize/review/form/mod.rs`, `dockerize/review/form/setup.rs`, `dockerize/review/summary.rs`, `dockerize/review/preview.rs` | `dockerize/review/recipe.rs`, `dockerize/backend/mod.rs`, `dockerize/backend/remote.rs`, `dockerize/backend/manifests.rs`, `dockerize/templates/mod.rs`, `dockerize/services/mod.rs`, `dockerize/services/applications.rs`, `dockerize/services/infrastructure.rs` |
+| Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files/mod.rs`, `dockerize/remote_files/mod.rs` |
 | Dockerize multi-service review | `dockerize/review/summary.rs` | `compose/mod.rs`, `dockerize/services/infrastructure.rs` |
 | Dockerize build review | `dockerize/review/build.rs` | `builds/runner.rs`, `jobs/queue.rs` |
 

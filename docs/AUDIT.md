@@ -63,4 +63,18 @@ Previously measured non-test Rust baseline: 209,937 lines.
 
 | ID | Severity | Location | Fix / decision | Status |
 | --- | --- | --- | --- | --- |
-| F-101 | Low | `shared/docker/*` module roots | Replace sibling module roots with directory `mod.rs` without changing behavior. | Planned |
+| F-101 | Low | `shared/docker/*` module roots | Replace sibling module roots with directory `mod.rs` without changing behavior. | Fixed |
+| F-401 | Medium | `src/modals.rs` and server host form | Share exact duplicate UI bodies and preserve both layouts. | In verification |
+| F-402 | Medium | `remote_desktop/probe.rs` | Share identical probe helpers without changing commands or sequence. | In verification |
+| F-403 | Medium | `remote_desktop/rdp.rs` and `rdp_clipboard.rs` | Share exact common RDP helpers and keep platform-specific paths. | In verification |
+| F-404 | Medium | `remote_desktop/vnc.rs` | Share exact common VNC helpers and keep platform-specific paths. | In verification |
+| F-405 | Medium | `app/commands.rs`, `app/listeners.rs` | Share exact duplicate desktop command and listener helpers. | In verification |
+| F-406 | Medium | ADB backend and viewer | Share exact duplicate ADB helpers without changing native platform handlers. | In verification |
+| F-407 | Medium | `app/sensors/` | Share equivalent sensor UI while retaining Windows-only controls. | Planned for next checkpoint |
+| F-212 | Medium | `shared/docker/page/connection.rs` | Clarify unverified key, changed key, sign-in, access, CLI and daemon errors without echoing remote diagnostics. | In verification |
+| F-213 | Low | `shared/docker/containers/row_menu.rs` | Explain disabled row actions rather than leaving controls without feedback. | In verification |
+| F-215 | Low | `shared/docker/mod.rs` | Import test-only helpers only within test scope. | In verification |
+| F-216 | Low | `shared/docker/jobs/backend.rs` | Remove a private job submission passthrough. | In verification |
+| F-217 | Low | `shared/docker/containers/details.rs` | Use a single selection check for all detail tabs. | In verification |
+| F-218 | High | Windows `app.rs` systemd queue | Require previously verified SSH host keys and ignore project CWD for Docker daemon restart. | In verification |
+| F-219 | Medium | Windows `app.rs` systemd results | Report remote Docker restart results in Jobs and refresh the active engine. | In verification |

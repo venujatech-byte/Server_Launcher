@@ -8,6 +8,8 @@ mod tab_overview;
 mod tab_steps;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_tests;
 use reconcile::start_check;
 
 use crate::docker::{

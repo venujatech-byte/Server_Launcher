@@ -301,3 +301,4 @@ modal states where available. Record OS, theme, state and differences; any
 unexplained pixel change fails. Do not use real secrets in screenshots.
 
 - **F-602**: L/W `src/app/servers.rs:1` duplicate the server list and cards; compile one implementation from `shared/`.
+- **F-603**: L/W `src/app/ssh/files.rs:1` and `app/ssh/files/backend.rs`, `app/ssh/files/model.rs`, `app/ssh/files/ui.rs`, `app/ssh/files/transfers.rs` duplicate the remote file browser and transfers; compile one implementation from `shared/`. Keep the existing Windows-only case fold when checking duplicate clipboard names, retaining borrowed case-sensitive names elsewhere.

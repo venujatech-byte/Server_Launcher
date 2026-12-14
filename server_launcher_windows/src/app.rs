@@ -1,4 +1,5 @@
 use crate::theme::CompactTooltip;
+#[path = "../../shared/app/commands.rs"]
 mod commands;
 mod listeners;
 mod scripts;

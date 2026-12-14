@@ -75,3 +75,14 @@ fn conflicting_and_unsupported_projects_require_a_manual_recipe() {
         .manual_reason
         .is_some());
 }
+
+#[test]
+fn changes_to_npm_inputs_invalidate_the_review_even_when_the_framework_matches() {
+    let detect = |package, lock| fixture(&[("package.json", package), ("package-lock.json", lock)]);
+    let lock = r#"{"lockfileVersion":3}"#;
+    let updated = VITE.replace("^7.0.0", "^7.1.0");
+    let initial = detect(VITE, lock);
+    assert_ne!(initial, detect(&updated, lock));
+    assert_ne!(initial, detect(VITE, r#"{"lockfileVersion":3,"packages":{}}"#));
+    assert_eq!(initial, detect(VITE, lock));
+}

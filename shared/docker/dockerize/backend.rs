@@ -75,12 +75,8 @@ const LOCKS: &[(&str, PackageManager)] = &[
 ];
 
 const VITE_CONFIG: &[&str] = &[
-    "vite.config.js",
-    "vite.config.mjs",
-    "vite.config.cjs",
-    "vite.config.ts",
-    "vite.config.mts",
-    "vite.config.cts",
+    "vite.config.js", "vite.config.mjs", "vite.config.cjs",
+    "vite.config.ts", "vite.config.mts", "vite.config.cts",
 ];
 
 pub(in crate::docker) fn detect_local(root: &Path) -> Result<Facts, String> {
@@ -137,6 +133,16 @@ pub(in crate::docker) fn detect(
     mut exists: impl FnMut(&str) -> Result<bool, String>,
     mut read: impl FnMut(&str, u64) -> Result<Option<String>, String>,
 ) -> Result<Facts, String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let mut read = |name: &str, limit| {
+        let text = read(name, limit)?;
+        if let Some(data) = &text {
+            digest.update(name.as_bytes());
+            digest.update(Sha256::digest(data.as_bytes()));
+        }
+        Ok::<_, String>(text)
+    };
     let package = read("package.json", CONFIG_LIMIT)?
         .map(|contents| {
             serde_json::from_str::<Value>(&contents)
@@ -147,21 +153,15 @@ pub(in crate::docker) fn detect(
         return Err("package.json must contain a JSON object.".into());
     }
     let metadata = package.as_ref().unwrap_or(&Value::Null);
-    let string = |value: &Value| {
-        value
-            .as_str()
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-    };
+    let string = |value: &Value| value.as_str()
+        .filter(|value| !value.trim().is_empty()).map(str::to_owned);
     let build_script = string(&metadata["scripts"]["build"]);
     let dev_script = string(&metadata["scripts"]["dev"]);
     let declared_manager = string(&metadata["packageManager"]);
     let declared = declared_manager.as_deref().and_then(PackageManager::parse);
     let mut found = Vec::new();
-    for &(file, manager) in LOCKS {
-        if exists(file)? {
-            found.push((file, manager));
-        }
+    for &entry in LOCKS {
+        if exists(entry.0)? { found.push(entry); }
     }
     let mut bad_npm_lock = false;
     let lock = match found.as_slice() {
@@ -179,9 +179,7 @@ pub(in crate::docker) fn detect(
     };
     let manager = declared.or_else(|| match lock {
         LockStatus::Locked { manager, .. } => Some(manager),
-        LockStatus::Unlocked if declared_manager.is_none() && package.is_some() => {
-            Some(PackageManager::Npm)
-        }
+        LockStatus::Unlocked if declared_manager.is_none() && package.is_some() => Some(PackageManager::Npm),
         _ => None,
     });
     let dependency = |name: &str| {
@@ -257,6 +255,7 @@ pub(in crate::docker) fn detect(
         None
     };
     let mut manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
+    manifests.digest = digest.finalize().into();
     manifests.workspace = metadata.get("workspaces").is_some();
     manifests.bad_lock = bad_npm_lock;
     Ok(Facts {

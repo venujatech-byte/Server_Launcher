@@ -17,6 +17,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D11. Fixed language versions could conflict with project manifests | review/form/setup.rs detected_setup and services.rs generate | Medium | Allow reviewed source image overrides without losing the install steps. Keep packaged service images fixed. | Implemented, regression compiled only |
 | D12. Poetry projects with project metadata could bypass the lockfile or miss Uvicorn | services/applications.rs python_setup | High | Prefer Poetry when no requirements file takes precedence. Use the project virtual environment and add Uvicorn if undeclared for FastAPI. | Implemented, regression compiled only |
 | D13. Saving generated files invalidates the next build | review/build.rs prepare_build and review/files.rs | High | Track confirmed source saves, exclude local exports of SSH projects and discard old plans before editing files. | Implemented, Rust regression compiled only |
+| D14. Changes to npm dependencies could pass review unnoticed | backend.rs detect | High | Fingerprint every manifest read, including package.json, npm locks and Vite configuration on local and SSH sources. | Implemented, Rust regression compiled only |
 
 ## Add Server coverage
 

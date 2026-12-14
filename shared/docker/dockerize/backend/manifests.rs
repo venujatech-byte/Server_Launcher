@@ -2,7 +2,6 @@
 
 use super::CONFIG_LIMIT;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 pub(super) const TEXT: &[&str] = &[
@@ -25,7 +24,7 @@ pub(in crate::docker) struct Manifests {
     pub pep621: bool,
     pub workspace: bool,
     pub bad_lock: bool,
-    digest: [u8; 32],
+    pub(super) digest: [u8; 32],
 }
 
 impl Manifests {
@@ -47,7 +46,6 @@ impl Manifests {
         if package.is_object() {
             result.files.push("package.json");
         }
-        let mut digest = Sha256::new();
         for &marker in MARKERS {
             if exists(marker)? {
                 result.files.push(marker);
@@ -68,7 +66,6 @@ impl Manifests {
         for &file in TEXT {
             let Some(text) = read(file, CONFIG_LIMIT)?.map(Zeroizing::new) else { continue };
             result.files.push(file);
-            digest.update(Sha256::digest(text.as_bytes()));
             let invalid = || format!("Could not parse {file}. Check the project manifest.");
             match file {
                 "pyproject.toml" => {
@@ -103,7 +100,6 @@ impl Manifests {
             }
         }
         result.files.sort_unstable();
-        result.digest = digest.finalize().into();
         Ok(result)
     }
 

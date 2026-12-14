@@ -175,22 +175,49 @@ mod tests {
     }
 
     #[test]
-    fn local_image_can_be_requested_in_both_dib_formats() {
+    fn dib_replies_have_expected_headers_and_pixels() {
         let image = super::super::clipboard_image::ClipboardImage {
-            width: 1, height: 2, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
+            width: 3,
+            height: 2,
+            rgba: vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+            ],
         };
-        let limit = super::super::clipboard_image::MAX_BYTES;
-        let mut backend = ClipboardBackend::new(true, true, limit);
-        backend.set_local_image(image.clone());
+        let mut backend = ClipboardBackend::new(false, true, 4096);
+        backend.set_local_image(image);
 
-        for (format, header) in [(ClipboardFormatId::CF_DIBV5, 124), (ClipboardFormatId::CF_DIB, 40)] {
-            backend.on_format_data_request(FormatDataRequest { format });
-            let response = backend.reply.take().unwrap();
-            assert!(!response.is_error());
-            assert_eq!(u32::from_le_bytes(response.data()[..4].try_into().unwrap()), header);
-            let decoded = super::super::clipboard_image::decode_dib_with_limit(response.data(), limit).unwrap();
-            assert_eq!(decoded, image);
-        }
+        backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_DIB });
+        let reply = backend.reply.take().unwrap();
+        assert!(!reply.is_error());
+        let dib = reply.data();
+        // BITMAPINFOHEADER: 3 × 2, positive height, 24 bits, BI_RGB, 2 × 12-byte rows.
+        assert_eq!(&dib[..24], &[
+            40, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0,
+            0, 0, 0, 0, 24, 0, 0, 0,
+        ]);
+        assert_eq!(&dib[24..40], &[0; 16]);
+        assert_eq!(&dib[40..], &[
+            23, 22, 21, 27, 26, 25, 31, 30, 29, 0, 0, 0,
+            3, 2, 1, 7, 6, 5, 11, 10, 9, 0, 0, 0,
+        ]);
+
+        backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_DIBV5 });
+        let reply = backend.reply.take().unwrap();
+        assert!(!reply.is_error());
+        let dib = reply.data();
+        // BITMAPV5HEADER: 3 × 2, negative height, 32 bits, BI_BITFIELDS, no row padding.
+        assert_eq!(&dib[..24], &[
+            124, 0, 0, 0, 3, 0, 0, 0, 254, 255, 255, 255, 1, 0, 32, 0,
+            3, 0, 0, 0, 24, 0, 0, 0,
+        ]);
+        assert_eq!(&dib[40..56], &[
+            0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255,
+        ]);
+        assert_eq!(&dib[124..], &[
+            3, 2, 1, 4, 7, 6, 5, 8, 11, 10, 9, 12,
+            23, 22, 21, 24, 27, 26, 25, 28, 31, 30, 29, 32,
+        ]);
     }
 
     #[test]

@@ -311,10 +311,8 @@ impl LauncherApp {
             } else if let Some(reference) = &host.credential_ref {
                 host.password = crate::ssh_credentials::load(reference, &binding(host))?;
             }
-            if let Some(existing) = current.filter(|v| binding(v) == binding(host)) {
-                // Older files can omit desktop profiles. Merge never erases them by omission.
-                if host.rdp.is_none() { host.rdp.clone_from(&existing.rdp); }
-                if host.vnc.is_none() { host.vnc.clone_from(&existing.vnc); }
+            if let Some(existing) = current {
+                crate::remote_desktop::credentials::merge_profiles(existing, host);
             }
             if current == Some(&*host) { continue; }
             if current.is_some() {

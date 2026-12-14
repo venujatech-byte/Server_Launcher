@@ -186,6 +186,36 @@ pub(crate) fn references(host: &SshRemoteHost) -> impl Iterator<Item = &String> 
     .flatten()
 }
 
+/// Legacy merge only: a missing profile or reference is not an instruction to erase it.
+pub(crate) fn merge_profiles(saved: &SshRemoteHost, incoming: &mut SshRemoteHost) {
+    if ssh_credentials::binding(saved) != ssh_credentials::binding(incoming) {
+        return;
+    }
+    if incoming.rdp.is_none() {
+        incoming.rdp.clone_from(&saved.rdp);
+    }
+    if incoming.vnc.is_none() {
+        incoming.vnc.clone_from(&saved.vnc);
+    }
+    for protocol in DesktopProtocol::ALL {
+        if reference(incoming, protocol).is_some() {
+            continue;
+        }
+        let Some(old) = reference(saved, protocol) else { continue };
+        let Some(target) = binding(saved, protocol) else { continue };
+        if binding(incoming, protocol) != Some(target) {
+            continue;
+        }
+        let slot = match protocol {
+            DesktopProtocol::Rdp => incoming.rdp.as_mut().map(|p| &mut p.credential_ref),
+            DesktopProtocol::Vnc => incoming.vnc.as_mut().map(|p| &mut p.credential_ref),
+        };
+        if let Some(slot) = slot {
+            *slot = Some(old.clone());
+        }
+    }
+}
+
 pub(crate) fn retain_matching(previous: &SshRemoteHost, updated: &mut SshRemoteHost) {
     let rdp = DesktopProtocol::Rdp;
     if binding(previous, rdp) != binding(updated, rdp)
@@ -219,6 +249,38 @@ mod tests {
         let saved = serde_json::to_value(&host).unwrap();
         let restored: SshRemoteHost = serde_json::from_value(saved).unwrap();
         assert_eq!(references(&restored).collect::<Vec<_>>(), ["one", "two"]);
+    }
+
+    #[test]
+    fn legacy_merge_only_inherits_matching_desktop_references() {
+        let mut saved: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"host","name":"Test","host":"example.invalid","rdp":{"credential_ref":"a","gateway":"gw.test"},"vnc":{"credential_ref":"b"}}"#,
+        ).unwrap();
+        let incoming: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"host","name":"Test","host":"example.invalid","rdp":{"gateway":"gw.test:443","width":1280},"vnc":{}}"#,
+        ).unwrap();
+        let mut matching = incoming.clone();
+        merge_profiles(&saved, &mut matching);
+        assert_eq!(references(&matching).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(matching.rdp.unwrap().width, 1280);
+
+        let mut changed = incoming.clone();
+        changed.rdp.as_mut().unwrap().domain = "other".into();
+        changed.vnc.as_mut().unwrap().port += 1;
+        merge_profiles(&saved, &mut changed);
+        assert_eq!(references(&changed).count(), 0);
+
+        let mut other_ssh = incoming.clone();
+        other_ssh.port += 1;
+        merge_profiles(&saved, &mut other_ssh);
+        assert_eq!(references(&other_ssh).count(), 0);
+
+        let mut explicit = incoming;
+        saved.rdp.as_mut().unwrap().gateway = "https://invalid.test".into();
+        explicit.rdp.as_mut().unwrap().gateway = "https://invalid.test".into();
+        explicit.vnc.as_mut().unwrap().credential_ref = Some("new".into());
+        merge_profiles(&saved, &mut explicit);
+        assert_eq!(references(&explicit).collect::<Vec<_>>(), ["new"]);
     }
 
     #[test]

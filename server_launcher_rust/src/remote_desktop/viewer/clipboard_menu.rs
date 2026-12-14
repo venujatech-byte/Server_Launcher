@@ -26,9 +26,7 @@ impl Viewer {
         if response.clicked() {
             self.send_clipboard_images = !self.send_clipboard_images;
             ctx.data_mut(|data| data.insert_persisted(egui::Id::new("clipboard_images"), self.send_clipboard_images));
-            if let Some(clipboard) = &self.clipboard_sync {
-                clipboard.set_send_images(self.send_clipboard_images && send);
-            }
+            self.sync_outgoing_images();
             self.sync_incoming_images();
             ctx.request_repaint();
         }

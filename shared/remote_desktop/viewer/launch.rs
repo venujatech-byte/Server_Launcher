@@ -148,7 +148,7 @@ pub(crate) fn run(
                         send_clipboard,
                         clipboard_image_limit_bytes,
                     );
-                    sync.set_send_images(share_images && send_clipboard && !view_only);
+                    sync.set_send_images(outbound_images_enabled(share_images, send_clipboard, view_only));
                     sync
                 }),
                 session_host: viewer_host,

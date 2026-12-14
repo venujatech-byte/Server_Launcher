@@ -101,3 +101,50 @@ XFCE helpers. Leave embedded installation scripts in their original locations.
 The only setup literal changes since F-714 were seven test-only relative paths
 that now resolve to the same registry JSON. Locked workspace checks passed on
 Linux and Windows GNU with existing warnings. Host commands were not run.
+
+## F-716 · medium · image sender not updated when View Only changes
+
+**Source evidence after F-713:** `viewer/launch.rs:151` enabled the image
+reader only for sharing, outbound permission and interactive mode. Both
+native clipboard menus recomputed this after changing image sharing.
+`viewer/toolbar.rs:316` changed View Only without notifying that worker.
+Starting view-only then allowing control left the reader disabled; the
+reverse left image acquisition enabled, although the viewer's dispatch
+check already blocked forwarding. This is not a confirmed explanation for
+all reports of missing RDP images.
+
+Use the same outbound decision at startup, on the existing image toggle and
+on View Only transitions. Retain receive policy, sender direction, explicit
+X11 selection, focus checks, dispatch guards and all captions as before.
+
+Locked all-targets workspace checks passed with existing warnings for Linux
+and Windows GNU, including a new synthetic view-only and direction fixture.
+It was compiled, not executed.
+
+**Native status: UNVERIFIED.** In a disposable RDP session with image sharing
+already enabled and outbound access allowed, start in View Only. Switch it
+off, copy a new synthetic image and try pasting remotely. Repeat with View
+Only on (new image must not be offered), then off again with a different
+image. Repeat with sharing off and with receive-only permission; neither may
+send. Use fresh images to avoid mistaking deduplication for an access failure.
+
+## Line and source checks
+
+Physical Rust lines across both native `src/remote_desktop/` directories plus
+`shared/remote_desktop/`, including tests, blank lines and comments:
+
+| Checkpoint | Lines | Change |
+| --- | ---: | ---: |
+| fe084b6d | 37,047 | |
+| F-710 | 37,050 | +3 |
+| F-711 | 37,074 | +24 |
+| F-712 | 37,171 | +97 |
+| F-713 | 36,779 | −392 |
+| F-714 | 36,873 | +94 |
+| F-715 | 36,882 | +9 |
+| F-716 | 36,902 | +20 |
+
+Net: 145 fewer lines. A source comparison of each edition plus shared files
+preserved all comments and all distinct string literals apart from include
+paths. Only the duplicated set of 14 shortcut labels changed frequency.
+This is not a screenshot comparison or proof of live RDP/VNC behavior.

@@ -1,4 +1,16 @@
+fn outbound_images_enabled(images: bool, send: bool, view_only: bool) -> bool {
+    images && send && !view_only
+}
+
 impl Viewer {
+    fn sync_outgoing_images(&self) {
+        if let Some(clipboard) = &self.clipboard_sync {
+            clipboard.set_send_images(outbound_images_enabled(
+                self.send_clipboard_images, self.send_clipboard, self.view_only,
+            ));
+        }
+    }
+
     fn sync_incoming_images(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         let enabled = self.receive_clipboard && self.send_clipboard_images;
         if !enabled {
@@ -145,4 +157,15 @@ fn clipboard_display_accepts_a_local_x11_display() {
     assert_eq!(parse_clipboard_display(" :12.0 "), Some(12));
     assert_eq!(parse_clipboard_display("other-host:12"), None);
     assert_eq!(parse_clipboard_display(":1000"), None);
+}
+
+#[test]
+fn outbound_images_follow_view_only_and_clipboard_direction() {
+    let toggle = [true, false, true];
+    assert_eq!(toggle.map(|view| outbound_images_enabled(true, true, view)), [false, true, false]);
+    for view in [false, true] {
+        assert!(!outbound_images_enabled(false, true, view));
+        assert!(!outbound_images_enabled(true, false, view));
+        assert!(!outbound_images_enabled(false, false, view));
+    }
 }

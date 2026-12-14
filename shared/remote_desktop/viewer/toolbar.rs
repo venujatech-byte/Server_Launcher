@@ -314,6 +314,7 @@ impl Viewer {
                                     );
                                     if view_only_response.clicked() {
                                         self.view_only = !self.view_only;
+                                        self.sync_outgoing_images();
                                         #[cfg(any(target_os = "linux", target_os = "windows"))]
                                         {
                                             self.native_keyboard.take();

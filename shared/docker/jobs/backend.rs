@@ -34,7 +34,7 @@ impl JobQueue {
         let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
         let timeout = Duration::from_secs(90);
         if environment.is_empty() {
-            return self.submit(engine.job_engine(), "container", &argv, timeout, JobOutput::Hidden);
+            return self.submit_checked(engine.job_engine(), "container", &argv, timeout, JobOutput::Hidden, None);
         }
         let details = JobDetails::from_args("container", &argv);
         let request = super::super::create::EnvironmentCreate {
@@ -43,17 +43,6 @@ impl JobQueue {
         self.enqueue_prepared(
             engine.job_engine().destination(), "create", details, timeout, JobOutput::Hidden, None, Task::Create(request),
         )
-    }
-
-    pub fn submit(
-        &mut self,
-        engine: JobEngine<'_>,
-        operation: &'static str,
-        args: &[&str],
-        timeout: Duration,
-        output: JobOutput,
-    ) -> io::Result<Job> {
-        self.submit_checked(engine, operation, args, timeout, output, None)
     }
 
     pub(in crate::docker) fn submit_checked(

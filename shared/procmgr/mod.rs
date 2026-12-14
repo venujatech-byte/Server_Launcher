@@ -267,12 +267,14 @@ fn valid_process_signal(sig: &str) -> bool {
 
 fn run_remote_process_command(host: &SshRemoteHost, command: &str) -> Result<(), String> {
     let password = host.password.trim();
-    if password.contains(['\n', '\r']) {
-        return Err("Passwords containing line breaks are not supported for sudo".to_string());
-    }
+    crate::remote::validate_password_line(password)?;
     let sudo = if password.is_empty() { "sudo -n" } else { "sudo -S -p ''" };
     let script = format!("({command}) 2>/dev/null || {sudo} {command}");
-    let mut cmd = build_ssh_command(host, &script);
+    let mut cmd = if password.is_empty() {
+        build_ssh_command(host, &script)
+    } else {
+        crate::remote::build_ssh_pipe_command(host, &script)
+    };
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|error| format!("SSH command failed: {error}"))?;
     let write_error = child.stdin.take().and_then(|mut stdin| {

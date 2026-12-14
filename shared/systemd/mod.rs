@@ -1,6 +1,6 @@
 use crate::launcher_logs::{Level, Run, Source, Stream};
 use crate::config::SshRemoteHost;
-use crate::remote::{build_ssh_command, shell_quote};
+use crate::remote::{build_ssh_command, build_ssh_pipe_command, shell_quote, validate_password_line};
 #[cfg(any(not(windows), test))]
 use std::fs;
 use std::path::PathBuf;
@@ -194,7 +194,8 @@ pub(crate) fn remote_script(
         ""
     };
     let script = format!("export LC_ALL=C; {}{}", bus, script);
-    let password = password.filter(|password| !password.is_empty());
+    let password = password.filter(|value| privileged && !value.is_empty());
+    if let Some(password) = password { validate_password_line(password)?; }
     let command = if privileged {
         let sudo = if password.is_some() {
             "sudo -S -p '' --"
@@ -205,12 +206,12 @@ pub(crate) fn remote_script(
     } else {
         script
     };
-    // Sudo credentials travel over stdin, never in SSH arguments or the SSH credential field.
-    run_command(
-        build_ssh_command(host, &command),
-        if privileged { password } else { None },
-        Some(host),
-    )
+    let command = if password.is_some() {
+        build_ssh_pipe_command(host, &command)
+    } else {
+        build_ssh_command(host, &command)
+    };
+    run_command(command, password, Some(host))
 }
 
 fn remote_systemctl(

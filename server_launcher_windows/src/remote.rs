@@ -202,6 +202,10 @@ pub(crate) use crate::docker::quote_posix as shell_quote;
 mod terminal;
 pub use terminal::*;
 
+#[path = "../../shared/remote/privileged_input.rs"]
+mod privileged_input;
+pub(crate) use privileged_input::validate_password_line;
+
 #[path = "../../shared/remote/power.rs"]
 mod power;
 pub use power::{reboot_remote_device, shutdown_remote_device};

@@ -1,4 +1,4 @@
-use super::{build_ssh_command, Run, Source, SshRemoteHost};
+use super::{build_ssh_command, build_ssh_pipe_command, validate_password_line, Run, Source, SshRemoteHost};
 
 /// Reboot the remote SSH host device using sudo authorization.
 pub fn reboot_remote_device(host: &SshRemoteHost, sudo_password: &str) -> Result<String, String> {
@@ -15,11 +15,12 @@ fn run_remote_power_action(host: &SshRemoteHost, password: &str, action: &str) -
     use std::process::Stdio;
     debug_assert!(matches!(action, "reboot" | "poweroff"));
     let password = if password.is_empty() { &host.password } else { password };
-    if password.contains(['\r', '\n']) {
-        return Err("The sudo password contains a line break.".into());
-    }
-    let sudo = if password.is_empty() { "sudo -n --" } else { "sudo -S -p '' --" };
-    let mut command = build_ssh_command(host, &format!("{sudo} {action}"));
+    validate_password_line(password)?;
+    let mut command = if password.is_empty() {
+        build_ssh_command(host, &format!("sudo -n -- {action}"))
+    } else {
+        build_ssh_pipe_command(host, &format!("sudo -S -p '' -- {action}"))
+    };
     command.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() })
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));

@@ -18,9 +18,7 @@ impl<'a> RemoteSudo<'a> {
         if password.is_empty() || !super::script_requires_sudo(script) {
             return Ok(None);
         }
-        if password.len() > 1023 || password.contains(['\r', '\n', '\0']) {
-            return Err("Remote sudo requires a single-line password of at most 1023 bytes.");
-        }
+        crate::remote::validate_password_line(password)?;
         Ok(Some(Self(password)))
     }
 

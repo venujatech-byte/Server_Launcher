@@ -93,7 +93,11 @@ pub(crate) fn run_approved_plan(
                     return Err(std::io::Error::other("XFCE removal is incomplete. The SSH user's settings were preserved."));
                 }
             }
-            let command = crate::remote::build_ssh_command(&host, remote_command);
+            let command = if input.is_empty() {
+                crate::remote::build_ssh_command(&host, remote_command)
+            } else {
+                crate::remote::build_ssh_pipe_command(&host, remote_command)
+            };
             output::run(command, timeout, input, input_secret.as_deref().map(String::as_str), |line| {
                 report.borrow_mut()(ActionEvent::Output(line));
             })
@@ -207,7 +211,8 @@ fn validate_sudo_password(
 ) -> Result<(), String> {
     let mut input = Zeroizing::new(password.as_bytes().to_vec());
     input.push(b'\n');
-    let command = crate::remote::build_ssh_command(host, "sudo -k -S -p '' -- true");
+    crate::remote::validate_password_line(password)?;
+    let command = crate::remote::build_ssh_pipe_command(host, "sudo -k -S -p '' -- true");
     let result = output::run(command, Duration::from_secs(20), &input, Some(password), |_| {})
         .map_err(|error| format!("Could not validate sudo access: {error}"));
     input.zeroize();

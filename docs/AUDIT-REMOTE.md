@@ -55,3 +55,26 @@ At F-108, viewer.rs was still 2,782+ lines per crate. The two editions differ in
 
 ## F-110 | maintenance | share existing desktop support UI without changing semantics
 At F-109, probe.rs contained two copies of ServerDetection::show; the footer controls differ for manual setup and VNC. Keep each edition's existing controls and all installation actions exactly where supported. The Windows footer accepts but never sets Linux-only outputs. Compare both shared candidates after normalizing include paths and adding those ignored parameters: 857 matching lines. Share only the matching screenshot storage tail (134 lines); retain per-edition clipboard code, save order and errors. The identical 65-line logo loader resolves the original assets relative to each crate manifest. No command, script, preference, design or asset changes. Native screenshot, display fallback and setup dialog comparisons pending.
+
+## F-111 | verification record | desktop-only checkpoints
+
+Counts cover both editions' src/remote_desktop, shared/remote_desktop and shared/config.rs in this series alone. Do not add these totals to another series touching config.rs. Physical Rust lines include comments, tests and whitespace. The non-test estimate uses the audit syntax-tree method.
+
+| Checkpoint | Physical | Estimated non-test |
+|---|---:|---:|
+| Base 2612fe67 | 45,000 | 36,127 |
+| F-100 shared transport | 40,485 | 32,587 |
+| F-101–106 input and clipboard | 40,704 | 32,701 |
+| F-107 diagnostics | 40,798 | 32,795 |
+| F-108 certificate files | 40,873 | 32,848 |
+| F-109 shared viewer | 38,720 | 30,806 |
+| F-110 shared support dialogs | 37,680 | 29,806 |
+
+**Compile checks only.** For each code checkpoint F-100 through F-110, both commands completed with warnings:
+
+- cargo check --locked --all-targets --workspace (Linux)
+- cargo check --locked --all-targets -p server_launcher_windows --target x86_64-pc-windows-gnu (cross-check of Windows edition)
+
+These are not test executions or a claim of clean Clippy. The initial Linux workspace check at F-100 and the final local check at F-110 still reported unused Docker imports. The Windows cross-check still reported existing unused code. The integrated audit records linting separately.
+
+**Visual evidence, not pixel proof.** Comparing F-108 to F-110 with a Rust syntax-tree parser, counting strings, characters, numbers and booleans per edition across each local file plus its shared extraction (excluding include paths), no literals were removed. The viewer retained 889 Linux and 915 Windows literals. The screenshot helpers and logo loaders matched; probe.rs added only the Windows inert false initialization for the unused manual-install output. No runtime comparison, native screenshots, remote OS tests, real clipboard captures or performance claims. All native acceptance remains UNVERIFIED.

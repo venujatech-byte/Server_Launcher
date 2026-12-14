@@ -65,12 +65,31 @@ impl Target {
 }
 
 pub(super) fn unix_args(script: &str, privilege: Privilege, password: bool) -> Vec<String> {
-    let mut args = match (privilege, password) {
+    let args = match (privilege, password) {
         (Privilege::Sudo, true) => vec!["sudo", "-S", "-p", "", "--"],
         (Privilege::Sudo, false) => vec!["sudo", "-n", "--"],
         (Privilege::Doas, _) => vec!["doas", "-n", "--"],
         (Privilege::Direct, _) => vec![],
     };
-    args.extend(["sh", "-ec", script]);
-    args.into_iter().map(str::to_owned).collect()
+    // With cached credentials or NOPASSWD, sudo may leave its input unread.
+    let mut args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+    let script = if privilege == Privilege::Sudo && password {
+        format!("exec </dev/null\n{script}")
+    } else {
+        script.to_owned()
+    };
+    args.extend(["sh".into(), "-ec".into(), script]);
+    args
+}
+
+#[test]
+fn only_password_sudo_isolates_the_installer_from_credential_input() {
+    for privilege in [Privilege::Direct, Privilege::Sudo, Privilege::Doas] {
+        for password in [false, true] {
+            let args = unix_args("docker --version", privilege, password);
+            let receives_password = privilege == Privilege::Sudo && password;
+            assert_eq!(args.iter().any(|arg| arg == "-S"), receives_password);
+            assert_eq!(args.last().unwrap().starts_with("exec </dev/null\n"), receives_password);
+        }
+    }
 }

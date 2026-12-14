@@ -155,3 +155,7 @@ mod tests {
         assert_eq!(fs::read(reference).unwrap(), b"untouched");
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "profile_lease_fixture.rs"]
+mod profile_lease_fixture;

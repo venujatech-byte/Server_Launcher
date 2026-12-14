@@ -185,3 +185,72 @@ No UI changes, destructive installs, personal computer connections, live SSH, or
 - Installer coverage, upstream documentation, and intentionally unrun native cases: [Docker installer audit](docker/INSTALLATION_AUDIT.md).
 - **F-544:** On a fresh Linux Engine plan, leave retained daemon configuration untouched and require manual review.
 - **F-564:** Reject sudo input above the upstream response limit without changing passwordless, direct, or doas install routes.
+
+# `materaudit`: non-Docker audit
+
+## Phase 0: baseline
+
+**F-001 (baseline, informational).** Source `2612fe67d282b3fa1ec388d6f43774c1270a8f97`, local rollback tag `pre-depthaudit2`. The workspace already includes both desktop applications and `launcher-core` (`Cargo.toml:1–4`); retained that workspace rather than creating a second one. Scope excludes `shared/docker/**` except essential shared-API compile fixes. No user settings, devices, or servers were accessed.
+
+| Area | Tracked Rust files | Physical lines | Estimated non-test lines |
+| --- | ---: | ---: | ---: |
+| Linux app | 70 | 55,886 | 52,647 |
+| Windows app | 70 | 66,537 | 61,628 |
+| Shared, excluding Docker | 120 | 45,278 | 37,382 |
+| Total | 260 | 167,701 | 151,657 |
+
+Physical totals count comments and blank lines. The estimate excludes test paths, `#[test]` items and `#[cfg(test)]` AST spans; it does not resolve conditional macro expansions. The 25% target from this branch would require removing 37,915 estimated non-test lines. These figures are not comparable to reductions measured against the earlier Docker audit base.
+
+The 15 largest physical non-Docker Rust files below use L = `server_launcher_rust/src/`, W = `server_launcher_windows/src/`, S = `shared/`.
+
+| Path | Lines | Path | Lines |
+| --- | ---: | --- | ---: |
+| W/app.rs | 8,515 | L/app.rs | 6,706 |
+| W/sensors.rs | 6,224 | L/adb_view.rs | 6,023 |
+| W/adb_view.rs | 4,354 | S/remote_desktop/setup/plan.rs | 3,587 |
+| L/sensors.rs | 3,159 | W/remote_desktop/viewer.rs | 3,123 |
+| L/remote_desktop/viewer.rs | 2,947 | W/app/sensors/processes.rs | 2,771 |
+| S/launcher_logs_view.rs | 2,604 | L/app/sensors/processes.rs | 2,116 |
+| W/app/systemd.rs | 1,870 | W/adb.rs | 1,790 |
+| W/apps/ui.rs | 1,772 | | |
+
+### Feature and entry-point inventory
+
+| Feature | Source entry points |
+| --- | --- |
+| Servers, process manager, saved scripts and commands | S/service/lifecycle.rs, S/procmgr/mod.rs; L/W/scripts.rs and commands.rs |
+| Linux systemd and Windows services | S/systemd/services.rs, S/windows_services.rs; Windows local systemd editing is not supported |
+| SSH and file transfer | S/remote/transport.rs, L/W/app/ssh/files/transfers.rs |
+| Android devices and backup cockpit | L/W/adb_view.rs and adb modules; `--adb-cockpit` dispatches to Tauri |
+| Sensors, package management | L/W/sensors.rs, L/apps/linux.rs (DNF/APT), W/apps/windows.rs (WinGet) |
+| Bluetooth, Wi-Fi, power | S/bluetooth, L/W/wifi.rs and power.rs, S/remote/power.rs |
+| RDP, VNC, setup | L/W/remote_desktop, S/remote_desktop/setup |
+| Logs, updater, autostart, theme | S/launcher_logs.rs, S/launcher_logs_view.rs, S/updater.rs, release_manifest.py, L/W/autostart.rs and theme.rs |
+
+The default desktop and native remote desktop viewer run in egui. Tauri is live: ADB's cockpit launch (L/adb_view.rs:772, W/adb_view.rs:793) selects it in `main.rs`; its `backup_full` command backs up an Android device, not this application's configuration. Do not remove it as dead code.
+
+### Measurements to take before behavioral changes
+
+The source contains 317 `request_repaint` calls, 57 `request_repaint_after` calls and 40 `thread::sleep` calls outside shared Docker. They are review candidates, not measured CPU hotspots. The literal counts (1,289 RGB, 643 direct egui buttons, 2,911 size calls and 1,272 radius calls) include distinct and nonvisual cases. Tokenize exact values only. Settings starts at 1,141/1,182 lines (Linux/Windows).
+
+| BEFORE measurement | Linux | Windows |
+| --- | --- | --- |
+| Idle per screen, visible (including unfocused) and minimized | Not run | Not run |
+| RDP idle/scroll/video/typing: frame, CPU, network and latency stats | Not run | Not run |
+| VNC idle/scroll/video/typing: frame, CPU, network and latency stats | Not run | Not run |
+| Keyboard routing and clipboard image exchange on native fixtures | Not run | Not run |
+
+Record OS, app commit, remote protocol and server, resolution, scaling, session quality and sample duration before comparing runs. Use a disposable fixture, use only synthetic input and clipboard images, and collect aggregate logs. The cloud audit has no native Windows GUI or real RDP/VNC fixture. No speedup or live bug resolution is claimed from compilation.
+
+### Configuration and native boundaries
+
+`shared/config.rs:285–435` reads the active typed JSON and legacy fallbacks; saving is atomic and refuses an unreadable existing file, but typed serialization drops unknown keys. The `env` and `headers` maps can contain plaintext values. SSH/RDP/VNC profiles hold OS-store bindings. No real `servers.json` was supplied or opened; the evidence here is source-only.
+
+Both desktop binaries read theme state before construction, and construction reconnects or auto-starts some background work. Any app lock must gate both steps, not just obscure the existing window. The independent viewer, RDP startup and SSH askpass are also configuration consumers. The ADB cockpit does not expose this settings file. Power and sensor integrations reviewed so far are not independent readers of the launcher JSON. Older Python launchers use their own adjacent JSON files; do not delete data from ambiguous legacy locations while migrating the native launcher. Separate certificate trust and history files are not yet part of a vault.
+
+### Baseline Cargo evidence
+
+- Rust 1.100.1, locked Linux `cargo check --workspace --all-targets`: passed with warnings.
+- Locked `cargo check -p server_launcher_windows --all-targets --target x86_64-pc-windows-gnu`: passed with warnings. Windows package Clippy also exited successfully with pre-existing warnings (197 in the binary, 202 in the test check, counting repeated warnings).
+- Cross-checking the entire workspace as Windows exposed an existing Linux-edition compile error: five shared Docker call sites reference `crate::commands::hide_console`, which is only defined in the Windows edition. This is distinct from the scoped Windows edition check.
+- No application binaries, Cargo tests, or live sessions were run. Linux Clippy is being collected separately.

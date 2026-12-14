@@ -244,3 +244,7 @@ mod bound_credential_fixtures;
 #[cfg(test)]
 #[path = "package_admission_fixtures.rs"]
 mod package_admission_fixtures;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "cold_activation_fixtures.rs"]
+mod cold_activation_fixtures;

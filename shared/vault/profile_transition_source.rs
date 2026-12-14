@@ -1,6 +1,6 @@
-use super::super::super::super::LIMIT;
 use super::super::{check_generation, open_at, private_file, unsafe_layout};
 use super::{ProfileTransitionIntent, ProfileTransitionLease};
+use crate::vault::LIMIT;
 use std::{
     fs::{File, Metadata},
     io::{self, Read},

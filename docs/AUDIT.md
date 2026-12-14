@@ -73,7 +73,7 @@ Non-test baseline for this checkpoint: 209,913 lines (syntax-tree estimate; excl
 | F-407 | Medium | `app/sensors/` | Share equivalent sensor UI while retaining Windows-only controls. | Deferred to keep UI sources untouched |
 | F-212 | Medium | `shared/docker/page/connection.rs` | Clarify unverified key, changed key, sign-in, access, CLI and daemon errors without echoing remote diagnostics. | Deferred to keep UI sources untouched |
 | F-213 | Low | `shared/docker/containers/row_menu.rs` | Explain disabled row actions rather than leaving controls without feedback. | Deferred to keep UI sources untouched |
-| F-215 | Low | `shared/docker/mod.rs` | Import test-only helpers only within test scope. | Included in backend checkpoint |
+| F-215 | Low | `shared/docker/mod.rs` | Import test-only helpers only within test scope. | Deferred to leave mixed Compose UI module untouched |
 | F-216 | Low | `shared/docker/jobs/backend.rs` | Remove a private job submission passthrough. | Included in backend checkpoint |
 | F-217 | Low | `shared/docker/containers/details.rs` | Use a single selection check for all detail tabs. | Deferred to keep UI sources untouched |
 | F-218 | High | Windows `app.rs` systemd queue | Require previously verified SSH host keys and ignore project CWD for Docker daemon restart. | Deferred to keep UI sources untouched |
@@ -108,7 +108,7 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-311 | Redact SSH host credentials from Debug | Verified in both editions |
 | F-312 | Separate SSH benchmark timing output from diagnostics | Bash syntax and both Cargo checks passed; live host not run |
 | F-318 | Share SSH credential validation and policy flags | Verified in both editions |
-| F-215 | Import Docker helpers only in tests that use them | Verified in both editions |
+| F-215 | Import Docker helpers only in tests that use them | Deferred to leave mixed Compose UI module untouched |
 | F-216 | Remove a private Docker job submission wrapper | Checked on Linux and Windows GNU |
 | F-102 | Directory root for the shared SSH transport | Checked on Linux and Windows GNU |
 | F-120–121 | Preserve original frontend paths while consolidating Cargo workspace and log core | Checked on Linux and Windows GNU |

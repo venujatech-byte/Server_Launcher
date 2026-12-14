@@ -1,6 +1,7 @@
 //! Portable vault format; no ambient keys and no implicit legacy fallback.
 //! The immutable body and mutable header have separate AEAD tags so changing
 //! a key slot never requires re-encrypting the payload.
+use crate::credential_store::{self, Scope};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chacha20poly1305::{
@@ -19,6 +20,7 @@ type Key = Zeroizing<[u8; 32]>;
 type Nonce = [u8; 24];
 type Result<T> = std::result::Result<T, String>;
 const MAGIC: &[u8; 4] = b"SLV1";
+const PRIMARY: &[u8] = b"SLV1:primary";
 const LIMIT: usize = 64 * 1024 * 1024;
 const INVALID: &str = "Could not unlock this vault.";
 const KDF: [u32; 3] = [65_536, 3, 4]; // RFC 9106 §4, second recommended profile
@@ -34,6 +36,7 @@ struct Slot {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Mode {
     Password { argon2id: [u32; 3], salt: [u8; 16] },
+    Os { reference: String },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -78,7 +81,7 @@ fn unseal(key: &Key, nonce: Nonce, aad: &[u8], msg: &[u8]) -> Result<Zeroizing<V
 }
 
 fn derive(mode: &Mode, password: &str) -> Result<Key> {
-    let Mode::Password { argon2id, salt } = mode;
+    let Mode::Password { argon2id, salt } = mode else { return Err(INVALID.into()); };
     // Do not allocate memory or accept weaker work factors based on untrusted metadata.
     if *argon2id != KDF || password.is_empty() {
         return Err(INVALID.into());
@@ -97,6 +100,12 @@ fn derive(mode: &Mode, password: &str) -> Result<Key> {
     Ok(key)
 }
 
+fn os_key(reference: &str) -> Result<Key> {
+    let raw = credential_store::fetch(reference, Scope::Vault)
+        .map_err(|_| "OS vault key unavailable. Unlock the credential store or use recovery.")?;
+    Ok(Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?))
+}
+
 fn wrap(key: &Key, kek: &Key, label: &[u8]) -> Result<Slot> {
     let nonce = random()?;
     Ok(Slot {
@@ -110,7 +119,7 @@ fn primary(key: &Key, password: &str) -> Result<(Mode, Slot)> {
         argon2id: KDF,
         salt: random()?,
     };
-    let slot = wrap(key, &derive(&mode, password)?, b"SLV1:primary")?;
+    let slot = wrap(key, &derive(&mode, password)?, PRIMARY)?;
     Ok((mode, slot))
 }
 
@@ -215,7 +224,7 @@ impl Vault {
                 b"SLV1:recovery".as_slice(),
             )
         } else {
-            (&self.header.primary, b"SLV1:primary".as_slice())
+            (&self.header.primary, PRIMARY)
         };
         let raw = unseal(kek, slot.nonce, label, &slot.wrapped)?;
         let key = Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?);
@@ -225,6 +234,14 @@ impl Vault {
 
     pub fn unlock(self, password: &str) -> Result<UnlockedVault> {
         let kek = derive(&self.header.key_mode, password)?;
+        self.open_slot(&kek, false)
+    }
+
+    /// For a trusted local vault only. Never call this on an imported backup:
+    /// the reference is not authenticated until after we consult the OS.
+    pub fn unlock_os(self) -> Result<UnlockedVault> {
+        let Mode::Os { reference } = &self.header.key_mode else { return Err(INVALID.into()); };
+        let kek = os_key(reference)?;
         self.open_slot(&kek, false)
     }
 
@@ -352,6 +369,20 @@ impl UnlockedVault {
         self.commit(header, self.vault.body.clone())
     }
 
+    /// Explicitly switch an unlocked vault to the current user's native store.
+    /// Keep earlier keys: other encrypted snapshots may still depend on them.
+    pub fn rewrap_os(&mut self) -> Result<()> {
+        let kek = Zeroizing::new(random()?);
+        let mut header = self.vault.header.clone();
+        header.primary = wrap(&self.key, &kek, PRIMARY)?;
+        let reference = credential_store::store(&kek[..], Scope::Vault)?;
+        // Require a real store round-trip before replacing the previous slot.
+        let slot = &header.primary;
+        unseal(&os_key(&reference)?, slot.nonce, PRIMARY, &slot.wrapped)?;
+        header.key_mode = Mode::Os { reference };
+        self.commit(header, self.vault.body.clone())
+    }
+
     pub fn issue_recovery_key(&mut self) -> Result<Zeroizing<String>> {
         let secret = Zeroizing::new(random()?);
         let mut header = self.vault.header.clone();
@@ -392,6 +423,28 @@ mod tests {
     }
 
     #[test]
+    fn local_key_mode_is_explicit_and_authenticated_without_os_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.slvault");
+        let mut v = Vault::create(&path, "sample phrase", b"data").unwrap();
+        assert!(Vault::open(&path).unwrap().unlock_os().is_err()); // no OS reference
+        let recovery = v.issue_recovery_key().unwrap();
+        let key = Zeroizing::new(random().unwrap());
+        let mut header = v.vault.header.clone();
+        header.primary = wrap(&v.key, &key, PRIMARY).unwrap();
+        header.key_mode = Mode::Os { reference: "synthetic".into() };
+        v.commit(header, v.vault.body.clone()).unwrap();
+        assert!(Vault::open(&path).unwrap().unlock("sample phrase").is_err());
+        assert!(Vault::open(&path).unwrap().open_slot(&key, false).is_ok());
+        let mut tampered = Vault::open(&path).unwrap();
+        tampered.header.key_mode = Mode::Os { reference: "wrong".into() };
+        assert!(tampered.recover(&recovery).is_err());
+        let mut recovered = Vault::open(&path).unwrap().recover(&recovery).unwrap();
+        recovered.rewrap("next phrase").unwrap();
+        assert_eq!(&*recovered.lock().unlock("next phrase").unwrap().read().unwrap(), b"data");
+    }
+
+    #[test]
     fn corruption_limits_and_failed_updates_preserve_source() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.slbackup");
@@ -404,7 +457,7 @@ mod tests {
         bad.header.primary.wrapped[0] ^= 1;
         assert!(bad.recover(&key).is_err()); // recovery must also authenticate the primary slot
         let mut bad = Vault::open(&path).unwrap();
-        let Mode::Password { argon2id, .. } = &mut bad.header.key_mode;
+        let Mode::Password { argon2id, .. } = &mut bad.header.key_mode else { panic!() };
         argon2id[0] = u32::MAX;
         assert!(bad.unlock("sample phrase").is_err());
         for i in [0, 7, 8, bytes.len() - 1] {

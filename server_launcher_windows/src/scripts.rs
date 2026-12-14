@@ -12,6 +12,7 @@ use std::time::Instant;
 
 #[path = "../../shared/script_askpass.rs"]
 mod askpass;
+pub use askpass::{check_local_sudo_needs_password, script_requires_sudo, validate_local_sudo_password, which_sudo};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptRunStatus {
@@ -79,141 +80,6 @@ impl ScriptExecution {
                 *st = ScriptRunStatus::Failed("Stopped by user".to_string());
             }
         }
-    }
-}
-
-pub fn which_sudo() -> Option<String> {
-    for p in &[
-        "/usr/bin/sudo",
-        "/bin/sudo",
-        "/usr/local/bin/sudo",
-        "/run/wrappers/bin/sudo",
-    ] {
-        if std::path::Path::new(p).exists() {
-            return Some(p.to_string());
-        }
-    }
-    None
-}
-
-/// Detects whether a script body contains invocations of sudo, pkexec, or doas.
-pub fn script_requires_sudo(script_body: &str) -> bool {
-    for line in script_body.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-
-        let mut in_quote = None;
-        let mut current_token = String::new();
-        let mut tokens = Vec::new();
-
-        for c in trimmed.chars() {
-            if let Some(q) = in_quote {
-                if c == q {
-                    in_quote = None;
-                }
-            } else if c == '"' || c == '\'' {
-                in_quote = Some(c);
-            } else if c.is_whitespace()
-                || c == ';'
-                || c == '&'
-                || c == '|'
-                || c == '('
-                || c == ')'
-                || c == '`'
-            {
-                if !current_token.is_empty() {
-                    tokens.push(std::mem::take(&mut current_token));
-                }
-            } else {
-                current_token.push(c);
-            }
-        }
-        if !current_token.is_empty() {
-            tokens.push(current_token);
-        }
-
-        for token in tokens {
-            if token == "sudo" || token.ends_with("/sudo") || token == "pkexec" || token == "doas" {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Checks whether local `sudo` requires authentication by running `sudo -n true`.
-/// Returns true if password is required (or sudo fails), false if credentials are cached/passwordless.
-pub fn check_local_sudo_needs_password() -> bool {
-    #[cfg(unix)]
-    {
-        let output = crate::service::logged_output(Command::new("sudo").args(["-n", "true"]), Source::System, None);
-        match output {
-            Ok(out) => !out.status.success(),
-            Err(_) => true,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-/// Attempts to validate a sudo password locally using `sudo -S -k -v`.
-pub fn validate_local_sudo_password(password: &str) -> Result<(), String> {
-    if password.is_empty() {
-        return Err("Password cannot be empty.".to_string());
-    }
-
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-
-        let mut command = Command::new("sudo");
-        command.args(["-S", "-k", "-v"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let run = Run::new(&command, Source::System, None);
-        run.redact_secret(password);
-        let mut child = crate::service::spawn_logged(&mut command, &run)
-            .map_err(|e| format!("Failed to invoke sudo: {e}"))?;
-
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = writeln!(stdin, "{}", password);
-        }
-
-        let result = child.wait_with_output();
-        run.finish(result.as_ref().ok().map(|output| output.status), false);
-        let output = result.map_err(|e| format!("Wait failed: {e}"))?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            let stderr_str = String::from_utf8_lossy(&output.stderr);
-            if stderr_str.contains("incorrect password")
-                || stderr_str.contains("authentication failure")
-                || stderr_str.contains("Sorry, try again")
-                || stderr_str.contains("Password:")
-            {
-                Err("Incorrect sudo password. Please try again.".to_string())
-            } else if stderr_str.contains("no new privileges") {
-                // In restricted sandbox/container environment, allow execution to proceed
-                Ok(())
-            } else {
-                let msg = stderr_str.trim();
-                if msg.is_empty() {
-                    Err("Sudo authentication failed.".to_string())
-                } else {
-                    Err(msg.to_string())
-                }
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = password;
-        Ok(())
     }
 }
 

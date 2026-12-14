@@ -90,5 +90,3 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 echo "✓ Application icon and shortcut setup complete."
-
-fix: hide the host's swap devices from memory-limited containers

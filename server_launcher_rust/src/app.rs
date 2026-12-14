@@ -909,50 +909,8 @@ impl LauncherApp {
     }
 
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let config_path = ConfigFile::default_path();
-        let (config_file, config_load_error) = match ConfigFile::try_load_from_file(&config_path) {
-            Ok(config) => (config, None),
-            Err(error) => (ConfigFile::default(), Some(error)),
-        };
-
-        let logs_dir = config_path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("logs");
-        #[cfg(target_os = "linux")]
-        let logs_dir = std::env::var_os("XDG_DATA_HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from)
-                .filter(|path| path.is_absolute()).map(|path| path.join(".local/share")))
-            .map_or(logs_dir, |path| path.join("server-launcher/logs"));
-        crate::launcher_logs::init(logs_dir, config_file.logs.clone());
-        crate::launcher_logs::record(
-            crate::launcher_logs::Level::Info, crate::launcher_logs::Source::Launcher, None,
-            "Server Launcher started",
-        );
-        if let Some(error) = &config_load_error {
-            crate::launcher_logs::record(crate::launcher_logs::Level::Error, crate::launcher_logs::Source::Launcher, None, error);
-        } else {
-            crate::launcher_logs::record(crate::launcher_logs::Level::Info, crate::launcher_logs::Source::Launcher, None, "Loaded launcher configuration");
-        }
-        let mut services: Vec<Service> = config_file
-            .servers
-            .into_iter()
-            .map(Service::new)
-            .collect();
-
-        // 🚀 Detect previously running servers and reconnect by verified process identity.
-        crate::service::reconnect_services(&mut services);
-        for service in &mut services {
-            if service.state == ServiceState::Stopped && service.config.autostart {
-                service.start();
-            }
-        }
-
-        // 🚀 App autostart check and synchronization with system
-        let sys_autostart = crate::autostart::is_app_autostart_enabled();
-        let app_autostart = config_file.app_autostart || sys_autostart;
-        if config_file.app_autostart && !sys_autostart {
-            let _ = crate::autostart::set_app_autostart(true);
-        }
+        let (config_path, config_file, config_load_error) = Self::startup_settings();
+        let (services, app_autostart) = Self::start_configured_services(config_file.servers, config_file.app_autostart);
 
         let scanner = SystemPortScanner::new();
         scanner.trigger_scan();
@@ -981,17 +939,7 @@ impl LauncherApp {
         let selected_machine = "local".to_string();
         let mut ssh_hosts = config_file.ssh_hosts;
         let mut package_downloads = config_file.package_downloads;
-        let mut credential_warning = None;
-        for host in &mut ssh_hosts {
-            if host.password.is_empty() {
-                if let Some(reference) = &host.credential_ref {
-                    match crate::ssh_credentials::load(reference, &crate::ssh_credentials::binding(host)) {
-                        Ok(password) => host.password = password,
-                        Err(error) => credential_warning = Some((format!("Could not unlock the SSH credential for {}: {error}", host.name), true, Instant::now())),
-                    }
-                }
-            }
-        }
+        let credential_warning = Self::load_saved_passwords(&mut ssh_hosts);
         let saved_host_credential_refs = ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references).cloned().collect();
         let migrate_credentials = ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
         let adb_devices = config_file.adb_devices;
@@ -1011,14 +959,7 @@ impl LauncherApp {
             .unwrap_or_default();
         let custom_accent_color = config_file.accent_color.clone();
 
-        let mut script_executions = HashMap::new();
-        for sc in &scripts {
-            if sc.autostart && sc.host_id.is_none() {
-                let mut exec = ScriptExecution::new(sc.id.clone());
-                execute_local_script(sc, &mut exec, None);
-                script_executions.insert(sc.id.clone(), exec);
-            }
-        }
+        let script_executions = Self::start_configured_scripts(&scripts);
 
         let cpu_tdp_profile = crate::power::detect_cpu_tdp_capability();
 

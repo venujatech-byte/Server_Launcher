@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const app = fs.readFileSync('web/app.js', 'utf8');
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/app.js'), 'utf8');
 const power = app.slice(app.indexOf('      power: () => {'), app.indexOf('      bluetooth:', app.indexOf('      power: () => {'))).trim().replace(/,$/, '');
 function render(overrides = {}, history = [], state = {}) {
   return vm.runInNewContext(`({${power}}).power()`, {

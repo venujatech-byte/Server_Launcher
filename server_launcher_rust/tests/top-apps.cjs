@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const app = fs.readFileSync('web/app.js', 'utf8');
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/app.js'), 'utf8');
 const start = app.indexOf('    function isForegroundApp(');
 const source = app.slice(start, app.indexOf('    // 11 Subtab Views', start));
 function render(processes = [], changes = {}) {

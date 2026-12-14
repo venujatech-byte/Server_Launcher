@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const app = fs.readFileSync('web/app.js', 'utf8');
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/app.js'), 'utf8');
 const source = app.slice(app.indexOf('  async function renderCalls()'), app.indexOf('  function renderPhotos()', app.indexOf('  async function renderCalls()')));
 async function run(state, load) {
   const content = { innerHTML: '' };

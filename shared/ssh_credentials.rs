@@ -38,21 +38,25 @@ pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
 }
 
 pub(crate) fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> bool {
-    if host.credential_ref.is_none() {
-        return false;
-    }
-    let Ok(executable) = std::env::current_exe() else {
-        return false;
-    };
+    host.credential_ref.is_some()
+        && configure_ssh_askpass_at(command, host, &ConfigFile::default_path()).is_ok()
+}
+
+pub(crate) fn configure_ssh_askpass_at(
+    command: &mut Command,
+    host: &SshRemoteHost,
+    config: &std::path::Path,
+) -> std::io::Result<()> {
+    let executable = std::env::current_exe()?;
     command
         .args(["-o", "NumberOfPasswordPrompts=1"])
         .env("SSH_ASKPASS", executable)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("DISPLAY", "server-launcher-askpass")
-        .env("SERVER_LAUNCHER_ASKPASS_CONFIG", ConfigFile::default_path())
+        .env("SERVER_LAUNCHER_ASKPASS_CONFIG", config)
         .env("SERVER_LAUNCHER_ASKPASS_HOST", &host.id)
         .env("SERVER_LAUNCHER_ASKPASS_BINDING", binding(host));
-    true
+    Ok(())
 }
 
 pub(crate) fn write_ssh_askpass_secret(entered: Option<String>) -> Result<(), String> {
@@ -248,6 +252,20 @@ pub(crate) fn discard(references: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn askpass_binds_the_selected_profile_and_custom_config() {
+        let host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Test","host":"example.invalid"}"#,
+        ).unwrap();
+        let config = std::path::Path::new("custom config.json");
+        let mut command = Command::new("ssh");
+        configure_ssh_askpass_at(&mut command, &host, config).unwrap();
+        let env = |name: &str| command.get_envs().find(|(key, _)| *key == name).unwrap().1.unwrap();
+        assert_eq!(env("SERVER_LAUNCHER_ASKPASS_CONFIG"), config.as_os_str());
+        assert_eq!(env("SERVER_LAUNCHER_ASKPASS_HOST"), host.id.as_str());
+        assert_eq!(env("SERVER_LAUNCHER_ASKPASS_BINDING"), binding(&host).as_str());
+    }
 
     #[test]
     fn legacy_password_is_read_but_never_serialized() {

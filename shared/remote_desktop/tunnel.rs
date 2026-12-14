@@ -255,14 +255,7 @@ impl Tunnel {
             .arg("-p")
             .arg(host.port.to_string());
         if password_auth {
-            let executable = std::env::current_exe()?;
-            command
-                .args(["-o", "NumberOfPasswordPrompts=1"])
-                .env("SSH_ASKPASS", executable)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env("DISPLAY", "server-launcher-askpass")
-                .env("SERVER_LAUNCHER_ASKPASS_CONFIG", config_path.unwrap())
-                .env("SERVER_LAUNCHER_ASKPASS_HOST", &host.id);
+            crate::ssh_credentials::configure_ssh_askpass_at(&mut command, host, config_path.unwrap())?;
         }
         if !host.key_path.trim().is_empty() {
             command.arg("-i").arg(host.key_path.trim());

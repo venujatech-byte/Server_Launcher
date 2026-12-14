@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["server_launcher_rust", "server_launcher_windows"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

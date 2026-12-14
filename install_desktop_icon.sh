@@ -41,8 +41,12 @@ fi
 BIN_PATH=""
 if [ -f "$LOCAL_BIN_DIR/server_launcher" ]; then
     BIN_PATH="$LOCAL_BIN_DIR/server_launcher"
+elif [ -f "$SCRIPT_DIR/target/release/server_launcher" ]; then
+    BIN_PATH="$SCRIPT_DIR/target/release/server_launcher"
 elif [ -f "$SCRIPT_DIR/server_launcher_rust/target/release/server_launcher" ]; then
     BIN_PATH="$SCRIPT_DIR/server_launcher_rust/target/release/server_launcher"
+elif [ -f "$SCRIPT_DIR/target/debug/server_launcher" ]; then
+    BIN_PATH="$SCRIPT_DIR/target/debug/server_launcher"
 elif [ -f "$SCRIPT_DIR/server_launcher_rust/target/debug/server_launcher" ]; then
     BIN_PATH="$SCRIPT_DIR/server_launcher_rust/target/debug/server_launcher"
 else

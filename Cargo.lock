@@ -6635,6 +6635,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "server_launcher"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "des 0.8.1",
+ "eframe",
+ "egui",
+ "flate2",
+ "getrandom 0.4.3",
+ "image",
+ "ironrdp",
+ "ironrdp-blocking",
+ "ironrdp-bulk",
+ "ironrdp-egfx",
+ "ironrdp-mstsgu",
+ "ironrdp-rdpdr-native",
+ "ironrdp-rdpeai",
+ "ironrdp-rdpsnd-native",
+ "ironrdp-tls",
+ "libc",
+ "regex",
+ "rfd",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "tokio",
+ "toml 1.1.8+spec-1.1.0",
+ "windows-sys 0.61.2",
+ "x11-dl",
+ "x509-cert 0.2.5",
+ "zeroize",
+]
+
+[[package]]
 name = "server_launcher_windows"
 version = "0.1.0"
 dependencies = [

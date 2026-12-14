@@ -27,12 +27,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: server_launcher_rust
+          workspaces: . -> server_launcher_rust/target
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version '^2' --locked
 
       - name: Build Linux release binary
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/server_launcher_rust/target
         working-directory: server_launcher_rust
         run: cargo tauri build --no-bundle -- --locked
 

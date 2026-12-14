@@ -46,7 +46,7 @@ impl ProtectedStartup {
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
-    pub(crate) fn save(&mut self, candidate: ConfigFile) -> Result<(), ProtectedSaveFailure> {
+    pub(crate) fn save(&mut self, candidate: &ConfigFile) -> Result<(), ProtectedSaveFailure> {
         use ProtectedSaveFailure::{InvalidSettings, ReopenRequired};
         if self.storage.is_none() {
             return Err(ReopenRequired);
@@ -60,7 +60,7 @@ impl ProtectedStartup {
         {
             return Err(InvalidSettings);
         }
-        let encoded = Zeroizing::new(serde_json::to_vec(&candidate).map_err(|_| InvalidSettings)?);
+        let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
         let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
         let payload = admission::encode(&admitted).map_err(|_| InvalidSettings)?;
         let storage = self.storage.take().ok_or(ReopenRequired)?;

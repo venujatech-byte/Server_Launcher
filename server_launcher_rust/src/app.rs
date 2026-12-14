@@ -713,6 +713,9 @@ pub struct LauncherApp {
     // Local Host Apps Manager State
     pub apps_manager: crate::apps::AppsManagerState,
     remote_apps_managers: std::collections::HashMap<String, crate::apps::AppsManagerState>,
+    // Keep the Linux storage lease through destruction of the other fields.
+    #[cfg(target_os = "linux")]
+    settings_storage: AppSettingsStorage,
 }
 
 pub struct ExternalTerminalSession {

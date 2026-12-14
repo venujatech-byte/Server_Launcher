@@ -1,0 +1,153 @@
+use super::super::cold_startup::{ProtectedSaveFailure, ProtectedStartup};
+use super::{active_for_save, Fixture, PHRASE, VALID};
+use crate::config::ConfigFile;
+use std::{fs, path::PathBuf};
+
+// No native window, autostart, workers or credential provider. Only the
+// original legacy sink is substituted; the dispatcher below is the exact
+// method compiled into the actual LauncherApp.
+struct LauncherApp {
+    settings_storage: AppSettingsStorage,
+    ordinary_path: PathBuf,
+    legacy_calls: usize,
+}
+
+include!("settings_write_dispatch.rs");
+
+impl LauncherApp {
+    fn save_legacy_candidate(&mut self, cfg: &mut ConfigFile) -> Result<(), String> {
+        self.legacy_calls += 1;
+        cfg.save_to_file(&self.ordinary_path)
+    }
+}
+
+fn protected_app(fixture: &Fixture) -> LauncherApp {
+    LauncherApp {
+        settings_storage: AppSettingsStorage::Protected(active_for_save(fixture, PHRASE)),
+        ordinary_path: fixture.legacy(),
+        legacy_calls: 0,
+    }
+}
+
+fn typed_snapshot(app: &LauncherApp) -> &ConfigFile {
+    assert!(!app.settings_storage.is_legacy());
+    let AppSettingsStorage::Protected(settings) = &app.settings_storage else {
+        panic!("expected the protected storage variant");
+    };
+    settings
+        .config()
+        .expect("fixture needs an admitted protected DTO")
+}
+
+#[test]
+fn actual_dispatch_acknowledges_and_publishes_only_the_protected_dto() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut app = protected_app(&fixture);
+    let before = fs::read(fixture.active()).unwrap();
+
+    let mut candidate = typed_snapshot(&app).clone();
+    candidate.theme = Some("light".into());
+    candidate.journal_refresh_interval = Some(17);
+    app.save_candidate(&mut candidate).unwrap();
+    assert_eq!(candidate.journal_refresh_interval, Some(17));
+    assert_eq!(candidate.theme.as_deref(), Some("light"));
+    assert_eq!(app.legacy_calls, 0);
+    assert_ne!(fs::read(fixture.active()).unwrap(), before);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    drop(app);
+
+    let opened = active_for_save(&fixture, PHRASE);
+    // The actual reopened DTO matches the one acknowledged to the caller.
+    assert_eq!(
+        serde_json::to_value(opened.config().unwrap()).unwrap(),
+        serde_json::to_value(&candidate).unwrap(),
+    );
+}
+
+#[test]
+fn actual_dispatch_rejects_credentials_before_legacy_or_protected_io() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut app = protected_app(&fixture);
+    let before = fs::read(fixture.active()).unwrap();
+    let mut candidate = typed_snapshot(&app).clone();
+    candidate.ssh_hosts[0].password = "synthetic unsaved fixture input".into();
+    assert_eq!(
+        app.save_candidate(&mut candidate).unwrap_err(),
+        "These settings cannot be saved in the protected vault.",
+    );
+    assert_eq!(
+        candidate.ssh_hosts[0].password,
+        "synthetic unsaved fixture input"
+    );
+    assert_eq!(app.legacy_calls, 0);
+    assert_eq!(fs::read(fixture.active()).unwrap(), before);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    assert!(!fixture.stage().join(".settings-save-pending").exists());
+    assert_eq!(typed_snapshot(&app).theme.as_deref(), Some("gtk4"));
+
+    candidate.ssh_hosts[0].password.clear();
+    candidate.theme = Some("light".into());
+    app.save_candidate(&mut candidate).unwrap();
+    assert_eq!(app.legacy_calls, 0);
+}
+
+#[test]
+fn actual_dispatch_does_not_retry_or_fall_back_after_unconfirmed_write() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut app = protected_app(&fixture);
+    let before = fs::read(fixture.active()).unwrap();
+    let pending = fixture.stage().join(".settings-save-pending");
+    fs::write(&pending, b"disposable pre-confirmation evidence").unwrap();
+
+    let mut candidate = typed_snapshot(&app).clone();
+    candidate.theme = Some("light".into());
+    candidate.journal_refresh_interval = Some(17);
+    assert_eq!(
+        app.save_candidate(&mut candidate).unwrap_err(),
+        PROTECTED_REOPEN
+    );
+    // No confirmation means the caller's draft is untouched and not treated
+    // as the committed DTO. Remove the test obstacle by a preserving rename;
+    // the retired app must still not attempt another write.
+    assert_eq!(candidate.journal_refresh_interval, Some(17));
+    assert!(
+        matches!(&app.settings_storage, AppSettingsStorage::Protected(settings) if settings.config().is_none())
+    );
+    let preserved = fixture.stage().join("test-preserved-evidence");
+    fs::rename(&pending, &preserved).unwrap();
+    assert_eq!(
+        app.save_candidate(&mut candidate).unwrap_err(),
+        PROTECTED_REOPEN
+    );
+    assert!(!pending.exists());
+    assert_eq!(app.legacy_calls, 0);
+    assert_eq!(
+        fs::read(&preserved).unwrap(),
+        b"disposable pre-confirmation evidence"
+    );
+    assert_eq!(fs::read(fixture.active()).unwrap(), before);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn actual_dispatch_keeps_legacy_route_for_unactivated_state() {
+    let fixture = Fixture::new(VALID);
+    let mut app = LauncherApp {
+        settings_storage: AppSettingsStorage::Legacy,
+        ordinary_path: fixture.legacy(),
+        legacy_calls: 0,
+    };
+    assert!(app.settings_storage.is_legacy());
+    let mut candidate = fixture.ordinary_legacy_settings().unwrap();
+    candidate.theme = Some("light".into());
+    app.save_candidate(&mut candidate).unwrap();
+    assert_eq!(app.legacy_calls, 1);
+    assert_eq!(
+        fixture.ordinary_legacy_settings().unwrap().theme.as_deref(),
+        Some("light")
+    );
+    assert!(!fixture.stage().exists());
+}

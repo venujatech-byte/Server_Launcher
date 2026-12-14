@@ -477,7 +477,7 @@ fn typed_protected_writes_adopt_each_new_inode_and_fresh_reopen_keeps_changes() 
     for theme in ["dark", "light"] {
         let mut candidate = active.config().unwrap().clone();
         candidate.theme = Some(theme.into());
-        active.save(candidate).unwrap();
+        active.save(&candidate).unwrap();
         let next = fs::metadata(fixture.active()).unwrap().ino();
         assert_ne!(inode, next);
         inode = next;
@@ -510,13 +510,13 @@ fn typed_preflight_rejects_runtime_changes_and_unserialized_password_before_stag
     let mut invalid = active.config().unwrap().clone();
     invalid.theme = Some("invalid-runtime-theme".into());
     assert!(matches!(
-        active.save(invalid),
+        active.save(&invalid),
         Err(ProtectedSaveFailure::InvalidSettings)
     ));
     let mut invalid = active.config().unwrap().clone();
     invalid.ssh_hosts[0].password = "synthetic fixture value, never stored".into();
     assert!(matches!(
-        active.save(invalid),
+        active.save(&invalid),
         Err(ProtectedSaveFailure::InvalidSettings)
     ));
     assert_eq!(fs::read(fixture.active()).unwrap(), original);
@@ -525,7 +525,7 @@ fn typed_preflight_rejects_runtime_changes_and_unserialized_password_before_stag
 
     let mut supported = active.config().unwrap().clone();
     supported.theme = Some("dark".into());
-    active.save(supported).unwrap();
+    active.save(&supported).unwrap();
 }
 
 #[test]
@@ -548,12 +548,12 @@ fn replaced_primary_retires_old_typed_capability_without_another_write() {
     let mut candidate = active.config().unwrap().clone();
     candidate.theme = Some("light".into());
     assert!(matches!(
-        active.save(candidate.clone()),
+        active.save(&candidate),
         Err(ProtectedSaveFailure::ReopenRequired)
     ));
     assert!(active.config().is_none());
     assert!(matches!(
-        active.save(candidate),
+        active.save(&candidate),
         Err(ProtectedSaveFailure::ReopenRequired)
     ));
     assert!(!fixture.stage().join(".settings-save-pending").exists());
@@ -588,7 +588,7 @@ fn previously_pending_evidence_stops_saves_without_clobber_or_reenrollment() {
     let inode = evidence.metadata().unwrap().ino();
     let candidate = active.config().unwrap().clone();
     assert!(matches!(
-        active.save(candidate),
+        active.save(&candidate),
         Err(ProtectedSaveFailure::ReopenRequired)
     ));
     assert!(active.config().is_none());
@@ -622,7 +622,7 @@ fn stale_same_inode_save_refuses_even_though_fresh_authentication_still_works() 
 
     let candidate = active.config().unwrap().clone();
     assert!(matches!(
-        active.save(candidate),
+        active.save(&candidate),
         Err(ProtectedSaveFailure::ReopenRequired)
     ));
     assert!(active.config().is_none());
@@ -641,3 +641,6 @@ fn stale_same_inode_save_refuses_even_though_fresh_authentication_still_works() 
         Some("gtk4")
     );
 }
+
+#[path = "settings_write_dispatch_fixture.rs"]
+mod app_dispatch;

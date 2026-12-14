@@ -93,3 +93,49 @@ that cannot continue serving stale settings. The disposable fixtures exercise
 successive saves and a fresh reopen, actual schema refusal, stale replacement,
 pending evidence, and an exact-inode acknowledgment failure after a real
 exchange. They do not simulate a power cut or overwrite any legacy source.
+
+## App-owned dispatch, still unrouted
+
+The Linux-target LauncherApp now owns an explicit legacy or protected storage
+variant; the protected DTO and its two leases stay together through app field
+destruction. Native Windows and ordinary legacy construction stay on their
+existing path. A dormant protected constructor starts only from authenticated
+DTO admission and skips the legacy SSH credential load/migration. It is not
+called by normal startup or any helper.
+
+The actual save funnel returns directly through the protected writer before
+legacy credential staging/release or the plaintext file writer. Success hands
+the caller the canonical acknowledged DTO. A refused candidate never writes;
+an unconfirmed protected save retires the handle and cannot retry via the legacy
+funnel. The fixture compiles the exact app dispatcher with a synthetic legacy
+sink, checks real protected writes/reopen, and does not start a native app,
+credential provider, services, scripts, or autostart.
+
+Before exposing the protected constructor, fence the following together:
+
+- Bind a fresh owned config-root capability to the selected per-user settings
+  and sidecar location; route normal/desktop/login/update startup through cold
+  admission before construction, never legacy on a protected/ambiguous result.
+  Hold the inactive reservation for cooperating legacy sessions as well.
+- Route independently launched saved SSH askpass, RDP/VNC standalone and
+  framed viewer/tunnel helpers, and standalone ADB theme reads: they can still
+  read a supplied/default legacy path outside this dispatcher.
+- Full readable and saved-command export create caller-selected JSON files
+  independently (`shared/storage/server_dialogs.rs`,
+  `shared/storage/command_dialogs.rs`, `shared/app_storage.rs::export_json`).
+  Encrypted backup export currently captures credentials before writing its
+  separate file (`shared/storage/backup.rs`). Fence these routes before they
+  can bypass protected state; no protected export policy is enabled here.
+- Server/config JSON merge can load bound SSH/RDP/VNC references before
+  calling the funnel (`shared/storage/merge.rs`). Saved desktop credential
+  staging in the SSH editor and direct OS credential/provider calls also sit
+  outside it. Do not rely on post-staging save refusal to prevent those
+  side effects. Keep existing encrypted preview distinct from restore.
+- Runtime actions that mutate/apply state before asking the funnel to persist
+  need a protected failure policy; retiring the writer is not a live lock,
+  worker quiescence or an instruction to revert every UI mutation.
+  Do not enable scheduled history or live locking on the basis of this path.
+
+No legacy file was modified by a protected save. Older executables still
+do not honor the cooperative leases, and none of the earlier crash or native
+runtime verification boundaries change.

@@ -2,6 +2,8 @@ pub(crate) struct StartupSettings {
     path: PathBuf,
     config: ConfigFile,
     load_error: Option<String>,
+    #[cfg(target_os = "linux")]
+    storage: AppSettingsStorage,
 }
 
 impl StartupSettings {
@@ -11,7 +13,31 @@ impl StartupSettings {
             Ok(config) => (config, None),
             Err(error) => (ConfigFile::default(), Some(error)),
         };
-        Self { path, config, load_error }
+        Self {
+            path,
+            config,
+            load_error,
+            #[cfg(target_os = "linux")]
+            storage: AppSettingsStorage::Legacy,
+        }
+    }
+
+    // Unrouted until main and independent plaintext/credential helpers all
+    // participate. The future resolver supplies the matching sidecar path;
+    // that path is never used to persist this protected settings variant.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)]
+    pub(crate) fn from_protected(
+        sidecar_path: PathBuf,
+        protected: Box<ProtectedStartup>,
+    ) -> Result<Self, String> {
+        let config = protected.config().ok_or(PROTECTED_REOPEN)?.clone();
+        Ok(Self {
+            path: sidecar_path,
+            config,
+            load_error: None,
+            storage: AppSettingsStorage::Protected(protected),
+        })
     }
 
     pub(crate) fn theme(&self) -> ThemeMode {

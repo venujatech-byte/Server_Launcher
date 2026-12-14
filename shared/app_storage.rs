@@ -1,5 +1,8 @@
 mod runtime_settings { include!("storage/runtime_settings.rs"); }
 include!("storage/startup.rs");
+#[cfg(target_os = "linux")]
+use storage_backup::cold_startup::{ProtectedSaveFailure, ProtectedStartup};
+include!("storage/settings_write_dispatch.rs");
 
 impl LauncherApp {
     fn build_config_snapshot(&self, ssh_hosts: Vec<SshRemoteHost>) -> ConfigFile {
@@ -45,9 +48,9 @@ impl LauncherApp {
         true
     }
 
-    // Do not publish candidate values, replace credentials or release existing
-    // handles before the settings file is committed.
-    fn save_candidate(&mut self, cfg: &mut ConfigFile) -> Result<(), String> {
+    // Legacy credential staging and plaintext storage only. This is never
+    // called by the protected settings branch.
+    fn save_legacy_candidate(&mut self, cfg: &mut ConfigFile) -> Result<(), String> {
         use crate::ssh_credentials::{binding, discard, protect};
         if let Some(error) = &self.config_load_error {
             return Err(format!("{error}. Restore the settings file and restart before saving."));

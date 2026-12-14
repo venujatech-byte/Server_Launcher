@@ -1,7 +1,13 @@
 impl LauncherApp {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
         settings.start_logging();
-        let StartupSettings { path: config_path, config: config_file, load_error: config_load_error } = settings;
+        let StartupSettings {
+            path: config_path,
+            config: config_file,
+            load_error: config_load_error,
+            #[cfg(target_os = "linux")]
+            storage: settings_storage,
+        } = settings;
         let runtime = runtime_settings::RuntimeSettings::load(&config_file);
         let (services, app_autostart) = Self::start_configured_services(config_file.servers, config_file.app_autostart);
 
@@ -35,9 +41,18 @@ impl LauncherApp {
         let (apps_manager, remote_apps_managers) = crate::apps::package_history::restore_endpoints(
             config_file.package_downloads, crate::apps::AppsManagerState::with_downloads,
         );
-        let credential_warning = Self::load_saved_passwords(&mut ssh_hosts);
+        #[cfg(target_os = "linux")]
+        let legacy_credentials = settings_storage.is_legacy();
+        #[cfg(not(target_os = "linux"))]
+        let legacy_credentials = true;
+        let credential_warning = if legacy_credentials {
+            Self::load_saved_passwords(&mut ssh_hosts)
+        } else {
+            None
+        };
         let saved_host_credential_refs = ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references).cloned().collect();
-        let migrate_credentials = ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
+        let migrate_credentials = legacy_credentials
+            && ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
         let adb_devices = config_file.adb_devices;
         let scripts = config_file.scripts;
         let saved_commands = config_file.saved_commands;
@@ -378,6 +393,8 @@ impl LauncherApp {
             adb_call_search: String::new(),
             adb_sms_search: String::new(),
             adb_quick_call_number: String::new(),
+            #[cfg(target_os = "linux")]
+            settings_storage,
         };
         if migrate_credentials {
             app.persist_config();

@@ -34,6 +34,7 @@ impl Default for BuildSpec {
             tag: String::new(),
             pull: false,
             no_cache: false,
+            generated: false,
             secret_id: String::new(),
             secret_file: String::new(),
             upload: false,
@@ -42,6 +43,11 @@ impl Default for BuildSpec {
 }
 
 impl BuildSpec {
+    pub(super) fn can_reopen(&self, state: JobState) -> bool {
+        // The disk Dockerfile may be absent or unrelated to the temporary Dockerize recipe.
+        !self.generated && matches!(state, JobState::Succeeded | JobState::Failed | JobState::Canceled)
+    }
+
     pub(super) fn resolved_dockerfile(&self, engine: &Engine) -> Option<String> {
         let windows_paths = cfg!(windows) && (self.upload || matches!(engine, Engine::Local(_)));
         normalize_dockerfile(&self.dockerfile, windows_paths)

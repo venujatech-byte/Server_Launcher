@@ -49,6 +49,7 @@ struct BuildSpec {
     tag: String,
     pull: bool,
     no_cache: bool,
+    generated: bool,
     secret_id: String,
     secret_file: String,
     upload: bool,
@@ -159,7 +160,7 @@ impl Builds {
         let index = self.history.binary_search_by_key(&id, |record| record.id).ok()?;
         let record = &self.history[index];
         let state = record.job.state_on(target)?;
-        (!record.check && matches!(state, JobState::Succeeded | JobState::Failed | JobState::Canceled))
+        (!record.check && record.spec.can_reopen(state))
             .then_some(&record.spec)
     }
 
@@ -231,6 +232,7 @@ impl Builds {
         };
         let engine_name = engine.job_target().label();
         let spec = BuildSpec {
+            generated: true,
             upload: upload.is_some() && matches!(engine, Engine::Remote(_)),
             directory,
             tag,

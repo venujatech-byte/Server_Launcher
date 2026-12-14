@@ -68,7 +68,7 @@ impl JobsView {
                         .add_enabled(available, page::focus_button(page::primary(ui, &label)))
                         .on_hover_text("Review the build settings before submitting a new build")
                         .on_disabled_hover_text(
-                            "Connect to the original engine with the saved build settings.",
+                            "Reconnect to the original engine. For generated images, reopen Dockerize from Servers to review a fresh build.",
                         )
                         .clicked()
                     {

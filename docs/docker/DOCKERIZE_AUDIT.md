@@ -29,6 +29,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D23. Common credential files entered directory-based Vite images | templates.rs finish and services.rs generate | High | Share templates/application.dockerignore across applications. Packaged services retain their empty context. | Local Buildx directory fixture copied seven dummy sensitive files before and zero after. No live SSH run. |
 | D24. Saving generated ignore files could remove project-specific exclusions | files.rs and remote_files.rs prepare | High | Preserve existing rules, append generated exclusions once and enforce the build size limit before approval. | Regression compiled only |
 | D25. Retry can upload stale project files | review/preview.rs show_preview and review/summary.rs footer | High | Consume the plan at submission and regenerate snapshots on explicit preview. | Regression compiled only |
+| D26. Jobs Rebuild can substitute an unrelated Dockerfile for a temporary recipe | builds/mod.rs rebuild_spec | High | Restrict disk recipe replay to disk builds and explain how to retry through Servers. | Regression compiled only |
 
 ## Add Server coverage
 

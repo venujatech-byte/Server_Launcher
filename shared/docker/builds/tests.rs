@@ -267,3 +267,14 @@ fn encoded_build_key_stays_hidden_across_records() {
         }).join("\n");
     assert_eq!(parse_progress(&raw, true).0, "[redacted]\nready\n");
 }
+
+#[test]
+fn rebuild_never_substitutes_a_disk_dockerfile_for_a_generated_recipe() {
+    let disk = BuildSpec::default();
+    let generated = BuildSpec { generated: true, ..BuildSpec::default() };
+    for state in [JobState::Succeeded, JobState::Failed, JobState::Canceled] {
+        assert!(disk.can_reopen(state));
+        assert!(!generated.can_reopen(state));
+    }
+    assert!(!disk.can_reopen(JobState::Unknown));
+}

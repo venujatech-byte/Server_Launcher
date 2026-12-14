@@ -1,3 +1,4 @@
+#[path = "../../../shared/remote_desktop/clipboard_image.rs"]
 pub(crate) mod clipboard_image;
 pub(crate) mod clipboard_sync;
 #[path = "../../../shared/remote_desktop/credentials.rs"]

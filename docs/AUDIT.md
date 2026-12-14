@@ -119,3 +119,4 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-412 | Share common Bluetooth backend parsers/commands with no UI changes. | In verification |
 | F-530 | Keep local script sudo askpass credentials as private data rather than executable text, sharing setup across editions. | In verification |
 | F-531 | Share identical local script privilege checks while retaining native stubs and output text. | In verification |
+| F-322 | Share backend terminal/SSH configuration import helpers while preserving parsing, trust policy and output. | In verification |

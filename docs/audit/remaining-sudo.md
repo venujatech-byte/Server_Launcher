@@ -9,3 +9,7 @@ Checks: locked all-target Cargo check on Linux and Windows GNU; shell syntax; sy
 ## F-741: existing stdin credential consumers
 
 Remote reboot, shutdown, process-control fallback, service administration, and desktop setup credential input now also select the verified, non-PTY SSH builder where they send authentication data. Plain commands keep their previous builder. Validate the sudo line before piping to avoid truncated/extra data; an absent credential preserves the existing passwordless flow. Local privilege handling and Docker source were not changed. This is a stricter transport requirement, so an unknown SSH key must be trusted separately before privileged use. Locked Linux and GNU Windows workspace checks passed; no real process control, reboot, or native sudo action ran.
+
+## F-742: redact the in-app remote script console
+
+The centralized log path already scrubs registered secrets, but the in-app script console used the unchanged stream. Apply the same per-run redaction to displayed stdout/stderr without changing the bytes consumed by the stream reader. Wipe the in-memory list of registered redaction strings when the final run handle is dropped. This protects recognized literal copies in the console; it is not a guarantee against a script or untrusted host deliberately transforming a secret or recording it itself. A disposable Linux launcher-core fixture passed for a registered synthetic secret and an unaffected ordinary line; locked Linux and GNU Windows workspace checks passed.

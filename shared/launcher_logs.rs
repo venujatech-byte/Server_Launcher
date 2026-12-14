@@ -444,6 +444,13 @@ struct RunState {
     secrets: RwLock<Vec<String>>,
 }
 
+impl Drop for RunState {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.secrets.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).zeroize();
+    }
+}
+
 impl Run {
     pub fn new(command: &Command, source: Source, server: Option<&str>) -> Self {
         Self::for_machine(command, source, Machine::Local, server)
@@ -534,6 +541,11 @@ impl Run {
             known.push(secret.into());
             known.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
         }
+    }
+
+    /// Sanitize a line for an application console without changing the subprocess stream.
+    pub fn redact_output_for_display(&self, line: &str) -> String {
+        redact_known(line, &self.0.secrets.read().unwrap())
     }
 
     pub fn line(&self, stream: Stream, line: &str) {
@@ -1348,6 +1360,18 @@ mod tests {
             output: None,
             run_id: None,
         })
+    }
+
+    #[test]
+    fn console_output_can_hide_registered_credentials() {
+        let run = Run::new(&Command::new("fixture"), Source::Launcher, None);
+        let fixture = "synthetic ' sudo fixture";
+        run.redact_secret(fixture);
+        assert_eq!(
+            run.redact_output_for_display(&format!("received: {fixture}")),
+            "received: [REDACTED]"
+        );
+        assert_eq!(run.redact_output_for_display("normal output"), "normal output");
     }
 
     #[test]

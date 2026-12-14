@@ -332,11 +332,11 @@ pub fn execute_remote_script(
             if let Some(out) = stdout {
                 let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
+                    let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run.clone(), Stream::Stdout));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_out.lock().unwrap();
-                            queue.push_back(LogEntry::new(l, LogKind::Stdout));
+                            queue.push_back(LogEntry::new(output_run.redact_output_for_display(&l), LogKind::Stdout));
                             if queue.len() > 10000 {
                                 queue.pop_front();
                             }
@@ -349,11 +349,11 @@ pub fn execute_remote_script(
             if let Some(err) = stderr {
                 let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
+                    let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run.clone(), Stream::Stderr));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_err.lock().unwrap();
-                            queue.push_back(LogEntry::new(l, LogKind::Stderr));
+                            queue.push_back(LogEntry::new(output_run.redact_output_for_display(&l), LogKind::Stderr));
                             if queue.len() > 10000 {
                                 queue.pop_front();
                             }

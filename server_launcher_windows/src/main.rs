@@ -33,6 +33,7 @@ mod service;
 mod service_platform;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
+#[path = "../../shared/systemd/mod.rs"]
 pub mod systemd;
 mod tauri_app;
 pub mod theme;

@@ -35,6 +35,7 @@ pub mod power;
 pub mod procmgr;
 pub mod scripts;
 pub mod sensors;
+#[path = "../../shared/systemd/mod.rs"]
 pub mod systemd;
 pub mod theme;
 pub mod wifi;

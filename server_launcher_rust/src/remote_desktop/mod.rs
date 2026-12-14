@@ -26,6 +26,7 @@ pub(crate) mod screenshot;
 pub(crate) mod session;
 #[path = "../../../shared/remote_desktop/trust.rs"]
 pub(crate) mod trust;
+#[path = "../../../shared/remote_desktop/tunnel.rs"]
 pub(crate) mod tunnel;
 #[path = "../../../shared/remote_desktop/ui_kit.rs"]
 pub(crate) mod ui_kit;

@@ -41,6 +41,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D35. Edited startup arguments can embed credentials in CMD | services.rs generate and templates.rs generate | High | Reject common inline secret flags, assignments and URLs with passwords before producing a Dockerfile. Arbitrary secrets cannot be detected reliably. | Regression compiled only |
 | D36. Script names and secret file paths can trigger credential rejection | templates.rs startup_json | Medium | Check flags, assignments, command strings and URLs while allowing plain script names and paths. | Regression compiled only |
 | D37. Image inspection errors after Buildx success disable rechecking | builds/runner.rs verify_image and jobs/worker.rs Pending::run | High | Keep the dispatched result Unknown when inspection is unavailable. Retain failure for a confirmed ID mismatch. | Regression compiled only |
+| D38. Older image inventory can consume the built image selection | images/mod.rs Images::focus | Medium | Cancel pending inventory and clear old details before resolving the built image on a fresh read. | Regression compiled only |
 
 ## Add Server coverage
 

@@ -132,3 +132,20 @@ fn image_inventory_rejects_partial_digests_but_allows_multiple_tags() {
     assert_eq!(rows(&id).unwrap().len(), 2);
     assert!(rows("sha256:abc").is_err());
 }
+
+#[test]
+fn dockerize_focus_discards_inventory_started_before_the_build() {
+    let (_sender, receiver) = std::sync::mpsc::channel();
+    let pending = super::Read::from_receiver(receiver);
+    let canceled = pending.cancellation_flag();
+    let mut images = super::Images {
+        pending: Some(pending),
+        selected: Some(("old".into(), "app".into(), "dev".into())),
+        inspect: Some(Ok(serde_json::json!({"Id":"old"}))),
+        ..Default::default()
+    };
+    images.focus("new".into(), "app:dev".into());
+    assert!(canceled.load(std::sync::atomic::Ordering::Acquire));
+    assert!(images.pending.is_none() && images.selected.is_none() && images.inspect.is_none());
+    assert_eq!(images.focus, Some(("new".into(), "app:dev".into())));
+}

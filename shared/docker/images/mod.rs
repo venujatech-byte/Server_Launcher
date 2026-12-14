@@ -63,6 +63,9 @@ impl Images {
         self.filter = UsageFilter::All;
         self.tab = Tab::default();
         self.query.clear();
+        // Only an inventory requested after the build can resolve this handoff.
+        self.pending = None;
+        self.select(None);
         self.focus = Some((id, tag));
         self.invalidate();
     }

@@ -228,25 +228,6 @@ pub(crate) fn spawn_joinable_logged_stream_reader<R: Read + Send + 'static>(
     spawn_joinable_stream_reader(LoggedReader::new(stream, run, stream_kind), logs, max_logs, default_kind, repaint)
 }
 
-pub fn spawn_stream_reader<R: Read + Send + 'static>(
-    stream: R,
-    logs: Arc<Mutex<VecDeque<LogEntry>>>,
-    max_logs: usize,
-    default_kind: LogKind,
-) {
-    spawn_stream_reader_with_repaint(stream, logs, max_logs, default_kind, None);
-}
-
-pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
-    stream: R,
-    logs: Arc<Mutex<VecDeque<LogEntry>>>,
-    max_logs: usize,
-    default_kind: LogKind,
-    repaint: Option<egui::Context>,
-) {
-    drop(spawn_joinable_stream_reader(stream, logs, max_logs, default_kind, repaint));
-}
-
 fn spawn_joinable_stream_reader<R: Read + Send + 'static>(
     mut stream: R,
     logs: Arc<Mutex<VecDeque<LogEntry>>>,

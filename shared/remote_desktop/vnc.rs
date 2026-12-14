@@ -168,7 +168,19 @@ fn clipboard_unsupported_reason(event: &Input) -> Option<&'static str> {
 }
 
 fn enqueue_input(sender: &mpsc::SyncSender<Input>, overflow: &AtomicBool, event: Input) {
-    if let Err(mpsc::TrySendError::Full(event)) = sender.try_send(event) {
+    #[cfg(all(windows, debug_assertions))]
+    let keyboard = matches!(&event, Input::Key { .. } | Input::RdpKey { .. } | Input::UnicodeText(_));
+    let result = sender.try_send(event);
+    #[cfg(all(windows, debug_assertions))]
+    if keyboard {
+        use super::key_trace::{count, Route};
+        count(match &result {
+            Ok(()) => Route::Queued,
+            Err(mpsc::TrySendError::Full(_)) => Route::Full,
+            Err(mpsc::TrySendError::Disconnected(_)) => Route::Closed,
+        });
+    }
+    if let Err(mpsc::TrySendError::Full(event)) = result {
         if !matches!(event, Input::PointerMove { .. }) {
             // Disconnect rather than lose key releases when the network is stalled.
             overflow.store(true, Ordering::Release);
@@ -186,6 +198,8 @@ pub(crate) struct InputHandle {
 #[cfg(target_os = "windows")]
 impl InputHandle {
     pub(crate) fn send(&self, event: Input) {
+        #[cfg(debug_assertions)]
+        super::key_trace::count(super::key_trace::Route::Hook);
         enqueue_input(&self.sender, &self.overflow, event);
     }
 }
@@ -396,6 +410,10 @@ impl Connection {
     }
 
     pub(crate) fn send_input(&self, event: Input) {
+        #[cfg(all(windows, debug_assertions))]
+        if self.input.is_none() && matches!(&event, Input::Key { .. } | Input::UnicodeText(_)) {
+            super::key_trace::count(super::key_trace::Route::Missing);
+        }
         if let Some(input) = &self.input {
             enqueue_input(input, &self.input_overflow, event);
         }

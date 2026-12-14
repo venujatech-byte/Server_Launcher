@@ -67,6 +67,10 @@ impl Encoder {
                     .and_then(super::keymap::keysym)
                     .and_then(scancode)
                     .or_else(|| scancode(keysym));
+                #[cfg(all(windows, debug_assertions))]
+                if scan_code.is_none() {
+                    super::key_trace::count(super::key_trace::Route::NoScan);
+                }
                 if let Some((code, extended)) = scan_code {
                     let mut flags = KeyboardFlags::empty();
                     flags.set(KeyboardFlags::RELEASE, !pressed);

@@ -215,6 +215,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
     let Ok(capture) = global.try_lock() else {
+        #[cfg(debug_assertions)]
+        super::key_trace::count(super::key_trace::Route::Busy);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
     let Some(state) = capture.as_ref().cloned() else {
@@ -222,10 +224,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     };
     drop(capture);
     let Ok(mut state) = state.try_lock() else {
+        #[cfg(debug_assertions)]
+        super::key_trace::count(super::key_trace::Route::Busy);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
     let foreground = GetForegroundWindow();
     if foreground.is_null() || foreground as usize != state.window || IsIconic(foreground) != 0 {
+        #[cfg(debug_assertions)]
+        super::key_trace::count(super::key_trace::Route::Unfocused);
         release_held(&mut state);
         state.needs_modifier_sync = true;
         drop(state);
@@ -316,12 +322,16 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         state.system_keys,
     ) && !state.held.contains_key(&identity)
     {
+        #[cfg(debug_assertions)]
+        super::key_trace::count(super::key_trace::Route::Window);
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     if pressed {
         let Some(mut event) = remote_key(state.protocol, key.vkCode, scan_code, extended, true)
         else {
+            #[cfg(debug_assertions)]
+            super::key_trace::count(super::key_trace::Route::Unmapped);
             if state.system_keys && win {
                 state.swallowed.insert(identity);
                 return 1;

@@ -177,6 +177,14 @@ impl Viewer {
                 let hook_owns_modifiers = self.native_keyboard.is_some();
                 self.capture.set_native_modifiers(hook_owns_modifiers, |event| connection.lock().unwrap().send_input(event));
             }
+            #[cfg(debug_assertions)]
+            super::key_trace::report(ctx, focused, self.capture.keyboard_capture() && !self.view_only,
+                self.windows_system_keys, match &self.native_keyboard {
+                    Some(hook) if hook.is_active() => "ready",
+                    Some(_) => "pending",
+                    None if self.native_keyboard_attempted => "failed",
+                    None => "off",
+                });
             if self.native_keyboard.is_some() {
                 // Poll the hook's shortcut queue without calling egui from the hook callback.
                 ctx.request_repaint_after(std::time::Duration::from_millis(25));

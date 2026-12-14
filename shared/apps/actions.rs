@@ -160,7 +160,9 @@ pub(super) fn stream_command_status_with_run(
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
                 out_run.line(Stream::Stdout, &line);
-                let _ = tx_out.send(AppsEvent::TaskOutput(line));
+                let _ = tx_out.send(AppsEvent::TaskOutput(
+                    out_run.redact_output_for_display(&line),
+                ));
                 ctx_out.request_repaint();
             }
         }
@@ -174,7 +176,10 @@ pub(super) fn stream_command_status_with_run(
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
                 err_run.line(Stream::Stderr, &line);
-                let _ = tx_err.send(AppsEvent::TaskOutput(format!("[stderr] {}", line)));
+                let _ = tx_err.send(AppsEvent::TaskOutput(format!(
+                    "[stderr] {}",
+                    err_run.redact_output_for_display(&line),
+                )));
                 ctx_err.request_repaint();
             }
         }
@@ -274,4 +279,32 @@ pub fn clear_app_data(
         });
     }
     ctx.request_repaint();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn apps_output_events_redact_both_streams_without_hiding_normal_lines() {
+    use std::{io::Write, sync::mpsc};
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(r#"IFS= read -r sample || exit 1
+printf 'stdout: %s\n' "$sample"
+printf 'stderr: %s\n' "$sample" >&2
+printf 'plain line\n'"#).stdin(Stdio::piped());
+    let fixture = "synthetic fixture ' marker";
+    let run = crate::launcher_logs::Run::new(&command, crate::launcher_logs::Source::System, None);
+    run.redact_secret(fixture);
+    let (tx, rx) = mpsc::channel();
+    let status = stream_command_status_with_run(
+        &mut command, &tx, &egui::Context::default(), run, |child| {
+            let mut input = child.stdin.take().unwrap();
+            writeln!(input, "{fixture}").unwrap();
+        },
+    ).unwrap();
+    assert!(status.success());
+    let mut lines: Vec<_> = rx.try_iter().filter_map(|event| match event {
+        AppsEvent::TaskOutput(line) => Some(line),
+        _ => None,
+    }).collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["[stderr] stderr: [REDACTED]", "plain line", "stdout: [REDACTED]"]);
 }

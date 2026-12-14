@@ -206,9 +206,7 @@ fn ssh_read_command(
         command.args(["-o", "ControlMaster=no", "-S", "none"]);
     } else if let Some(socket) = socket {
         command.args([
-            "-o", "ControlMaster=auto", "-o", "ControlPersist=120s",
-            "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
-            "-o", "ForwardX11=no", "-S",
+            "-o", "ControlMaster=auto", "-o", "ControlPersist=120s", "-S",
         ]).arg(socket);
     }
     finish_ssh(command, host, request)
@@ -218,12 +216,19 @@ pub(in crate::docker) fn remote_build_command(engine: &SshEngine, script: &str) 
     sudo::ssh_command(script, &engine.endpoint.access, |request| {
         // Keep a busy builder connected through brief stalls without extending probe deadlines.
         let mut command = crate::remote::ssh_transport_with_keepalives(&engine.host, 5, 8);
-        command.args(["-o", "ControlMaster=no", "-S", "none", "-o", "ClearAllForwardings=yes"]);
+        command.args(["-o", "ControlMaster=no", "-S", "none"]);
         finish_ssh(command, &engine.host, request)
     })
 }
 
 fn finish_ssh(mut command: Command, host: &SshRemoteHost, request: &str) -> Command {
+    command.args([
+        "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
+        "-o", "ForwardX11=no", "-o", "PermitLocalCommand=no",
+    ]);
+    if !host.key_path.trim().is_empty() {
+        command.args(["-o", "IdentitiesOnly=yes"]);
+    }
     command.stdin(std::process::Stdio::null()).args(["-T", "--"]).arg(destination(host)).arg(request);
     #[cfg(windows)]
     crate::commands::hide_console(&mut command);
@@ -291,6 +296,9 @@ fn builds_have_a_private_keepalive_budget_without_changing_probes() {
     for (command, limit) in [(&build, "ServerAliveCountMax=8"), (&probe, "ServerAliveCountMax=2")] {
         let args: Vec<_> = command.get_args().filter_map(|a| a.to_str()).collect();
         assert!(args.contains(&"ServerAliveInterval=15"));
+        for guard in ["ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no"] {
+            assert!(args.contains(&guard));
+        }
         assert_eq!(args.iter().filter(|a| a.starts_with("ServerAliveCountMax=")).count(), 1);
         assert!(args.contains(&limit));
     }

@@ -105,3 +105,14 @@ fn static_output_without_spa_fallback_can_have_named_pages_only() {
         DEFAULT_NODE, false, None).unwrap();
     assert!(!recipe.dockerfile.contains("RUN test -s"));
 }
+
+#[test]
+fn image_commands_reject_common_inline_credentials_without_echoing_them() {
+    for arg in ["--requirepass", "--api-key=fixture", "DB_PASSWORD=fixture",
+        "https://user:fixture@example.invalid", "tool --token fixture"] {
+        let error = startup_json(&["app".into(), arg.into()]).unwrap_err();
+        assert!(!error.contains("fixture"));
+    }
+    assert!(startup_json(&["app".into(), "--password-file".into(), "/run/secrets/db".into()]).is_ok());
+    assert!(startup_json(&["dotnet".into(), "--urls".into(), "http://0.0.0.0:5000".into()]).is_ok());
+}

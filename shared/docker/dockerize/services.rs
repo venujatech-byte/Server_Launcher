@@ -114,7 +114,7 @@ impl Profile {
                     return Err(format!("package.json has no {name} script. Review the startup command."));
                 }
             }
-            let cmd = serde_json::to_string(&args).map_err(|e| e.to_string())?;
+            let cmd = templates::startup_json(&args)?;
             dockerfile.push_str(&format!("CMD {cmd}\n"));
         }
         let mut recipe = templates::finish(dockerfile, port, compose, warning)?;

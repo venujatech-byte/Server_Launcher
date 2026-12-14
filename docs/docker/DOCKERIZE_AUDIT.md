@@ -38,6 +38,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D32. Standalone template checks miss the saved-server path to the upload snapshot | review/tests.rs saved_vite_server_produces_a_filtered_upload_without_editing_the_project | Medium | Exercise local detection, the saved port and mode, Compose mapping, private file filtering and preservation of existing files in one fixture. | Regression passed on Linux |
 | D33. An npm lock can override an unsupported packageManager | backend.rs detect | High | Infer the manager from a lock only when the declaration is absent. | Regression compiled only |
 | D34. Review retains raw npm commands and displays build script contents on hover | backend.rs detect and review/form/setup.rs detected_setup | High | Keep script names and the metadata digest. Inspect SSR flags during parsing only. Project files still need to be free of credentials. | Regression compiled only |
+| D35. Edited startup arguments can embed credentials in CMD | services.rs generate and templates.rs generate | High | Reject common inline secret flags, assignments and URLs with passwords before producing a Dockerfile. Arbitrary secrets cannot be detected reliably. | Regression compiled only |
 
 ## Add Server coverage
 

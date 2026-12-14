@@ -103,7 +103,7 @@ pub(in crate::docker) fn generate(
                         .into(),
                 );
             }
-            let startup = serde_json::to_string(startup).map_err(|error| error.to_string())?;
+            let startup = startup_json(startup)?;
             (
                 format!("FROM node:{node}-bookworm-slim\n{setup}EXPOSE {port}\nCMD {startup}\n"),
                 port,
@@ -111,6 +111,20 @@ pub(in crate::docker) fn generate(
         }
     };
     finish(dockerfile, container_port, compose, warning)
+}
+
+// CMD is visible in image history and can also enter the SSH command line.
+pub(super) fn startup_json(args: &[String]) -> Result<String, String> {
+    static CREDENTIAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let credential = CREDENTIAL.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[\s_-])(?:password|passwd|requirepass|passphrase|token|secret|api[-_]?key)(?:=|\s|$)|://[^/\s@]+:[^/\s@]+@",
+        ).unwrap()
+    });
+    if args.iter().any(|arg| credential.is_match(arg)) {
+        return Err("Remove credentials from the startup command. Supply them securely at runtime.".into());
+    }
+    serde_json::to_string(args).map_err(|error| error.to_string())
 }
 
 pub(super) fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Result<(String, Option<&'static str>), String> {

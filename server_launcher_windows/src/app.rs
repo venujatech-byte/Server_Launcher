@@ -4,6 +4,7 @@ mod listeners;
 mod scripts;
 mod sensors;
 mod server_detail;
+#[path = "../../shared/app/servers.rs"]
 mod servers;
 mod settings;
 #[cfg(debug_assertions)]

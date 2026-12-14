@@ -1,5 +1,6 @@
 use crate::theme::CompactTooltip;
 mod workspace;
+#[path = "../../shared/app/servers.rs"]
 mod servers;
 mod listeners;
 mod server_detail;

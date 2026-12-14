@@ -284,3 +284,20 @@ compare identical workloads. Measure CPU with tracing off, repaints separately.
 | --- | --- | --- |
 | Linux / each screen | Not run → Not run | Not run → Not run |
 | Windows / each screen | Not run → Not run | Not run → Not run |
+
+### Shared presentation: native visual acceptance
+
+Each item below is low-risk duplication, **UNVERIFIED visually**. Source
+comparisons retain comments, byte-exact Rust literals and identifiers,
+ignoring only layout whitespace and optional separator commas unless noted.
+No screenshots or native GUI runs were available. For every affected screen,
+capture baseline and candidate separately on Linux and Windows using the same
+display scale, font set, window dimensions, locale, mock data and scroll
+position. Repeat each theme and accent at 800×500 and 1200×780. Compare
+matched screenshots at 1:1, checking all text, button states, spacing,
+icons, cards, hover/selection/focus and clipping; ignore only moving content.
+Exercise the list/detail, empty, populated, busy, error, context-menu and
+modal states where available. Record OS, theme, state and differences; any
+unexplained pixel change fails. Do not use real secrets in screenshots.
+
+- **F-602**: L/W `src/app/servers.rs:1` duplicate the server list and cards; compile one implementation from `shared/`.

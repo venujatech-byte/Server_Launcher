@@ -322,3 +322,4 @@ YAML structure and actionlint checked; hosted builds and releases not run.
 Use the native acceptance checklist above for each shared screen.
 
 - **F-614**: L/W `src/adb_view.rs:518/553` duplicate the device views and controls; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). Device enrollment and the Windows-only setup worker remain platform-local.
+- **F-615**: L/W `src/app/sensors/processes.rs:4/4` duplicate the process dialogs and actions; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). The Top Apps table remains platform-local.

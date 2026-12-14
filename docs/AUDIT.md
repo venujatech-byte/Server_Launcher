@@ -117,4 +117,4 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-320–321 | Share SSH listener parsing and bounded capture without changing authentication, native callbacks, or UI. | In verification |
 | F-411 | Share equivalent sensor data and counter collectors; preserve data and platform-specific behavior. | In verification |
 | F-412 | Share common Bluetooth backend parsers/commands with no UI changes. | In verification |
-| F-530 | High | Local script sudo askpass | Keep credentials as private data, not executable text, and share the existing setup between editions. | In verification |
+| F-530 | Keep local script sudo askpass credentials as private data rather than executable text, sharing setup across editions. | In verification |

@@ -177,18 +177,7 @@ pub fn is_sshpass_available() -> bool {
     }
 }
 
-pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
-    let host_key = if host.strict_host_key {
-        "StrictHostKeyChecking=yes"
-    } else {
-        "StrictHostKeyChecking=accept-new"
-    };
-    let mut args = vec!["-o", host_key];
-    if !host.use_agent {
-        args.extend(["-o", "IdentityAgent=none"]);
-    }
-    args
-}
+pub(crate) use crate::ssh_credentials::ssh_policy_args;
 
 // OpenSSH's ConnectTimeout covers the handshake, not the remote command.
 pub(crate) fn ssh_probe_output(
@@ -489,23 +478,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     }
 }
 
-fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> bool {
-    if host.credential_ref.is_none() {
-        return false;
-    }
-    let Ok(executable) = std::env::current_exe() else {
-        return false;
-    };
-    command
-        .args(["-o", "NumberOfPasswordPrompts=1"])
-        .env("SSH_ASKPASS", executable)
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env("DISPLAY", "server-launcher-askpass")
-        .env("SERVER_LAUNCHER_ASKPASS_CONFIG", crate::config::ConfigFile::default_path())
-        .env("SERVER_LAUNCHER_ASKPASS_HOST", &host.id)
-        .env("SERVER_LAUNCHER_ASKPASS_BINDING", crate::ssh_credentials::binding(host));
-    true
-}
+use crate::ssh_credentials::configure_saved_ssh_askpass;
 
 /// Prepare a Command that executes a shell command on the remote host over SSH
 pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {

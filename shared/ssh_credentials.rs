@@ -1,3 +1,4 @@
+use crate::config::{ConfigFile, SshRemoteHost};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -22,6 +23,86 @@ pub(crate) fn binding(host: &crate::config::SshRemoteHost) -> String {
     format!("{:x}", digest.finalize())
 }
 use std::process::{Command, Stdio};
+
+pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
+    let host_key = if host.strict_host_key {
+        "StrictHostKeyChecking=yes"
+    } else {
+        "StrictHostKeyChecking=accept-new"
+    };
+    let mut args = vec!["-o", host_key];
+    if !host.use_agent {
+        args.extend(["-o", "IdentityAgent=none"]);
+    }
+    args
+}
+
+pub(crate) fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> bool {
+    if host.credential_ref.is_none() {
+        return false;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    command
+        .args(["-o", "NumberOfPasswordPrompts=1"])
+        .env("SSH_ASKPASS", executable)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("DISPLAY", "server-launcher-askpass")
+        .env("SERVER_LAUNCHER_ASKPASS_CONFIG", ConfigFile::default_path())
+        .env("SERVER_LAUNCHER_ASKPASS_HOST", &host.id)
+        .env("SERVER_LAUNCHER_ASKPASS_BINDING", binding(host));
+    true
+}
+
+pub(crate) fn write_ssh_askpass_secret(entered: Option<String>) -> Result<(), String> {
+    use std::path::PathBuf;
+    use zeroize::Zeroizing;
+
+    let password = if let Some(password) = entered {
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
+            return Err("OpenSSH requested a credential other than the entered password.".into());
+        }
+        Zeroizing::new(password)
+    } else {
+        let path = std::env::var_os("SERVER_LAUNCHER_ASKPASS_CONFIG")
+            .map(PathBuf::from)
+            .ok_or_else(|| "Credential helper configuration is missing.".to_owned())?;
+        let id = std::env::var("SERVER_LAUNCHER_ASKPASS_HOST")
+            .map_err(|_| "Credential helper host is missing.")?;
+        let mut config = ConfigFile::load_from_file(&path);
+        let host = config
+            .ssh_hosts
+            .iter_mut()
+            .find(|host| host.id == id)
+            .ok_or_else(|| "Saved SSH host was not found.".to_owned())?;
+        let binding = binding(host);
+        if let Ok(expected) = std::env::var("SERVER_LAUNCHER_ASKPASS_BINDING") {
+            if expected != binding {
+                return Err("The saved SSH host has changed.".into());
+            }
+            let prompt = std::env::args().nth(1).unwrap_or_default();
+            if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
+                return Err("OpenSSH requested a credential other than the saved password.".into());
+            }
+        }
+        if let Some(reference) = host.credential_ref.as_deref() {
+            Zeroizing::new(load(reference, &binding)?)
+        } else {
+            Zeroizing::new(std::mem::take(&mut host.password))
+        }
+    };
+    if password.is_empty() || password.contains(['\n', '\r', '\0']) {
+        return Err("Saved SSH password is unavailable or invalid for askpass.".into());
+    }
+    let mut output = std::io::stdout().lock();
+    output
+        .write_all(password.as_bytes())
+        .and_then(|()| output.write_all(b"\n"))
+        .and_then(|()| output.flush())
+        .map_err(|_| "Could not return the saved SSH password to OpenSSH.".to_owned())
+}
 
 fn run(mut command: Command, input: Option<&str>) -> Result<String, String> {
     command

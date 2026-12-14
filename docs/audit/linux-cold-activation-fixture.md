@@ -334,3 +334,33 @@ the acknowledged primary write and confirmed automatic copy. This mechanism
 coordinates cooperative local descriptor holders, not older binaries or
 noncooperating same-UID edits or filesystem races. Production startup remains
 unwired.
+
+
+### F-921: App Lock coordinator in a separate opt-in Security lab
+
+The existing disposable Linux debug executable also accepts the sole flag
+`--protected-app-lock-lab`, not a profile path, data, account, or another
+flag. As for the startup and restore labs, use only an isolated disposable
+display and real-user-free environment. The fixture opens only a freshly
+generated encrypted private profile and runs fixed local helpers: two
+owned pipe children and a hostless transfer capture. It does not construct
+a LauncherApp or start saved commands, SSH, a network connection or a
+service.
+
+**Lock now** closes work admission, fences all three receipt registries and
+requests shutdown by releasing only the owned stdin endpoints and setting
+the transfer cancellation flag. The viewport polls the registries without
+blocking against one four-second deadline. Actual OS exit, reader
+retirement and capture/worker receipts—not hidden widgets, dropped rows or
+a cancellation flag—authorize dropping the sole settings/key/lease before
+displaying **Locked**. A missing, late or ambiguous receipt leaves the
+session inaccessible in **Lock not confirmed**; it cannot resume work or
+unlock. Exiting is not presented as a verified lock.
+
+Unlock performs a new password check and descriptor admission in a
+background thread against the originally selected root. Wrong factors and
+an independent lease leave the state locked and work unavailable. This
+slice does not enable the normal Security screen. Arbitrary script
+descendants, SSH browsing and sessions, applications/services, Docker,
+viewers, port/discovery workers, native Windows, and the normal runtime
+close/reopen paths have not been certified.

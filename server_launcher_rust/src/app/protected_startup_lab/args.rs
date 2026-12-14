@@ -4,6 +4,7 @@ use std::ffi::OsString;
 pub(super) enum Mode {
     Startup,
     Restore,
+    Lock,
 }
 
 pub(super) fn mode(mut args: impl Iterator<Item = OsString>, askpass: bool) -> Option<Mode> {
@@ -14,13 +15,14 @@ pub(super) fn mode(mut args: impl Iterator<Item = OsString>, askpass: bool) -> O
     match flag.to_str()? {
         "--protected-startup-lab" => Some(Mode::Startup),
         "--protected-startup-restore-lab" => Some(Mode::Restore),
+        "--protected-app-lock-lab" => Some(Mode::Lock),
         _ => None,
     }
 }
 
 #[cfg(test)]
 #[test]
-fn only_the_original_or_restore_lab_sole_flag_can_start_a_fixture() {
+fn only_each_exact_lab_sole_flag_can_start_a_fixture() {
     let mode = |args: &[&str], askpass| mode(args.iter().map(OsString::from), askpass);
     assert_eq!(
         mode(&["--protected-startup-lab"], false),
@@ -30,7 +32,12 @@ fn only_the_original_or_restore_lab_sole_flag_can_start_a_fixture() {
         mode(&["--protected-startup-restore-lab"], false),
         Some(Mode::Restore)
     );
-    for flag in ["--protected-startup-lab", "--protected-startup-restore-lab"] {
+    assert_eq!(mode(&["--protected-app-lock-lab"], false), Some(Mode::Lock));
+    for flag in [
+        "--protected-startup-lab",
+        "--protected-startup-restore-lab",
+        "--protected-app-lock-lab",
+    ] {
         assert_eq!(mode(&[flag], true), None);
         for extra in [
             flag,

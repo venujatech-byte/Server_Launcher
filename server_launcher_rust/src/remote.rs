@@ -22,7 +22,7 @@ pub(crate) use crate::ssh_credentials::ssh_policy_args;
 
 #[path = "../../shared/remote/ssh_transfer_drain.rs"]
 mod ssh_transfer_drain;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(target_os = "linux", any(test, all(feature = "protected-startup-lab", debug_assertions))))]
 pub(crate) use ssh_transfer_drain::TransferDrain;
 pub(crate) use ssh_transfer_drain::{TransferCapture, FILE_TRANSFERS};
 

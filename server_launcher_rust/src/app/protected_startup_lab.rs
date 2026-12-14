@@ -25,6 +25,7 @@ const FACTOR: &str = "disposable native synthetic settings only";
 const FIXTURE: &[u8] =
     br#"{"servers":[],"ssh_hosts":[],"theme":"dark","journal_refresh_interval":17}"#;
 mod args;
+mod lock;
 mod restore;
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -33,11 +34,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some(),
     )
     .ok_or_else(|| io::Error::other(
-        "Lab accepts one exact startup or restore lab flag, not helper or other arguments.",
+        "Lab accepts one exact startup, restore or lock lab flag, not helper or other arguments.",
     ))?;
     launcher_core::disable_process_dumps()?;
-    if mode == args::Mode::Restore {
-        return restore::run();
+    match mode {
+        args::Mode::Lock => return lock::run(),
+        args::Mode::Restore => return restore::run(),
+        args::Mode::Startup => {}
     }
     let home = tempfile::Builder::new()
         .prefix("server-launcher-native-lab.")

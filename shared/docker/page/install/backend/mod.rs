@@ -42,6 +42,7 @@ pub(super) struct Facts {
     engine_installed: bool,
     engine_binary: bool,
     engine_running: bool,
+    engine_conflict: bool,
     privilege: Option<Privilege>,
     archive_tools: bool,
 }
@@ -81,6 +82,9 @@ pub(super) struct Plan {
 impl Plan {
     pub(super) fn build(facts: &Facts, mode: Mode, remote: bool) -> Result<Self, &'static str> {
         if mode == Mode::Engine {
+            if facts.engine_conflict {
+                return Err("Review the existing Docker service or socket before installing Docker Engine.");
+            }
             return engine::plan(facts, remote);
         }
         if facts.installed {

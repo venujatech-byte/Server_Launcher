@@ -17,14 +17,30 @@ for manager in apt-get dnf apk; do
 done
 if command -v docker >/dev/null 2>&1; then printf 'docker=yes\n'; else printf 'docker=no\n'; fi
 if command -v dockerd >/dev/null 2>&1; then printf 'engine_binary=yes\n'; fi
+state=absent
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     printf 'init=systemd\n'
-    if [ "$(systemctl show docker.service -p LoadState --value 2>/dev/null)" = loaded ]; then printf 'engine_installed=yes\n'; fi
+    case "$(systemctl show docker.service -p LoadState --value 2>/dev/null)" in
+        loaded) state=installed ;;
+        not-found) ;;
+        *) state=unknown ;;
+    esac
+    case "$(systemctl show docker.socket -p LoadState --value 2>/dev/null)" in
+        loaded|not-found) ;;
+        *) state=unknown ;;
+    esac
     if systemctl is-active --quiet docker.service 2>/dev/null; then printf 'engine_running=yes\n'; fi
 elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
     printf 'init=openrc\n'
-    if [ -x /etc/init.d/docker ]; then printf 'engine_installed=yes\n'; fi
+    if [ -x /etc/init.d/docker ]; then state=installed; fi
     if rc-service docker status >/dev/null 2>&1; then printf 'engine_running=yes\n'; fi
+fi
+if [ "$state" = installed ]; then printf 'engine_installed=yes\n'; fi
+if [ "$state" = unknown ] || { [ "$state" = absent ] && [ -S /var/run/docker.sock ]; } ||
+    [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ] ||
+    [ -S "$HOME/.docker/desktop/docker.sock" ] || [ -S "$HOME/.docker/run/docker.sock" ] ||
+    [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/docker.service" ]; then
+    printf 'engine_conflict=yes\n'
 fi
 if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 &&
     command -v sha256sum >/dev/null 2>&1 && command -v install >/dev/null 2>&1 &&
@@ -106,6 +122,7 @@ impl Facts {
             engine_installed: get("engine_installed") == "yes",
             engine_binary: get("engine_binary") == "yes",
             engine_running: get("engine_running") == "yes",
+            engine_conflict: get("engine_conflict") == "yes",
             archive_tools: get("archive_tools") == "yes",
         })
     }
@@ -182,4 +199,11 @@ fn installation_scan_is_bound_to_the_profile_and_probe_platform() {
     let args: Vec<_> = command.get_args().collect();
     assert!(args.iter().any(|s| *s == "StrictHostKeyChecking=yes"));
     assert!(args.windows(2).any(|p| p[0] == "-S" && p[1] == "none"));
+}
+
+#[test]
+fn existing_socket_or_unavailable_service_blocks_engine_changes_only() {
+    let facts = Facts::parse(b"platform=linux\nid=debian\nversion=13\narch=x86_64\nmanager=apt-get\ninit=systemd\nprivilege=sudo\ndocker=no\nengine_conflict=yes\n").unwrap();
+    assert!(Plan::build(&facts, Mode::Engine, true).is_err());
+    assert!(Plan::build(&facts, Mode::Cli, true).is_ok());
 }

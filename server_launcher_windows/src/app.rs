@@ -6,6 +6,9 @@ mod sensors;
 mod server_detail;
 mod servers;
 mod settings;
+#[cfg(debug_assertions)]
+#[path = "../../shared/frame_trace.rs"]
+mod frame_trace;
 mod ssh;
 mod systemd;
 mod workspace;
@@ -3177,6 +3180,8 @@ fn read_proc_cmd_and_cwd(pid: u32) -> (Option<String>, Option<String>) {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        #[cfg(debug_assertions)]
+        frame_trace::sample(self, ctx);
         let mut downloads_changed = self.apps_manager.poll_events(ctx);
         for state in self.remote_apps_managers.values_mut() {
             downloads_changed |= state.poll_events(ctx);

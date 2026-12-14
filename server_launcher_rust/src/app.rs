@@ -7,6 +7,9 @@ mod scripts;
 mod commands;
 mod systemd;
 mod settings;
+#[cfg(debug_assertions)]
+#[path = "../../shared/frame_trace.rs"]
+mod frame_trace;
 mod ssh;
 pub(crate) use ssh::{DesktopDirectoryPicker, DesktopTransfer};
 mod sensors;
@@ -2901,6 +2904,8 @@ impl eframe::App for LauncherApp {
 
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        #[cfg(debug_assertions)]
+        frame_trace::sample(self, ctx);
         #[cfg(target_os = "linux")]
         crate::window_chrome::round_corners(ctx);
         let mut downloads_changed = self.apps_manager.poll_events(ctx);

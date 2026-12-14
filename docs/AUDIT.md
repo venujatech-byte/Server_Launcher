@@ -254,3 +254,33 @@ Both desktop binaries read theme state before construction, and construction rec
 - Locked `cargo check -p server_launcher_windows --all-targets --target x86_64-pc-windows-gnu`: passed with warnings. Windows package Clippy also exited successfully with pre-existing warnings (197 in the binary, 202 in the test check, counting repeated warnings).
 - Cross-checking the entire workspace as Windows exposed an existing Linux-edition compile error: five shared Docker call sites reference `crate::commands::hide_console`, which is only defined in the Windows edition. This is distinct from the scoped Windows edition check.
 - No application binaries, Cargo tests, or live sessions were run. Linux Clippy is being collected separately.
+
+### F-600 · Phase 0: platform inventory and idle baseline (low)
+
+At `2612fe67`, neither launcher update loop (Linux `src/app.rs:2903`,
+Windows `src/app.rs:3179`) records idle frames. **UNVERIFIED**: add an optional
+debug counter only, without scheduling work. No runtime gain is claimed.
+
+#### Reproducible native baseline
+
+Using an existing debug executable, set `SL_FRAME_TRACE=1` at launch and
+redirect stderr (on Windows use `Start-Process` with `-RedirectStandardError`).
+Keep only `[sl-frame]` lines when sharing. egui 0.29 has no `frame_nr()`;
+count the first pass of each main-window update, ignoring layout retries.
+A sample spans at least one second of a stable tab/minimized state. `None`
+means the OS did not report minimization, not necessarily visible. There is
+no timer: no updates means no sample, not a measured zero. Detached viewers
+and Tauri are separate processes; record them separately.
+
+Repeat for each available main tab and Settings section, without input or
+jobs. Note OS, commit, profile, resolution, scale, selected view, active
+services and poll intervals. After 10 s settling, sample 60 s visible and
+60 s minimized, three runs each. Use `pidstat -u -p <pid> 1 60` on Linux;
+on Windows use the process-specific Performance Monitor % Processor Time
+counter (confirm PID). Report median run means as percent of one core and
+compare identical workloads. Measure CPU with tracing off, repaints separately.
+
+| OS / screen | Visible CPU / frames per s, BEFORE → AFTER | Minimized CPU / frames per s, BEFORE → AFTER |
+| --- | --- | --- |
+| Linux / each screen | Not run → Not run | Not run → Not run |
+| Windows / each screen | Not run → Not run | Not run → Not run |

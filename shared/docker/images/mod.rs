@@ -99,9 +99,13 @@ impl Images {
             let focus = if stale { None } else { self.focus.take() };
             if let Some((id, tag)) = focus {
                 let mut matching = inventory.images.iter().filter(|image| image.id == id);
+                let requested = registry::Destination::parse(&tag);
                 let preferred = matching
                     .clone()
-                    .find(|image| format!("{}:{}", image.repository, image.tag) == tag)
+                    .find(|image| {
+                        let reference = format!("{}:{}", image.repository, image.tag);
+                        requested.is_some() && registry::Destination::parse(&reference) == requested
+                    })
                     .or_else(|| matching.next());
                 self.select(
                     preferred.map(|image| {

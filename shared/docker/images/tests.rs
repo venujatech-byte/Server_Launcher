@@ -149,3 +149,12 @@ fn dockerize_focus_discards_inventory_started_before_the_build() {
     assert!(images.pending.is_none() && images.selected.is_none() && images.inspect.is_none());
     assert_eq!(images.focus, Some(("new".into(), "app:dev".into())));
 }
+
+#[test]
+fn dockerize_focus_prefers_the_requested_tag_among_shared_image_ids() {
+    use super::registry::Destination;
+    let requested = Destination::parse("demo").unwrap();
+    assert!(Destination::parse("docker.io/library/demo:latest").unwrap() == requested);
+    assert!(Destination::parse("demo:old").unwrap() != requested);
+    assert!(Destination::parse("registry.example:5000/demo:latest").unwrap() != requested);
+}

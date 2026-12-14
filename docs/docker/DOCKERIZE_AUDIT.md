@@ -36,12 +36,13 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D30. An ignored or ungenerated Node entry file fails only at startup | services.rs Profile::generate | High | Check the selected root script after copying files and running install hooks. | Local npm fixture rejected ignored index.js and accepted included index.js using the extracted guard. Rust regression passed on Linux |
 | D31. Missing SPA index can expose the Nginx welcome page | templates.rs generate | High | Require a nonempty index.html in the reviewed SPA output before the Nginx stage. | Extracted check rejected missing and empty files and accepted nonempty output in a disposable Node builder. Rust regression passed on Linux |
 | D32. Standalone template checks miss the saved-server path to the upload snapshot | review/tests.rs saved_vite_server_produces_a_filtered_upload_without_editing_the_project | Medium | Exercise local detection, the saved port and mode, Compose mapping, private file filtering and preservation of existing files in one fixture. | Regression passed on Linux |
-| D33. An npm lock can override an unsupported packageManager | backend.rs detect | High | Infer the manager from a lock only when the declaration is absent. | Regression compiled only |
-| D34. Review retains raw npm commands and displays build script contents on hover | backend.rs detect and review/form/setup.rs detected_setup | High | Keep script names and the metadata digest. Inspect SSR flags during parsing only. Project files still need to be free of credentials. | Regression compiled only |
-| D35. Edited startup arguments can embed credentials in CMD | services.rs generate and templates.rs generate | High | Reject common inline secret flags, assignments and URLs with passwords before producing a Dockerfile. Arbitrary secrets cannot be detected reliably. | Regression compiled only |
-| D36. Script names and secret file paths can trigger credential rejection | templates.rs startup_json | Medium | Check flags, assignments, command strings and URLs while allowing plain script names and paths. | Regression compiled only |
-| D37. Image inspection errors after Buildx success disable rechecking | builds/runner.rs verify_image and jobs/worker.rs Pending::run | High | Keep the dispatched result Unknown when inspection is unavailable. Retain failure for a confirmed ID mismatch. | Regression compiled only |
-| D38. Older image inventory can consume the built image selection | images/mod.rs Images::focus | Medium | Cancel pending inventory and clear old details before resolving the built image on a fresh read. | Regression compiled only |
+| D33. An npm lock can override an unsupported packageManager | backend.rs detect | High | Infer the manager from a lock only when the declaration is absent. | Regression passed on Linux |
+| D34. Review retains raw npm commands and displays build script contents on hover | backend.rs detect and review/form/setup.rs detected_setup | High | Keep script names and the metadata digest. Inspect SSR flags during parsing only. Project files still need to be free of credentials. | Regression passed on Linux |
+| D35. Edited startup arguments can embed credentials in CMD | services.rs generate and templates.rs generate | High | Reject common inline secret flags, assignments and URLs with passwords before producing a Dockerfile. Arbitrary secrets cannot be detected reliably. | Regression passed on Linux |
+| D36. Script names and secret file paths can trigger credential rejection | templates.rs startup_json | Medium | Check flags, assignments, command strings and URLs while allowing plain script names and paths. | Regression passed on Linux |
+| D37. Image inspection errors after Buildx success disable rechecking | builds/runner.rs verify_image and jobs/worker.rs Pending::run | High | Keep the dispatched result Unknown when inspection is unavailable. Retain failure for a confirmed ID mismatch. | Regression passed on Linux |
+| D38. Older image inventory can consume the built image selection | images/mod.rs Images::focus | Medium | Cancel pending inventory and clear old details before resolving the built image on a fresh read. | Regression passed on Linux |
+| D39. View Image can focus the wrong tag for an implicit latest or Docker Hub shorthand | images/mod.rs Images::render | Medium | Compare normalized registry, repository and tag among rows with the verified image ID. | Regression passed on Linux |
 
 ## Add Server coverage
 
@@ -71,7 +72,7 @@ Both editions use the same menu. The 25 application presets and 15 packaged serv
 
 Local Linux checks on 2026-12-14 used disposable projects, Buildx, the Node 24 development Dockerfile strings extracted from templates.rs and manually prepared tar contexts. The launcher UI was not run.
 
-The approved Linux run of `cargo test --locked --offline docker::dockerize::` passed 41 tests with 773 filtered out. It covered recipe generation or stack routing for all 42 menu entries, local snapshot filtering and simulated SSH file operations. The run covers changes through D32.
+The approved Linux run of `cargo test --locked --offline docker::dockerize::` passed 41 tests with 773 filtered out. It covered recipe generation or stack routing for all 42 menu entries, local snapshot filtering and simulated SSH file operations. The run covers changes through D32. A later filtered Linux run through D39 passed 49 tests, including image selection, build progress and job diagnostics. No live SSH session was used.
 
 | Sample | Observed result |
 | --- | --- |

@@ -13,6 +13,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[derive(PartialEq, Eq)]
 pub struct Destination<'a> {
     pub registry: &'a str,
     pub repository: Cow<'a, str>,

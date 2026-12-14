@@ -10,8 +10,10 @@ use std::{
 
 /// Advisory Linux lease on an existing private profile directory object.
 ///
-/// Only coordinates cooperating holders of that directory inode. The caller
-/// must supply a trusted, already-open directory; this API does not resolve a
+/// Only coordinates cooperating holders of that directory inode. Use on a
+/// trusted local filesystem with exclusive advisory directory locks; remote
+/// and distributed filesystems are not covered. The caller must supply a
+/// trusted, already-open directory; this API does not resolve a
 /// profile pathname or make an unlocked pathname safe. It neither creates
 /// storage nor authenticates, reads or modifies vault contents.
 pub struct ProfileLease {
@@ -29,6 +31,8 @@ impl ProfileLease {
     /// Acquire without waiting. The supplied directory must have mode 0700
     /// and already contain the complete private vault layout. No lock file
     /// is created: the held descriptor locks the directory inode itself.
+    /// CLOEXEC prevents inheritance across exec, not a temporary hold by a
+    /// just-forked process before it execs; contention always fails closed.
     pub fn try_acquire(directory: &File) -> io::Result<Self> {
         let original = private_directory(directory)?;
         // Reopen rather than clone: contenders must not share the caller's
@@ -145,3 +149,7 @@ fn unsafe_layout() -> io::Error {
         "Private profile layout is unavailable or has changed.",
     )
 }
+
+#[cfg(test)]
+#[path = "profile_lease_api_fixture.rs"]
+mod tests;

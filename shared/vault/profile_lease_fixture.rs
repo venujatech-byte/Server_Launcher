@@ -5,7 +5,7 @@ use std::{
     env,
     fs::{self, File, OpenOptions, TryLockError},
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     process::{self, Child, Command, ExitStatus, Stdio},
     thread,
@@ -107,9 +107,18 @@ fn fixture_helper() {
         ProfileStorage::Present
     );
     match role.to_str().unwrap() {
-        "owner" => {
-            let lease = lease_file(dir);
-            lease.try_lock().unwrap();
+        "owner" | "directory-owner" => {
+            let (_named, _directory) = if role == "owner" {
+                let lease = lease_file(dir);
+                lease.try_lock().unwrap();
+                (Some(lease), None)
+            } else {
+                let directory = File::open(dir).unwrap();
+                (
+                    None,
+                    Some(super::ProfileLease::try_acquire(&directory).unwrap()),
+                )
+            };
             let _detached = helper(dir, "detached").spawn().unwrap();
             mark(dir, "owner-holding");
             wait_for_mark(dir, "exit-owner");
@@ -181,4 +190,40 @@ fn exclusive_profile_lease_releases_at_os_exit_while_detached_child_survives() {
         b"layout fixture; not encrypted"
     );
     drop(successor);
+}
+
+#[test]
+fn directory_lease_is_not_inherited_by_the_detached_exec_helper() {
+    let fixture = tempfile::Builder::new()
+        .prefix("sl-profile-lease-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let dir = fixture.path().canonicalize().unwrap();
+    let vault = dir.join(".launcher-vault");
+    fs::DirBuilder::new().mode(0o700).create(&vault).unwrap();
+    private_file(&vault.join("active.v1"), b"");
+    private_file(
+        &vault.join("settings.slvault"),
+        b"layout fixture; not encrypted",
+    );
+    let directory = File::open(&dir).unwrap();
+
+    let mut owner = Owner(helper(&dir, "directory-owner").spawn().unwrap());
+    wait_for_mark(&dir, "owner-holding");
+    wait_for_mark(&dir, "detached-ready");
+    assert!(owner.0.try_wait().unwrap().is_none());
+    assert!(
+        matches!(super::ProfileLease::try_acquire(&directory), Err(ref error)
+        if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+
+    mark(&dir, "exit-owner");
+    assert!(owner.wait().success());
+    let successor = super::ProfileLease::try_acquire(&directory).unwrap();
+    mark(&dir, "lease-reacquired");
+    wait_for_mark(&dir, "detached-still-alive");
+    successor.recheck(&directory).unwrap();
+    assert!(!dir.join(LEASE).exists());
+    assert_eq!(fs::read_dir(&vault).unwrap().count(), 2);
 }

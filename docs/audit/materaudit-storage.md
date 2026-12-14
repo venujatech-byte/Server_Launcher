@@ -29,3 +29,7 @@ Locations refer to `2612fe67`. All inputs used for validation are synthetic. Nei
 ## Forward-compatible settings
 
 - F-205 · Medium · `shared/config.rs:19,213,285`. The typed snapshot silently dropped unknown keys, including Windows-only remote desktop preferences when re-saved on Linux. Carry opaque fields on the config root, typed server records and global desktop settings. Keep per-record extras attached through edit; new records and deletions do not recover stale data from disk. Debug formatting hides values. Legacy readable export excludes these opaque fields; encrypted export includes them. Legacy imports do not merge foreign root extensions. Not a guarantee for nested credential-bearing profiles, scripts, actions, commands, device records or other object types; those require a separate version and sensitivity policy. Status: Linux and Windows GNU checks passed; synthetic deletion and round-trip case compiled, not run.
+
+## Shared legacy dialog results
+
+- F-206 · Low · `shared/app_storage.rs:81–262` after F-205. Four dialogs repeated serialization, filename handling and result/status construction. Keep their titles, filters, output order, host selection fallback and completion/error messages while sharing common paths. Status: Linux and Windows GNU all-targets checks passed. No native dialog runs.

@@ -78,186 +78,83 @@ impl LauncherApp {
         }
     }
 
+    fn document_status(result: Result<String, String>) -> (String, bool, Instant) {
+        match result {
+            Ok(message) => (message, false, Instant::now()),
+            Err(message) => (message, true, Instant::now()),
+        }
+    }
+
+    fn export_json(path: &Path, data: &impl serde::Serialize, fallback: &str) -> Result<String, String> {
+        let text = serde_json::to_string_pretty(data).map_err(|e| format!("Serialization error: {e}"))?;
+        std::fs::write(path, text).map_err(|e| format!("Export error: {e}"))?;
+        Ok(path.file_name().map_or_else(|| fallback.to_owned(), |n| n.to_string_lossy().into_owned()))
+    }
+
     pub fn import_servers_from_file_dialog(&mut self) {
-        let file_opt = rfd::FileDialog::new()
+        let Some(path) = rfd::FileDialog::new()
             .set_title("Import servers.json Configuration")
             .add_filter("JSON Configuration (*.json)", &["json"])
-            .pick_file();
-
-        if let Some(path) = file_opt {
-            match std::fs::read_to_string(&path) {
-                Ok(content) => {
-                    match self.import_from_json_str(&content) {
-                        Ok((imported_count, updated_count)) => {
-                            if !self.try_persist_config() {
-                                return;
-                            }
-                            self.import_status_msg = Some((
-                                format!("{} Imported {} new, {} updated server(s)", crate::lucide::CHECK, imported_count, updated_count),
-                                false,
-                                Instant::now(),
-                            ));
-                        }
-                        Err(err) => {
-                            self.import_status_msg = Some((
-                                format!("Import failed: {}", err),
-                                true,
-                                Instant::now(),
-                            ));
-                        }
-                    }
-                }
-                Err(err) => {
-                    self.import_status_msg = Some((
-                        format!("Failed to read file: {}", err),
-                        true,
-                        Instant::now(),
-                    ));
-                }
-            }
-        }
+            .pick_file() else { return; };
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read file: {e}"))
+            .and_then(|s| self.import_from_json_str(&s).map_err(|e| format!("Import failed: {e}")));
+        if result.is_ok() && !self.try_persist_config() { return; }
+        self.import_status_msg = Some(Self::document_status(result.map(|(new, changed)|
+            format!("{} Imported {new} new, {changed} updated server(s)", crate::lucide::CHECK)
+        )));
     }
 
     pub fn export_servers_to_file_dialog(&mut self) {
-        let file_opt = rfd::FileDialog::new()
+        let Some(path) = rfd::FileDialog::new()
             .set_title("Export Full Backup (servers.json)")
             .set_file_name("server_launcher_backup.json")
             .add_filter("JSON Configuration (*.json)", &["json"])
-            .save_file();
-
-        if let Some(path) = file_opt {
-            self.persist_config();
-            let mut ssh_hosts = self.ssh_hosts.clone();
-            for h in &mut ssh_hosts {
-                h.password.clear();
-            }
-            let mut cfg = self.build_config_snapshot(ssh_hosts);
-            // Legacy readable export cannot classify opaque extension data safely.
-            cfg.extra = Default::default();
-            cfg.remote_desktop.extra = Default::default();
-            for server in &mut cfg.servers { server.extra = Default::default(); }
-            match serde_json::to_string_pretty(&cfg) {
-                Ok(json_str) => {
-                    match std::fs::write(&path, json_str) {
-                        Ok(_) => {
-                            let fname = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "backup.json".to_string());
-                            self.import_status_msg = Some((
-                                format!(
-                                    "{} Exported full backup ({} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands) to {}",
-                                    crate::lucide::CHECK,
-                                    cfg.servers.len(),
-                                    cfg.ssh_hosts.len(),
-                                    cfg.adb_devices.len(),
-                                    cfg.scripts.len(),
-                                    cfg.saved_commands.len(),
-                                    fname
-                                ),
-                                false,
-                                Instant::now(),
-                            ));
-                        }
-                        Err(e) => {
-                            self.import_status_msg = Some((
-                                format!("Export error: {}", e),
-                                true,
-                                Instant::now(),
-                            ));
-                        }
-                    }
-                }
-                Err(e) => {
-                    self.import_status_msg = Some((
-                        format!("Serialization error: {}", e),
-                        true,
-                        Instant::now(),
-                    ));
-                }
-            }
-        }
+            .save_file() else { return; };
+        self.persist_config();
+        let mut cfg = self.build_config_snapshot(self.ssh_hosts.clone());
+        for host in &mut cfg.ssh_hosts { host.password.clear(); }
+        // Legacy readable export cannot classify opaque extension data safely.
+        cfg.extra = Default::default();
+        cfg.remote_desktop.extra = Default::default();
+        for server in &mut cfg.servers { server.extra = Default::default(); }
+        let result = Self::export_json(&path, &cfg, "backup.json").map(|name| format!(
+            "{} Exported full backup ({} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands) to {}",
+            crate::lucide::CHECK, cfg.servers.len(), cfg.ssh_hosts.len(), cfg.adb_devices.len(),
+            cfg.scripts.len(), cfg.saved_commands.len(), name
+        ));
+        self.import_status_msg = Some(Self::document_status(result));
     }
 
     pub fn export_commands_to_file_dialog(&mut self, host_id: Option<&str>) {
-        let file_opt = rfd::FileDialog::new()
+        let Some(path) = rfd::FileDialog::new()
             .set_title("Export Saved Commands")
             .set_file_name("saved_commands.json")
             .add_filter("JSON Files (*.json)", &["json"])
-            .save_file();
-
-        if let Some(path) = file_opt {
-            let to_export: Vec<SavedCommand> = if let Some(hid) = host_id {
-                let filtered: Vec<_> = self.saved_commands.iter().filter(|c| c.host_id.as_deref() == Some(hid)).cloned().collect();
-                if filtered.is_empty() { self.saved_commands.clone() } else { filtered }
-            } else {
-                let filtered: Vec<_> = self.saved_commands.iter().filter(|c| c.host_id.is_none()).cloned().collect();
-                if filtered.is_empty() { self.saved_commands.clone() } else { filtered }
-            };
-
-            match serde_json::to_string_pretty(&to_export) {
-                Ok(json_str) => match std::fs::write(&path, json_str) {
-                    Ok(_) => {
-                        let fname = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "saved_commands.json".to_string());
-                        self.saved_command_status_msg = Some((
-                            format!("{} Exported {} command(s) to {}", crate::lucide::CHECK, to_export.len(), fname),
-                            false,
-                            Instant::now(),
-                        ));
-                    }
-                    Err(e) => {
-                        self.saved_command_status_msg = Some((
-                            format!("Export error: {}", e),
-                            true,
-                            Instant::now(),
-                        ));
-                    }
-                },
-                Err(e) => {
-                    self.saved_command_status_msg = Some((
-                        format!("Serialization error: {}", e),
-                        true,
-                        Instant::now(),
-                    ));
-                }
-            }
-        }
+            .save_file() else { return; };
+        let mut selected: Vec<_> = self.saved_commands.iter()
+            .filter(|c| c.host_id.as_deref() == host_id).collect();
+        if selected.is_empty() { selected.extend(&self.saved_commands); }
+        let result = Self::export_json(&path, &selected, "saved_commands.json")
+            .map(|name| format!("{} Exported {} command(s) to {name}", crate::lucide::CHECK, selected.len()));
+        self.saved_command_status_msg = Some(Self::document_status(result));
     }
 
     pub fn import_commands_from_file_dialog(&mut self, host_id: Option<&str>) {
-        let file_opt = rfd::FileDialog::new()
+        let Some(path) = rfd::FileDialog::new()
             .set_title("Import Saved Commands")
             .add_filter("JSON Files (*.json)", &["json"])
-            .pick_file();
-
-        if let Some(path) = file_opt {
-            match std::fs::read_to_string(&path) {
-                Ok(content) => match self.import_commands_from_json_str(&content, host_id) {
-                    Ok((imported, updated)) => {
-                        if !self.try_persist_config() {
-                            self.saved_command_status_msg = self.import_status_msg.clone();
-                            return;
-                        }
-                        self.saved_command_status_msg = Some((
-                            format!("{} Imported {} new, {} updated command(s)", crate::lucide::CHECK, imported, updated),
-                            false,
-                            Instant::now(),
-                        ));
-                    }
-                    Err(err) => {
-                        self.saved_command_status_msg = Some((
-                            format!("Import error: {}", err),
-                            true,
-                            Instant::now(),
-                        ));
-                    }
-                },
-                Err(err) => {
-                    self.saved_command_status_msg = Some((
-                        format!("Failed to read file: {}", err),
-                        true,
-                        Instant::now(),
-                    ));
-                }
-            }
+            .pick_file() else { return; };
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read file: {e}"))
+            .and_then(|s| self.import_commands_from_json_str(&s, host_id).map_err(|e| format!("Import error: {e}")));
+        if result.is_ok() && !self.try_persist_config() {
+            self.saved_command_status_msg = self.import_status_msg.clone();
+            return;
         }
+        self.saved_command_status_msg = Some(Self::document_status(result.map(|(new, changed)|
+            format!("{} Imported {new} new, {changed} updated command(s)", crate::lucide::CHECK)
+        )));
     }
 
     pub fn import_commands_from_json_str(&mut self, content: &str, target_host: Option<&str>) -> Result<(usize, usize), String> {

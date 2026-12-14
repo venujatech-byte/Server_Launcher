@@ -36,6 +36,9 @@ pub struct ScriptExecution {
     pub askpass_dir: Option<std::path::PathBuf>,
 }
 
+#[path = "../../shared/script_drain.rs"]
+mod script_drain;
+
 include!("../../shared/script_run_state.rs");
 
 impl ScriptExecution {
@@ -93,6 +96,18 @@ pub fn execute_local_script(
     execution: &mut ScriptExecution,
     sudo_password: Option<&str>,
 ) {
+    execute_local_script_on(script, execution, sudo_password, &LOCAL_SCRIPTS);
+}
+
+fn execute_local_script_on(
+    script: &CustomScript,
+    execution: &mut ScriptExecution,
+    sudo_password: Option<&str>,
+    drain: &script_drain::ScriptDrain,
+) {
+    let Some(completion) = drain.reserve() else {
+        return;
+    };
     execution.begin_run();
     let status_arc = Arc::clone(&execution.status);
     let logs_arc = Arc::clone(&execution.logs);
@@ -179,7 +194,7 @@ pub fn execute_local_script(
 
             // Spawn thread to read stdout
             let logs_out = Arc::clone(&logs_arc);
-            if let Some(out) = stdout {
+            let stdout = stdout.map(|out| {
                 let output_run = run.clone();
                 thread::spawn(move || {
                     let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
@@ -192,12 +207,12 @@ pub fn execute_local_script(
                             }
                         }
                     }
-                });
-            }
+                })
+            });
 
             // Spawn thread to read stderr
             let logs_err = Arc::clone(&logs_arc);
-            if let Some(err) = stderr {
+            let stderr = stderr.map(|err| {
                 let output_run = run.clone();
                 thread::spawn(move || {
                     let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
@@ -210,8 +225,8 @@ pub fn execute_local_script(
                             }
                         }
                     }
-                });
-            }
+                })
+            });
 
             // Spawn watcher thread for process exit
             let status_clone = Arc::clone(&status_arc);
@@ -220,7 +235,8 @@ pub fn execute_local_script(
             let cleanup_dir = askpass_setup.as_ref().map(|(d, _)| d.clone());
             thread::spawn(move || {
                 let result = child.wait();
-                run.finish(result.as_ref().ok().copied(), cancelled.load(Ordering::Acquire));
+                let exit = result.as_ref().ok().copied();
+                run.finish(exit, cancelled.load(Ordering::Acquire));
                 match result {
                     Ok(exit) => {
                         let code = exit.code().unwrap_or(if exit.success() { 0 } else { 1 });
@@ -265,15 +281,14 @@ pub fn execute_local_script(
                         }
                     }
                 }
-                if let Some(dir) = cleanup_dir {
-                    let _ = std::fs::remove_dir_all(&dir);
-                }
+                let cleaned = cleanup_dir.is_none_or(remove_local_askpass);
+                // UI status still reflects shell exit, not eventual reader retirement.
+                drop(run);
+                completion.finish(exit, [stdout, stderr], cleaned);
             });
         }
         Err(e) => {
-            if let Some((dir, _)) = askpass_setup {
-                let _ = std::fs::remove_dir_all(&dir);
-            }
+            let cleaned = askpass_setup.is_none_or(|(dir, _)| remove_local_askpass(dir));
             let mut l = logs_arc.lock().unwrap();
             l.push_back(LogEntry::new(
                 format!(
@@ -286,6 +301,11 @@ pub fn execute_local_script(
             ));
             if let Ok(mut st) = status_arc.lock() {
                 *st = ScriptRunStatus::Failed(format!("Spawn error: {}", e));
+            }
+            drop(l);
+            drop(run);
+            if cleaned {
+                completion.spawn_failed();
             }
         }
     }

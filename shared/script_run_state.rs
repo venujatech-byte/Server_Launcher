@@ -1,3 +1,23 @@
+// Kept apart from visible rows and existing Stop or ordinary close semantics.
+static LOCAL_SCRIPTS: script_drain::ScriptDrain = script_drain::ScriptDrain::new();
+
+#[allow(dead_code)]
+pub(crate) fn fence_local_script_shells() -> bool {
+    LOCAL_SCRIPTS.fence()
+}
+
+#[allow(dead_code)]
+pub(crate) fn wait_for_local_script_shells(budget: std::time::Duration) -> bool {
+    LOCAL_SCRIPTS.wait(budget)
+}
+
+fn remove_local_askpass(dir: std::path::PathBuf) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 impl ScriptExecution {
     fn begin_run(&mut self) {
         self.stop();

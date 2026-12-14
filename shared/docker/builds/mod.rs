@@ -67,7 +67,6 @@ pub(super) struct Progress {
 pub type ServerConsole =
     std::sync::Weak<Mutex<std::collections::VecDeque<crate::service::LogEntry>>>;
 
-#[derive(Clone)]
 pub(super) enum ReviewedContext {
     Snapshot(Arc<super::context_upload::Manifest>),
     SshFolder(Arc<RemoteRecipe>),

@@ -98,3 +98,18 @@ fn saving_reviewed_files_keeps_the_build_review_current() {
     std::fs::write(root.join("requirements.txt"), "django").unwrap();
     assert_ne!(review.facts.as_ref(), Some(&dockerize::detect_local(root).unwrap()));
 }
+
+#[test]
+fn a_build_plan_can_only_be_submitted_once() {
+    let mut review = ProjectReview::new("local".into(), ".".into(), Default::default());
+    let facts = dockerize::detect(|_| Ok(false), |_, _| Ok(None)).unwrap();
+    let engine = Engine::Local(crate::docker::EngineTarget::endpoint("unix:///fixture").unwrap());
+    let recipe = Recipe { dockerfile: "FROM scratch".into(), ignore: String::new(), compose: None, warning: None };
+    review.plan = Some(BuildPlan {
+        engine, service_root: None,
+        context: ReviewedContext::SshFolder(Arc::new(builds::RemoteRecipe { recipe, facts })),
+    });
+    review.preview = Some(Preview::Steps);
+    assert!(review.take_build_plan().is_some());
+    assert!(review.preview.is_none() && review.take_build_plan().is_none());
+}

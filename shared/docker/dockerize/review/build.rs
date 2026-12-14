@@ -14,6 +14,12 @@ fn build_errors_reveal_the_redacted_log() {
 }
 
 impl ProjectReview {
+    // A retry must review a new snapshot, even when the previous submission failed.
+    pub(super) fn take_build_plan(&mut self) -> Option<BuildPlan> {
+        self.preview = None;
+        self.plan.take()
+    }
+
     pub(super) fn prepare_build(
         &mut self,
         ctx: &Context,

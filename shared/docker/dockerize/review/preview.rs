@@ -155,12 +155,13 @@ impl ProjectReview {
                     .on_disabled_hover_text("A Dockerize build is already active.")
                     .clicked()
                 {
+                    let Some(plan) = self.take_build_plan() else { return };
                     match docker.submit_dockerize(
-                        plan.engine.clone(),
+                        plan.engine,
                         plan.service_root.as_ref().map_or_else(|| self.directory.clone(),
                             |root| root.path().to_string_lossy().into_owned()),
                         self.image.clone(),
-                        plan.context.clone(),
+                        plan.context,
                         (self.console.clone(), ui.ctx().clone()),
                     ) {
                         Ok(job) => {

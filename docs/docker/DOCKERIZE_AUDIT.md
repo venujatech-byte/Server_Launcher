@@ -28,6 +28,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D22. Dockerize can show a failed build with no diagnostic | review/build.rs show_result | High | Display the existing redacted Buildx log and expand it for failed or unconfirmed jobs. | Regression compiled only |
 | D23. Common credential files entered directory-based Vite images | templates.rs finish and services.rs generate | High | Share templates/application.dockerignore across applications. Packaged services retain their empty context. | Local Buildx directory fixture copied seven dummy sensitive files before and zero after. No live SSH run. |
 | D24. Saving generated ignore files could remove project-specific exclusions | files.rs and remote_files.rs prepare | High | Preserve existing rules, append generated exclusions once and enforce the build size limit before approval. | Regression compiled only |
+| D25. Retry can upload stale project files | review/preview.rs show_preview and review/summary.rs footer | High | Consume the plan at submission and regenerate snapshots on explicit preview. | Regression compiled only |
 
 ## Add Server coverage
 

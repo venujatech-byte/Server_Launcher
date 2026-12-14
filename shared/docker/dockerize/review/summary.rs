@@ -178,7 +178,8 @@ impl ProjectReview {
                 ) {
                     self.preview = Some(Preview::Steps);
                     self.reveal_preview = true;
-                    if self.plan.is_none() && self.preparing.is_none() {
+                    if self.preparing.is_none() {
+                        self.plan = None;
                         self.error = recipe
                             .and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe, docker))
                             .err();

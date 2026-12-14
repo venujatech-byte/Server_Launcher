@@ -1,4 +1,4 @@
-//! Admission and completion for local Scripts shells, not SSH or detached workloads.
+//! Independent admission/retirement registries for app-owned local children.
 
 use std::{
     process::ExitStatus,
@@ -76,16 +76,37 @@ impl Completion {
         self.0.store(true, Ordering::Release);
     }
 
+    #[allow(dead_code)] // The Scripts and Cmds registries include this file separately.
     pub(super) fn finish(
         self,
         exit: Option<ExitStatus>,
         readers: [Option<JoinHandle<()>>; 2],
         cleaned: bool,
     ) {
+        self.complete(exit, readers, cleaned, |()| true);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Used by the local Cmds registry, not by Scripts.
+    pub(super) fn finish_pipes(
+        self,
+        exit: Option<ExitStatus>,
+        readers: [Option<JoinHandle<bool>>; 2],
+    ) {
+        self.complete(exit, readers, true, |reached_eof| reached_eof);
+    }
+
+    fn complete<T>(
+        self,
+        exit: Option<ExitStatus>,
+        readers: [Option<JoinHandle<T>>; 2],
+        cleaned: bool,
+        accept: impl Fn(T) -> bool,
+    ) {
         let mut complete = cleaned && exit.is_some();
         for reader in readers {
             // Join each known worker even if another failed or never started.
-            complete &= reader.is_some_and(|reader| reader.join().is_ok());
+            complete &= reader.is_some_and(|reader| reader.join().is_ok_and(&accept));
         }
         if complete {
             self.0.store(true, Ordering::Release);

@@ -221,6 +221,18 @@ pub(crate) fn spawn_logged_stream_reader<R: Read + Send + 'static>(
     }
 }
 
+/// Start the existing logger with a receipt for actual EOF and thread exit.
+pub(crate) fn spawn_joinable_logged_stream_reader<R: Read + Send + 'static>(
+    stream: R,
+    logs: Arc<Mutex<VecDeque<LogEntry>>>,
+    max_logs: usize,
+    default_kind: LogKind,
+    run: Run,
+) -> thread::JoinHandle<bool> {
+    let stream_kind = if default_kind == LogKind::Stderr { Stream::Stderr } else { Stream::Stdout };
+    spawn_joinable_stream_reader(LoggedReader::new(stream, run, stream_kind), logs, max_logs, default_kind, None)
+}
+
 pub fn spawn_stream_reader<R: Read + Send + 'static>(
     stream: R,
     logs: Arc<Mutex<VecDeque<LogEntry>>>,
@@ -231,12 +243,22 @@ pub fn spawn_stream_reader<R: Read + Send + 'static>(
 }
 
 pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
-    mut stream: R,
+    stream: R,
     logs: Arc<Mutex<VecDeque<LogEntry>>>,
     max_logs: usize,
     default_kind: LogKind,
     repaint: Option<egui::Context>,
 ) {
+    drop(spawn_joinable_stream_reader(stream, logs, max_logs, default_kind, repaint));
+}
+
+fn spawn_joinable_stream_reader<R: Read + Send + 'static>(
+    mut stream: R,
+    logs: Arc<Mutex<VecDeque<LogEntry>>>,
+    max_logs: usize,
+    default_kind: LogKind,
+    repaint: Option<egui::Context>,
+) -> thread::JoinHandle<bool> {
     let push = move |line: &str| {
         if max_logs > 0 {
             push_log_line(line, &logs, max_logs, default_kind.clone());
@@ -262,7 +284,7 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                         }
                         output_ready();
                     }
-                    break;
+                    break true;
                 }
                 Ok(n) => {
                     let chunk = &buf[..n];
@@ -300,9 +322,9 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                         }
                         output_ready();
                     }
-                    break;
+                    break false;
                 }
             }
         }
-    });
+    })
 }

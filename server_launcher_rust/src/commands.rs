@@ -12,6 +12,25 @@ use std::sync::{
 };
 use std::thread;
 
+#[cfg(target_os = "linux")]
+#[path = "../../shared/script_drain.rs"]
+mod local_child_drain;
+
+#[cfg(target_os = "linux")]
+static LOCAL_TERMINALS: local_child_drain::ScriptDrain = local_child_drain::ScriptDrain::new();
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub(crate) fn fence_local_command_terminals() -> bool {
+    LOCAL_TERMINALS.fence()
+}
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub(crate) fn wait_for_local_command_terminals(budget: std::time::Duration) -> bool {
+    LOCAL_TERMINALS.wait(budget)
+}
+
 #[cfg(windows)]
 pub use launcher_core::hide_console;
 
@@ -260,6 +279,20 @@ impl TerminalSession {
     }
 
     pub fn execute_local(&mut self, cmd_str: &str, cwd_override: &str) {
+        self.execute_local_on(
+            cmd_str,
+            cwd_override,
+            #[cfg(target_os = "linux")]
+            &LOCAL_TERMINALS,
+        );
+    }
+
+    fn execute_local_on(
+        &mut self,
+        cmd_str: &str,
+        cwd_override: &str,
+        #[cfg(target_os = "linux")] drain: &local_child_drain::ScriptDrain,
+    ) {
         let trimmed = cmd_str.trim();
         if trimmed.is_empty() {
             let prompt = self.get_prompt_str(None);
@@ -397,6 +430,10 @@ impl TerminalSession {
             return;
         }
 
+        #[cfg(target_os = "linux")]
+        let Some(completion) = drain.reserve() else {
+            return;
+        };
         if let Ok(mut st) = self.status.lock() {
             *st = TerminalCommandStatus::Running(trimmed.to_string());
         }
@@ -455,13 +492,18 @@ impl TerminalSession {
                     lock.as_mut().and_then(|c| c.stderr.take())
                 };
 
-                if let Some(out) = stdout {
-                    crate::service::spawn_logged_stream_reader(out, logs_arc.clone(), 2000, LogKind::Stdout, None, run.clone());
-                }
-
-                if let Some(err) = stderr {
-                    crate::service::spawn_logged_stream_reader(err, logs_arc.clone(), 2000, LogKind::Stderr, None, run.clone());
-                }
+                let stdout = stdout.map(|out| {
+                    crate::service::spawn_joinable_logged_stream_reader(
+                        out, logs_arc.clone(), 2000, LogKind::Stdout, run.clone(),
+                    )
+                });
+                let stderr = stderr.map(|err| {
+                    crate::service::spawn_joinable_logged_stream_reader(
+                        err, logs_arc.clone(), 2000, LogKind::Stderr, run.clone(),
+                    )
+                });
+                #[cfg(not(target_os = "linux"))]
+                drop((stdout, stderr));
 
                 let status_clone = Arc::clone(&status_arc);
                 let child_wait = Arc::clone(&child_arc);
@@ -486,6 +528,14 @@ impl TerminalSession {
                             }
                         }
                     }
+
+                    // The terminal status can change before output drains. Do not use it
+                    // as a substitute for these actual OS/worker receipts.
+                    #[cfg(target_os = "linux")]
+                    {
+                        drop(run);
+                        completion.finish_pipes(exit, [stdout, stderr]);
+                    }
                 });
             }
             Err(e) => {
@@ -494,6 +544,8 @@ impl TerminalSession {
                 if let Ok(mut st) = status_arc.lock() {
                     *st = TerminalCommandStatus::Failed(format!("Error: {}", e));
                 }
+                #[cfg(target_os = "linux")]
+                completion.spawn_failed();
             }
         }
     }

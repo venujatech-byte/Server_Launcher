@@ -23,7 +23,8 @@ A new active holder waits for release and then independently checks the complete
 layout. There is no cooperative legacy-write window after publication, because a
 new shared holder then refuses the vault entry. An eventual in-process handoff
 should transfer the same exclusive descriptor instead of attempting a second lock
-while holding it.
+while holding it. The test-only handoff moves the exact descriptor into the real
+active lease type and checks that an independent active acquisition still contends.
 
 The fixture does not establish a safe canonical path resolver, durable commit,
 exact source-generation pinning, authenticated migration, compatibility with

@@ -69,3 +69,6 @@ impl TransitionFixture {
         )
     }
 }
+
+#[path = "profile_transition_cases.rs"]
+mod cases;

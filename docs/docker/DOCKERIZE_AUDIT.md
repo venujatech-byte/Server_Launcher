@@ -34,6 +34,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D28. Node preset can point at a missing root script | services.rs Profile::generate | High | Validate reviewed server.js and index.js against detected files. Allow source-dependent installs that may generate files. | Regression compiled only |
 | D29. Ignoring poetry.lock allows dependency resolution without the reviewed lock | services/applications.rs python_setup | High | Require both Poetry inputs inside the image before installing on either engine. | Regression compiled only |
 | D30. An ignored or ungenerated Node entry file fails only at startup | services.rs Profile::generate | High | Check the selected root script after copying files and running install hooks. | Local npm fixture rejected ignored index.js and accepted included index.js using the extracted guard. Rust regression compiled only |
+| D31. Missing SPA index can expose the Nginx welcome page | templates.rs generate | High | Require a nonempty index.html in the reviewed SPA output before the Nginx stage. | Extracted check rejected missing and empty files and accepted nonempty output in a disposable Node builder. Rust regression compiled only |
 
 ## Add Server coverage
 
@@ -67,6 +68,7 @@ Local Linux checks on 2026-12-14 used disposable projects, Buildx, the Node 24 d
 | --- | --- |
 | Dependency-free npm server | Built, matched the image ID and served HTTP on container port 5173. |
 | npm postinstall reading setup.js | The old recipe failed with a missing module. The revised recipe built, ran the hook and served HTTP. |
+| Vite 6.4.6 with preinstalled dependencies and existing --host and --port flags | The generated arguments selected port 4321 and HTTP returned 200 in an isolated container. |
 | Vite 7 with registry downloads | Stopped at the 150-second test limit during npm ci. A separate container timed out on a DNS lookup for the npm registry. |
 | Vite 7 with preloaded dependencies | A test-only cache mount and offline npm ci completed. Image ID and HTTP checks passed. |
 

@@ -33,7 +33,8 @@ fn production_copies_reviewed_output_and_serves_spa() {
     )
     .unwrap();
     assert!(recipe.dockerfile.contains("RUN npm ci"));
-    assert!(recipe.dockerfile.contains("RUN npm run build"));
+    let (builder, _) = recipe.dockerfile.split_once("FROM nginx:").unwrap();
+    assert!(builder.contains("RUN npm run build\nRUN test -s '/app/public/site output/index.html'"));
     assert!(recipe.dockerfile.contains("\"/app/public/site output/\""));
     assert!(recipe
         .dockerfile
@@ -96,4 +97,11 @@ fn npm_install_has_source_when_hooks_or_local_dependencies_need_it() {
     }
     let (steps, _) = node_setup(&project(true), DEFAULT_NODE, false).unwrap();
     assert!(steps.contains("RUN npm ci\nCOPY . ."));
+}
+
+#[test]
+fn static_output_without_spa_fallback_can_have_named_pages_only() {
+    let recipe = generate(&project(true), Mode::Production { output: "dist", spa: false },
+        DEFAULT_NODE, false, None).unwrap();
+    assert!(!recipe.dockerfile.contains("RUN test -s"));
 }

@@ -71,10 +71,16 @@ pub(in crate::docker) fn generate(
                 "/usr/share/nginx/html/".into(),
             ])
             .map_err(|error| error.to_string())?;
+            // Check before COPY because the Nginx base already supplies its own index.html.
+            let check = if spa {
+                format!("RUN test -s '/app/{output}/index.html' || {{ echo 'SPA output needs a nonempty index.html. Check the build output folder.' >&2; exit 1; }}\n")
+            } else {
+                String::new()
+            };
             let fallback = if spa { SPA } else { "" };
             (
                 format!(
-                    "FROM node:{node}-bookworm-slim AS build\n{setup}RUN npm run build\n\nFROM nginx:alpine\nCOPY --from=build {copy}\n{fallback}EXPOSE 80\n"
+                    "FROM node:{node}-bookworm-slim AS build\n{setup}RUN npm run build\n{check}\nFROM nginx:alpine\nCOPY --from=build {copy}\n{fallback}EXPOSE 80\n"
                 ),
                 80,
             )

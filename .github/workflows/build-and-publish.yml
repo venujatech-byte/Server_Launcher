@@ -7,6 +7,7 @@ on:
       - stability
       - design
       - fix/ui-alignment
+      - materaudit
     tags:
       - "v*"
   workflow_dispatch:

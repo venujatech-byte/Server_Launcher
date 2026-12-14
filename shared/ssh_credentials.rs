@@ -2,6 +2,16 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
+// Allowlist policy flags so nested diagnostics never include credential fields.
+impl std::fmt::Debug for crate::config::SshRemoteHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshRemoteHost")
+            .field("strict_host_key", &self.strict_host_key)
+            .field("use_agent", &self.use_agent)
+            .finish_non_exhaustive()
+    }
+}
+
 pub(crate) fn binding(host: &crate::config::SshRemoteHost) -> String {
     let mut digest = Sha256::new();
     for part in [&host.id, &host.host, &host.user] {
@@ -164,6 +174,8 @@ mod tests {
             r#"{"id":"example","name":"Test","host":"example.invalid","password":"dummy-password"}"#,
         ).unwrap();
         assert_eq!(host.password, "dummy-password");
+        host.credential_ref = Some("dummy-reference".into());
+        assert!(!format!("{host:?}").contains("dummy-"));
         assert!(serde_json::to_value(&host)
             .unwrap()
             .get("password")

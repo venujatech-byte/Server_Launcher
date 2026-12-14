@@ -79,7 +79,7 @@ fn default_group() -> String {
     "General".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SshRemoteHost {
     pub id: String,
     pub name: String,

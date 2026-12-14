@@ -7,7 +7,9 @@ use super::{
 };
 use crate::config::ConfigFile;
 use launcher_core::vault::{
-    profile::{ProfileLease, ProfileTransitionIntent, ProfileTransitionLease},
+    profile::{
+        ConfigRoot, ConfigRootResolution, ProfileLease, ProfileTransitionIntent, ProfileTransitionLease,
+    },
     Vault,
 };
 use std::{
@@ -33,6 +35,16 @@ const WRONG: &str = "intentionally incorrect fixture factor";
 struct Fixture {
     root: tempfile::TempDir,
     trusted_root: File,
+    resolved_root: ConfigRoot,
+}
+
+fn resolve_fixture_root(path: &std::path::Path) -> ConfigRoot {
+    let ConfigRootResolution::Resolved(root) =
+        ConfigRoot::resolve(Some(path.as_os_str()), None).unwrap()
+    else {
+        panic!("disposable canonical config root should resolve");
+    };
+    root
 }
 
 impl Fixture {
@@ -42,7 +54,8 @@ impl Fixture {
             .tempdir()
             .unwrap();
         let trusted_root = File::open(root.path()).unwrap();
-        let fixture = Self { root, trusted_root };
+        let resolved_root = resolve_fixture_root(root.path());
+        let fixture = Self { root, trusted_root, resolved_root };
         fs::DirBuilder::new()
             .mode(0o700)
             .create(fixture.profile())
@@ -125,10 +138,7 @@ impl Fixture {
     }
 
     fn fixture_start(&self, password: Option<&str>) -> ColdStartup {
-        let Ok(current) = self.open_root() else {
-            return ColdStartup::Blocked(ColdStartupBlock::Storage);
-        };
-        ColdStartup::admit(&self.trusted_root, current, password)
+        ColdStartup::admit(&self.resolved_root, password)
     }
 
     fn ordinary_legacy_settings(&self) -> Result<ConfigFile, String> {
@@ -176,7 +186,17 @@ fn contention_retries_cleanly_then_authenticates_across_fresh_restart() {
         fixture.fixture_start(None),
         ColdStartup::Blocked(ColdStartupBlock::UnlockRequired)
     ));
+    let launcher_core::vault::profile::ColdProfile::Protected(helper) =
+        fixture.resolved_root.cold_profile().unwrap()
+    else {
+        panic!("ambient helper must not be granted the legacy route");
+    };
+    drop(helper);
     fixture.assert_active_theme(PHRASE);
+    let aliases = tempfile::tempdir().unwrap();
+    let alias = aliases.path().join("aliased-active-fixture");
+    symlink(fixture.root.path(), &alias).unwrap();
+    assert!(ConfigRoot::resolve(Some(alias.as_os_str()), None).is_err());
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }
 
@@ -409,14 +429,9 @@ fn authenticated_but_unsupported_runtime_payload_is_blocked_distinct_from_wrong_
 }
 
 #[test]
-fn mismatched_config_root_and_non_directory_protected_entries_block() {
+fn non_directory_protected_entries_block() {
     let fixture = Fixture::new(VALID);
     let other = Fixture::new(VALID);
-    assert!(matches!(
-        ColdStartup::admit(&fixture.trusted_root, other.open_root().unwrap(), None),
-        ColdStartup::Blocked(ColdStartupBlock::Storage),
-    ));
-
     symlink("missing-vault", fixture.stage()).unwrap();
     OpenOptions::new()
         .create_new(true)
@@ -451,10 +466,9 @@ fn inactive_ordinary_legacy_validation_and_first_creation_remain_eligible() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let trusted = File::open(empty.path()).unwrap();
-    let current = File::open(empty.path()).unwrap();
+    let root = resolve_fixture_root(empty.path());
     assert!(matches!(
-        ColdStartup::admit(&trusted, current, None),
+        ColdStartup::admit(&root, None),
         ColdStartup::Inactive(_)
     ));
     assert!(!empty.path().join("server-launcher").exists());

@@ -162,3 +162,41 @@ synthetic side effect and still allows it in legacy mode. No changes to
 standalone helpers, root admission, startup routing, or runtime shutdown
 ownership follow from this step. A general undo/publish policy for every
 Settings control is also still separate.
+
+
+### F-915: Linux root selection before storage admission
+
+`linux_config_home` is the same lexical selector now used by the Linux
+`ConfigFile` path: use absolute `XDG_CONFIG_HOME`, otherwise absolute
+`HOME/.config`. It does not consult the filesystem, follow links, or change
+the existing legacy fallback order. `ConfigRoot::resolve` separately walks
+the selected path with no-follow directory descriptors. Every ancestor must be
+owned by the user or by root and not writable by other users (the root-owned
+sticky ancestor exception permits private fixture roots below `/tmp`). The
+selected directory must be owned by the user and not peer-writable. An
+absolute override is never replaced with HOME after a failed check. Parent
+traversal, links, inaccessible/unsafe directories and identity drift block
+protected admission. Historically usable aliases still get the same legacy
+lexical path; current app startup is unchanged. They are not a trusted
+protected directory or evidence that another path is unactivated.
+
+No absolute selection and missing-root first use are separate outcomes, not
+leases or ambient helper grants. No directories or lock files are created.
+An existing trusted root with no profile does get the same shared root
+reservation as other inactive starts. Hold the returned inactive lease
+through any future legacy operation authorized by that check. A missing
+config-home still needs a coordinated bootstrap before first activation.
+Ambiguous storage, any protected namespace entry that cannot open correctly,
+and a replaced identity never authorize plaintext. Typed app admission
+rechecks the root after authentication before returning its session.
+
+Production cutover still needs to classify the root before the askpass,
+standalone/inherited remote viewer and ADB cockpit routes in Linux main, and
+before the ordinary startup closure loads configuration/starts autostart.
+The helper-facing `cold_profile` check is metadata only; it cannot grant
+protected children inherited data. A future parent must pass an independently
+authorized input rather than reviving ambient legacy reads. Keep the app's
+root/profile leases through its lifetime and derive any sidecar paths from the
+same checked root. Advisory checks on local filesystems coordinate only
+cooperating code. This is not protection from stale binaries, unrelated
+writers, or a same-UID directory replacement after the check.

@@ -6,7 +6,8 @@ use std::{io, path::Path};
 mod lease;
 #[cfg(target_os = "linux")]
 pub use lease::{
-    ColdProfile, InactiveProfileLease, PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
+    linux_config_home, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
+    PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
     ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, StagedActivation,
 };
 

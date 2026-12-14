@@ -1,7 +1,8 @@
 use super::{admission, PortableBackup};
 use crate::config::ConfigFile;
-use launcher_core::vault::profile::{ColdProfile, InactiveProfileLease, ProtectedProfileSession};
-use std::fs::File;
+use launcher_core::vault::profile::{
+    ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession,
+};
 use zeroize::Zeroizing;
 
 /// Only the explicitly inactive outcome authorizes the ordinary legacy
@@ -71,8 +72,22 @@ impl ProtectedStartup {
 }
 
 impl ColdStartup {
-    pub(crate) fn admit(trusted_root: &File, current_root: File, password: Option<&str>) -> Self {
-        let storage = match ColdProfile::open(trusted_root, current_root) {
+    /// Call before constructing LauncherApp or touching any ambient settings.
+    /// Once a per-user root is selected, admission failure is never legacy.
+    pub(crate) fn admit(root: &ConfigRoot, password: Option<&str>) -> Self {
+        let startup = Self::from_profile(root.cold_profile(), password);
+        // Authentication and DTO validation may take time. Do not return a
+        // session (or a legacy lease) if the selected path now names another
+        // root or has become unsafe. The returned session owns its leases.
+        if root.recheck().is_err() {
+            Self::Blocked(ColdStartupBlock::Storage)
+        } else {
+            startup
+        }
+    }
+
+    fn from_profile(profile: std::io::Result<ColdProfile>, password: Option<&str>) -> Self {
+        let storage = match profile {
             Ok(ColdProfile::Inactive(lease)) => return Self::Inactive(lease),
             Ok(ColdProfile::Protected(lease)) => lease,
             Err(_) => return Self::Blocked(ColdStartupBlock::Storage),

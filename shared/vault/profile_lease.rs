@@ -13,6 +13,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "config_root.rs"]
+mod config_root;
+pub use config_root::{linux_config_home, ConfigRoot, ConfigRootResolution};
+
 #[path = "profile_transition.rs"]
 mod transition;
 pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransitionLease, StagedActivation};

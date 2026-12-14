@@ -362,16 +362,11 @@ impl ConfigFile {
 
     #[cfg(target_os = "linux")]
     fn user_config_path() -> Option<PathBuf> {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-                    .map(|path| path.join(".config"))
-            })
-            .map(|path| path.join("server-launcher").join("servers.json"))
+        launcher_core::vault::profile::linux_config_home(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        )
+        .map(|path| path.join("server-launcher").join("servers.json"))
     }
 
     fn legacy_path() -> PathBuf {

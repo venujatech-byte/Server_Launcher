@@ -86,10 +86,14 @@ jobs:
           SERVER_LAUNCHER_RELEASE_VERSION: ${{ steps.package_version.outputs.version }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/server_launcher_rust/target
         working-directory: server_launcher_rust
-        run: cargo tauri build --bundles deb,rpm,appimage --config "{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"linux\":{\"rpm\":{\"release\":\"${GITHUB_RUN_NUMBER}\"}}}}"
+        run: cargo tauri build --bundles deb,rpm,appimage --config "{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"linux\":{\"rpm\":{\"release\":\"${GITHUB_RUN_NUMBER}\"}}}}" -- --locked
 
       - name: Package Linux binary
         run: |
+          if ! git diff --quiet HEAD -- Cargo.lock; then
+            echo "::error::Cargo.lock changed while building the Linux release"
+            exit 1
+          fi
           tar -czf server_launcher-linux-x86_64.tar.gz -C server_launcher_rust/target/release server_launcher
 
       - name: Upload build artifact
@@ -241,7 +245,7 @@ jobs:
           msi_config="{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"windows\":{\"wix\":{\"fragmentPaths\":[\"target/sensor-service.wxs\"],\"componentGroupRefs\":[\"SensorServicePayload\"]}}}}"
           nsis_config="{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"resources\":{\"target/sensor-service/\":\"sensor-service/\"},\"windows\":{\"nsis\":{\"installMode\":\"perMachine\",\"installerHooks\":\"sensor-service/installer.nsh\"}}}}"
           for attempt in 1 2 3; do
-            if cargo tauri build --bundles msi --config "$msi_config" &&
+            if cargo tauri build --bundles msi --config "$msi_config" -- --locked &&
                cargo tauri bundle --bundles nsis --config "$nsis_config"; then
               exit 0
             fi
@@ -255,6 +259,8 @@ jobs:
       - name: Package Windows binary
         shell: pwsh
         run: |
+          git diff --quiet HEAD -- Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo.lock changed while building the Windows release.' }
           $release = 'server_launcher_windows/target/release'
           $files = @("$release/server_launcher_windows.exe")
           $loader = "$release/WebView2Loader.dll"

@@ -1,5 +1,11 @@
-//! Passive profile metadata inspection; never opens settings or modifies storage.
+//! Passive profile metadata inspection; never reads settings contents or modifies storage.
 use std::{io, path::Path};
+
+#[cfg(target_os = "linux")]
+#[path = "profile_lease.rs"]
+mod lease;
+#[cfg(target_os = "linux")]
+pub use lease::ProfileLease;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileStorage {

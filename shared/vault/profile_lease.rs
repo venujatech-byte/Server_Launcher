@@ -1,0 +1,147 @@
+use std::{
+    ffi::CStr,
+    fs::{File, Metadata},
+    io,
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::MetadataExt,
+    },
+};
+
+/// Advisory Linux lease on an existing private profile directory object.
+///
+/// Only coordinates cooperating holders of that directory inode. The caller
+/// must supply a trusted, already-open directory; this API does not resolve a
+/// profile pathname or make an unlocked pathname safe. It neither creates
+/// storage nor authenticates, reads or modifies vault contents.
+pub struct ProfileLease {
+    directory: File,
+    layout: Layout,
+}
+
+struct Layout {
+    vault: File,
+    marker: File,
+    data: File,
+}
+
+impl ProfileLease {
+    /// Acquire without waiting. The supplied directory must have mode 0700
+    /// and already contain the complete private vault layout. No lock file
+    /// is created: the held descriptor locks the directory inode itself.
+    pub fn try_acquire(directory: &File) -> io::Result<Self> {
+        let original = private_directory(directory)?;
+        // Reopen rather than clone: contenders must not share the caller's
+        // open file description, even if given the very same descriptor.
+        let held = open_at(directory, c".", libc::O_RDONLY | libc::O_DIRECTORY)?;
+        same_inode(&original, &private_directory(&held)?)?;
+        held.try_lock().map_err(io::Error::from)?;
+        let lease = Self {
+            layout: Layout::open(&held)?,
+            directory: held,
+        };
+        lease.recheck(directory)?;
+        Ok(lease)
+    }
+
+    /// Validate the held inode and the current layout against a freshly and
+    /// safely resolved profile directory descriptor. Any name replacement
+    /// or lost privacy invalidates this lease for subsequent use.
+    ///
+    /// This is a recheck, not protection against same-UID processes bypassing
+    /// the lease. Future callers must keep their own I/O descriptor-relative.
+    pub fn recheck(&self, directory: &File) -> io::Result<()> {
+        same_inode(
+            &private_directory(&self.directory)?,
+            &private_directory(directory)?,
+        )?;
+        let current = Layout::open(&self.directory)?;
+        for (pinned, observed) in [
+            (&self.layout.vault, &current.vault),
+            (&self.layout.marker, &current.marker),
+            (&self.layout.data, &current.data),
+        ] {
+            same_inode(&pinned.metadata()?, &observed.metadata()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Layout {
+    fn open(directory: &File) -> io::Result<Self> {
+        let vault = open_at(
+            directory,
+            c".launcher-vault",
+            libc::O_PATH | libc::O_DIRECTORY,
+        )?;
+        private_directory(&vault)?;
+        let marker = open_at(&vault, c"active.v1", libc::O_PATH)?;
+        let data = open_at(&vault, c"settings.slvault", libc::O_PATH)?;
+        if private_file(&marker)?.len() != 0 || private_file(&data)?.len() == 0 {
+            return Err(unsafe_layout());
+        }
+        Ok(Self {
+            vault,
+            marker,
+            data,
+        })
+    }
+}
+
+fn open_at(directory: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
+    // SAFETY: the directory is borrowed for the syscall and name is a
+    // NUL-terminated single component. No create flags are supplied.
+    let descriptor = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh, uniquely owned descriptor.
+    Ok(unsafe { File::from_raw_fd(descriptor) })
+}
+
+fn private_directory(file: &File) -> io::Result<Metadata> {
+    let metadata = file.metadata()?;
+    // SAFETY: geteuid has no arguments.
+    if !metadata.is_dir()
+        || metadata.nlink() == 0
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o7777 != 0o700
+    {
+        return Err(unsafe_layout());
+    }
+    Ok(metadata)
+}
+
+fn private_file(file: &File) -> io::Result<Metadata> {
+    let metadata = file.metadata()?;
+    // O_PATH | O_NOFOLLOW may return a descriptor of the symlink itself.
+    // SAFETY: geteuid has no arguments.
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o7777 != 0o600
+    {
+        return Err(unsafe_layout());
+    }
+    Ok(metadata)
+}
+
+fn same_inode(original: &Metadata, current: &Metadata) -> io::Result<()> {
+    if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
+        return Err(unsafe_layout());
+    }
+    Ok(())
+}
+
+fn unsafe_layout() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "Private profile layout is unavailable or has changed.",
+    )
+}

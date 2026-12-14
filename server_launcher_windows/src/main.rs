@@ -18,6 +18,7 @@ pub mod commands;
 mod config;
 pub mod lucide;
 mod modals;
+#[path = "../../shared/power.rs"]
 pub mod power;
 pub mod procmgr;
 mod remote;

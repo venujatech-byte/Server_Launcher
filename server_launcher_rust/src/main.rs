@@ -29,6 +29,7 @@ pub mod autostart;
 pub mod bluetooth;
 pub mod commands;
 pub mod lucide;
+#[path = "../../shared/power.rs"]
 pub mod power;
 pub mod procmgr;
 pub mod scripts;

@@ -658,3 +658,6 @@ fn stale_same_inode_save_refuses_even_though_fresh_authentication_still_works() 
 
 #[path = "settings_write_dispatch_fixture.rs"]
 mod app_dispatch;
+
+#[path = "protected_restore_fixtures.rs"]
+mod protected_restore_fixtures;

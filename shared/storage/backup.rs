@@ -255,3 +255,13 @@ mod cold_activation_fixtures;
 #[path = "cold_startup.rs"]
 #[allow(dead_code)] // Production main/helper startup is not routed here yet.
 pub(super) mod cold_startup;
+
+
+#[cfg(any(target_os = "linux", test))]
+#[path = "restore_plan.rs"]
+mod restore_plan;
+
+#[cfg(target_os = "linux")]
+#[path = "protected_restore.rs"]
+#[allow(dead_code)] // No production app start, restart, or restore route yet.
+pub(super) mod protected_restore;

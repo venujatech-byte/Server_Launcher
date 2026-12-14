@@ -1,7 +1,8 @@
 use super::{admission, PortableBackup};
 use crate::config::ConfigFile;
 use launcher_core::vault::profile::{
-    ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession,
+    ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
+    ProtectedRollback,
 };
 use zeroize::Zeroizing;
 
@@ -52,23 +53,78 @@ impl ProtectedStartup {
         if self.storage.is_none() {
             return Err(ReopenRequired);
         }
-        // Inline SSH passwords deliberately do not serialize. Refuse them
-        // before serialization rather than accepting a silently lossy save.
-        if candidate
-            .ssh_hosts
-            .iter()
-            .any(|host| !host.password.is_empty())
-        {
-            return Err(InvalidSettings);
-        }
-        let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
-        let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
-        let payload = admission::encode(&admitted).map_err(|_| InvalidSettings)?;
+        let (admitted, payload) = encode_candidate(candidate)?;
         let storage = self.storage.take().ok_or(ReopenRequired)?;
         self.storage = Some(storage.save(&payload).map_err(|_| ReopenRequired)?);
-        self.config = admitted.config;
+        self.config = admitted;
         Ok(())
     }
+
+    pub(super) fn apply_reviewed_restore(
+        &mut self,
+        candidate: &ConfigFile,
+        reviewed: &[u8],
+        source: &ProtectedRestoreSource,
+        rollback_id: [u8; 16],
+    ) -> Result<ProtectedRollback, RestoreWriteFailure> {
+        let (admitted, payload) = encode_candidate(candidate).map_err(|_| {
+            RestoreWriteFailure::Refused("The reviewed settings are invalid.".into())
+        })?;
+        if payload.as_slice() != reviewed {
+            return Err(RestoreWriteFailure::Refused(
+                "Restore no longer matches its review.".into(),
+            ));
+        }
+        let storage = self.storage.as_ref().ok_or_else(|| {
+            RestoreWriteFailure::Refused("Reopen the protected vault before restoring.".into())
+        })?;
+        let rollback = storage
+            .prepare_restore_rollback(source, rollback_id)
+            .map_err(RestoreWriteFailure::Refused)?;
+        let storage = self
+            .storage
+            .take()
+            .ok_or_else(|| RestoreWriteFailure::Unconfirmed {
+                rollback_name: rollback.file_name().to_string_lossy().into_owned(),
+            })?;
+        self.storage = Some(
+            storage
+                .restore_with_rollback(&payload, source, &rollback)
+                .map_err(|_| RestoreWriteFailure::Unconfirmed {
+                    rollback_name: rollback.file_name().to_string_lossy().into_owned(),
+                })?,
+        );
+        self.config = admitted;
+        Ok(rollback)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RestoreWriteFailure {
+    Refused(String),
+    /// The rollback was durably verified; the active result must be reopened.
+    Unconfirmed {
+        rollback_name: String,
+    },
+}
+
+pub(super) fn encode_candidate(
+    candidate: &ConfigFile,
+) -> Result<(ConfigFile, Zeroizing<Vec<u8>>), ProtectedSaveFailure> {
+    use ProtectedSaveFailure::InvalidSettings;
+    // Inline SSH passwords deliberately do not serialize. Refuse them
+    // before serialization rather than accepting a silently lossy save.
+    if candidate
+        .ssh_hosts
+        .iter()
+        .any(|host| !host.password.is_empty())
+    {
+        return Err(InvalidSettings);
+    }
+    let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
+    let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+    let payload = admission::encode(&admitted).map_err(|_| InvalidSettings)?;
+    Ok((admitted.config, payload))
 }
 
 impl ColdStartup {
@@ -109,7 +165,7 @@ impl ColdStartup {
     }
 }
 
-fn admitted_config(authenticated: &[u8]) -> Result<ConfigFile, String> {
+pub(super) fn admitted_config(authenticated: &[u8]) -> Result<ConfigFile, String> {
     let portable = PortableBackup::from_bytes(authenticated)?;
     if portable
         .credentials

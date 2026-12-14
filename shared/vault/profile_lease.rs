@@ -23,7 +23,10 @@ pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransit
 
 #[path = "profile_startup.rs"]
 mod startup;
-pub use startup::{ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession};
+pub use startup::{
+    ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession,
+    ProtectedRestoreSource, ProtectedRollback,
+};
 
 /// Advisory Linux lease on an existing private profile directory object.
 ///

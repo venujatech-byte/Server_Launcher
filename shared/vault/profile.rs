@@ -8,7 +8,8 @@ mod lease;
 pub use lease::{
     linux_config_home, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
     PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
-    ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, StagedActivation,
+    ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
+    ProtectedRollback, StagedActivation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

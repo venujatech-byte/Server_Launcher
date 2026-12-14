@@ -10,9 +10,9 @@ use crate::vault::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::CStr,
+    ffi::{CStr, CString},
     fs::{File, Metadata},
-    io,
+    io::{self, Seek},
     os::fd::AsRawFd,
 };
 use zeroize::Zeroizing;
@@ -54,6 +54,66 @@ pub struct ProtectedProfileSession {
     proof: Proof,
 }
 
+/// One authenticated encrypted input, bound to the selected regular-file
+/// descriptor. No path is reopened and no credential provider is consulted.
+pub struct ProtectedRestoreSource {
+    file: File,
+    generation: Metadata,
+    proof: Proof,
+    payload: Zeroizing<Vec<u8>>,
+}
+
+impl ProtectedRestoreSource {
+    pub fn authenticate(mut file: File, password: &str) -> Result<Self> {
+        // SAFETY: F_GETFL only inspects a live, borrowed descriptor.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0 || flags & libc::O_ACCMODE != libc::O_RDONLY {
+            return Err(INVALID.into());
+        }
+        let generation = private_file(&file).map_err(|_| INVALID)?;
+        if generation.len() == 0 || generation.len() > MAX_ENVELOPE_LEN {
+            return Err(INVALID.into());
+        }
+        file.rewind().map_err(|_| INVALID)?;
+        let (envelope, _, payload) = authenticate_password(&file, password)?;
+        check_generation(&generation, &file).map_err(|_| INVALID)?;
+        Ok(Self {
+            file,
+            generation,
+            proof: Proof::of(&envelope)?,
+            payload,
+        })
+    }
+
+    pub fn recheck(&self) -> Result<&[u8]> {
+        let changed = "The selected encrypted backup changed. Review it again.";
+        check_generation(&self.generation, &self.file).map_err(|_| changed)?;
+        let mut file = &self.file;
+        file.rewind().map_err(|_| changed)?;
+        let envelope = read_envelope(file).map_err(|_| changed)?;
+        if Proof::of(&envelope)? != self.proof {
+            return Err(changed.into());
+        }
+        check_generation(&self.generation, &self.file).map_err(|_| changed)?;
+        Ok(&self.payload)
+    }
+}
+
+/// A verified encrypted copy created under the held vault directory. The
+/// component is informational, not a pathname authorization or write handle.
+pub struct ProtectedRollback {
+    component: CString,
+    file: File,
+    proof: Proof,
+    source_generation: Metadata,
+}
+
+impl ProtectedRollback {
+    pub fn file_name(&self) -> &CStr {
+        &self.component
+    }
+}
+
 struct Staged {
     directory: File,
     file: File,
@@ -93,14 +153,93 @@ impl ProtectedProfileSession {
     /// processes that do not participate in the held advisory leases.
     pub fn save(self, data: &[u8]) -> Result<Self> {
         let staged = self.stage(data)?;
+        self.publish(staged, |_| Ok(()))
+    }
+
+    /// Preserve the current generation by descriptor after authenticated
+    /// confirmation. Existing names are never opened for writing. Failure
+    /// never changes settings, and uncertain copies are never erased here.
+    pub fn prepare_restore_rollback(
+        &self,
+        source: &ProtectedRestoreSource,
+        id: [u8; 16],
+    ) -> Result<ProtectedRollback> {
+        source.recheck()?;
+        let current = self.current_envelope()?;
+        if same_inode(&self.generation, &source.generation).is_ok() {
+            return Err("Select a separate encrypted backup, not the active settings.".into());
+        }
+        let directory = self.vault_directory()?;
+        if !matches!(open_at(&directory, PENDING, libc::O_PATH), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(REOPEN.into());
+        }
+        let component = CString::new(format!(
+            "pre-restore-{}.slvault",
+            base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, id),
+        ))
+        .map_err(|_| REOPEN)?;
+        let mut file = create_private_at(&directory, &component)
+            .map_err(|_| "Could not reserve a new encrypted rollback file.")?;
+        let tag = write_envelope(&mut file, &current.header, &current.body, &self.key)?;
+        if tag != current.tag {
+            return Err(REOPEN.into());
+        }
+        file.sync_all()
+            .and_then(|()| directory.sync_all())
+            .map_err(|_| REOPEN)?;
+        let copied = read_named(&directory, &component, &file, &self.proof)?;
+        authenticate_payload(&copied.header, &copied.tag, &copied.body, &self.key)?;
+        Ok(ProtectedRollback {
+            component,
+            file,
+            proof: Proof::of(&copied)?,
+            source_generation: source.generation.clone(),
+        })
+    }
+
+    /// Use the original descriptor writer, but require a verified independent
+    /// rollback for this exact starting generation and the held source.
+    pub fn restore_with_rollback(
+        self,
+        data: &[u8],
+        source: &ProtectedRestoreSource,
+        rollback: &ProtectedRollback,
+    ) -> Result<Self> {
+        let verify = |directory: &File| -> Result<()> {
+            source.recheck()?;
+            check_generation(&rollback.source_generation, &source.file).map_err(|_| REOPEN)?;
+            if rollback.proof != self.proof {
+                return Err(REOPEN.into());
+            }
+            read_named(directory, &rollback.component, &rollback.file, &self.proof)?;
+            Ok(())
+        };
+        verify(&self.scope.active.layout.vault)?;
+        let staged = self.stage(data)?;
+        self.publish(staged, |directory| {
+            // The checked rollback proof is tied to the old generation.
+            source.recheck()?;
+            read_named(
+                directory,
+                &rollback.component,
+                &rollback.file,
+                &rollback.proof,
+            )?;
+            Ok(())
+        })
+    }
+
+    fn publish(self, staged: Staged, verify: impl FnOnce(&File) -> Result<()>) -> Result<Self> {
         // A stale or substituted stage is also not authority to exchange.
         read_named(&staged.directory, PENDING, &staged.file, &staged.proof)?;
+        verify(&staged.directory)?;
         self.verify_current()?;
         exchange(&staged.directory).map_err(|_| REOPEN)?;
         self.acknowledge(staged)
     }
 
-    fn verify_current(&self) -> Result<()> {
+    fn current_envelope(&self) -> Result<Envelope> {
         owned_directory(&self.scope.root).map_err(|_| REOPEN)?;
         let current = profile_at(&self.scope.root).map_err(|_| REOPEN)?;
         self.scope.active.recheck(&current).map_err(|_| REOPEN)?;
@@ -120,14 +259,14 @@ impl ProtectedProfileSession {
             .active
             .recheck(&profile_at(&self.scope.root).map_err(|_| REOPEN)?)
             .map_err(|_| REOPEN)?;
-        Ok(())
+        Ok(envelope)
     }
 
-    fn stage(&self, data: &[u8]) -> Result<Staged> {
-        if data.len() > LIMIT {
-            return Err("Vault data exceeds 64 MiB.".into());
-        }
-        self.verify_current()?;
+    fn verify_current(&self) -> Result<()> {
+        self.current_envelope().map(drop)
+    }
+
+    fn vault_directory(&self) -> Result<File> {
         let vault = &self.scope.active.layout.vault;
         let directory =
             open_at(vault, c".", libc::O_RDONLY | libc::O_DIRECTORY).map_err(|_| REOPEN)?;
@@ -136,6 +275,15 @@ impl ProtectedProfileSession {
             &private_directory(&directory).map_err(|_| REOPEN)?,
         )
         .map_err(|_| REOPEN)?;
+        Ok(directory)
+    }
+
+    fn stage(&self, data: &[u8]) -> Result<Staged> {
+        if data.len() > LIMIT {
+            return Err("Vault data exceeds 64 MiB.".into());
+        }
+        self.verify_current()?;
+        let directory = self.vault_directory()?;
         let mut header = self.header.clone();
         header.header_nonce = random()?;
         header.body_nonce = random()?;

@@ -5,7 +5,7 @@ use std::{fs::File, io};
 
 #[path = "profile_save.rs"]
 mod save;
-pub use save::ProtectedProfileSession;
+pub use save::{ProtectedProfileSession, ProtectedRestoreSource, ProtectedRollback};
 
 /// Descriptor-bound admission for a cooperating Linux launcher. An error
 /// means unknown/blocked, never permission to read a legacy fallback.

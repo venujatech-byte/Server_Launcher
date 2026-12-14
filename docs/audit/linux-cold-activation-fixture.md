@@ -200,3 +200,33 @@ root/profile leases through its lifetime and derive any sidecar paths from the
 same checked root. Advisory checks on local filesystems coordinate only
 cooperating code. This is not protection from stale binaries, unrelated
 writers, or a same-UID directory replacement after the check.
+
+## Cold restore review and independent rollback (F-916)
+
+The dormant Linux restore controller owns an authenticated protected session
+and a privately owned read-only backup descriptor. It authenticates the source
+with its own passphrase and insists on the exact canonical, credential-free
+runtime schema. The review keeps verified bytes and rechecks the encrypted
+source descriptor and the recomputed candidate at explicit confirmation.
+Replace uses the full source. Merge can only add servers with new IDs from a
+backup with no other nondefault settings; it never rewrites existing records.
+This is not a general Merge implementation or a legacy JSON restore.
+
+Before the F912 exchange, the existing protected writer copies the starting
+authenticated ciphertext into a new private file under the held vault
+directory descriptor. The file is no-clobber, synced, independently reopened,
+and authenticated; it is not an automatic history entry. The writer rechecks
+the old generation, source and rollback prior to exchange and keeps F912's
+acknowledgment checks. A refused input, stale generation, pending save or
+rollback collision does not replace settings. If a later result is unconfirmed
+after rollback verification, the controller reports the retained copy's
+component and requires authenticated reopening, rather than retrying or claiming
+that the destination was unchanged. An incomplete rollback file is not
+automatically deleted or reused. This is not a crash or noncooperating
+writer guarantee.
+
+Disposable tests exercise both deliberate operations, bad source password and
+schema, credentials, unrelated Merge settings, wrong confirmation, source
+alias/staleness, destination staleness, collisions and retaining a verified
+rollback after a later failure. Nothing routes a native Settings screen,
+startup process, file picker, or legacy provider to this controller.

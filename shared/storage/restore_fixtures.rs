@@ -3,6 +3,7 @@
 
 use super::{
     admission::{self, admit, preserves_source, StrictJson},
+    restore_plan::{add_new_servers, UNSUPPORTED_MERGE},
     ConfigFile, PortableBackup,
 };
 use launcher_core::vault::{self, UnlockedVault, Vault};
@@ -11,7 +12,6 @@ use zeroize::Zeroizing;
 
 const SOURCE_CHANGED: &str = "Legacy source changed; review it again.";
 const PLAN_CHANGED: &str = "Restore no longer matches its review.";
-const UNSUPPORTED_MERGE: &str = "This fixture only admits additive server merges.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
@@ -98,7 +98,7 @@ fn decode_portable(data: &[u8]) -> Result<PortableBackup, String> {
 
 fn plan(
     mut current: PortableBackup,
-    mut incoming: PortableBackup,
+    incoming: PortableBackup,
     operation: Operation,
     format: Format,
 ) -> Result<(Preview, PortableBackup), String> {
@@ -107,25 +107,7 @@ fn plan(
     let candidate = match operation {
         Operation::Replace => incoming,
         Operation::Merge => {
-            // Don't infer an overwrite/credential/schema policy from a partial
-            // fixture. Full merge deliberately requires its own verified plan.
-            let servers = std::mem::take(&mut incoming.config.servers);
-            let defaults = serde_json::to_value(ConfigFile::default()).map_err(|_| PLAN_CHANGED)?;
-            let remaining = serde_json::to_value(incoming.config).map_err(|_| PLAN_CHANGED)?;
-            if remaining != defaults {
-                return Err(UNSUPPORTED_MERGE.into());
-            }
-            for server in servers {
-                if current
-                    .config
-                    .servers
-                    .iter()
-                    .any(|entry| entry.key == server.key)
-                {
-                    return Err(UNSUPPORTED_MERGE.into());
-                }
-                current.config.servers.push(server);
-            }
+            add_new_servers(&mut current.config, incoming.config, &ConfigFile::default())?;
             current
         }
     };

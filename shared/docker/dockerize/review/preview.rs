@@ -97,7 +97,7 @@ impl ProjectReview {
                                 self.error = None;
                                 match &file.review {
                                     FileReview::Local(review) => match review.apply(file.approved) {
-                                        Ok(()) => file.saved = true,
+                                        Ok(()) => file.mark_saved(self.facts.as_mut().filter(|_| self.source == "local")),
                                         Err(error) => self.error = Some(error),
                                     },
                                     FileReview::Remote(review) => {

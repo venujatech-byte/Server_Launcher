@@ -102,6 +102,7 @@ impl Manifests {
                 _ => {}
             }
         }
+        result.files.sort_unstable();
         result.digest = digest.finalize().into();
         Ok(result)
     }

@@ -158,12 +158,16 @@ impl ProjectReview {
                     return;
                 }
                 let recipe_error = recipe.as_ref().err().map(String::as_str);
-                let blocked = recipe_error.or_else(|| self.target_allowed(hosts).err());
+                let saving = self.save.iter().any(|file| file.pending.is_some());
+                let blocked = recipe_error.or_else(|| self.target_allowed(hosts).err())
+                    .or_else(|| saving.then_some("Wait for the SSH save to finish."));
                 if page::action_clicked(
                     ui, recipe.is_ok(),
                     page::focus_button(page::primary(ui, "Review Dockerfile")),
                     recipe_error.unwrap_or_default(),
                 ) {
+                    self.plan = None;
+                    self.preparing = None;
                     self.preview = Some(Preview::Dockerfile);
                     self.reveal_preview = true;
                 }

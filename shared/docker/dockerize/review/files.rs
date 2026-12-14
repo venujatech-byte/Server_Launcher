@@ -16,6 +16,23 @@ pub(super) enum FileReview {
 }
 
 impl SaveFile {
+    pub(super) fn mark_saved(&mut self, facts: Option<&mut Facts>) {
+        self.saved = true;
+        let Some(facts) = facts else { return };
+        match self.asset {
+            Asset::Dockerfile => facts.existing_dockerfile = true,
+            Asset::Ignore => facts.existing_ignore = true,
+            Asset::RecipeIgnore => facts.existing_recipe_ignore = true,
+            Asset::Compose => {
+                facts.existing_compose = true;
+                if !facts.manifests.has(self.asset.name()) {
+                    facts.manifests.files.push(self.asset.name());
+                    facts.manifests.files.sort_unstable();
+                }
+            }
+        }
+    }
+
     pub(super) fn new(asset: Asset, review: FileReview) -> Self {
         Self {
             asset,

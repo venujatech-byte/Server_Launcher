@@ -45,7 +45,7 @@ impl ProjectReview {
         for file in &mut self.save {
             if let Some(result) = poll_review(&mut file.pending) {
                 match result {
-                    Ok(()) => file.saved = true,
+                    Ok(()) => file.mark_saved(self.facts.as_mut()),
                     Err(error) => self.error = Some(error),
                 }
             }

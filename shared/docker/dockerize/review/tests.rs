@@ -79,3 +79,22 @@ fn server_review_routes_redis_and_flask_through_the_build_recipe() {
         assert!(!recipe.dockerfile.contains("--debug"));
     }
 }
+
+#[test]
+fn saving_reviewed_files_keeps_the_build_review_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("requirements.txt"), "flask").unwrap();
+    let mut review = ProjectReview::new("local".into(), root.display().to_string(), Default::default());
+    review.apply_detection(dockerize::detect_local(root).unwrap());
+    review.compose = true;
+    review.prepare_save(root, review.recipe().unwrap()).unwrap();
+    for file in &mut review.save {
+        let FileReview::Local(write) = &file.review else { unreachable!() };
+        write.apply(false).unwrap();
+        file.mark_saved(review.facts.as_mut());
+        assert_eq!(review.facts.as_ref(), Some(&dockerize::detect_local(root).unwrap()));
+    }
+    std::fs::write(root.join("requirements.txt"), "django").unwrap();
+    assert_ne!(review.facts.as_ref(), Some(&dockerize::detect_local(root).unwrap()));
+}

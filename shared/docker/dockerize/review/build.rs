@@ -13,6 +13,7 @@ impl ProjectReview {
         self.target_allowed(hosts)?;
         let directory = self.directory.clone();
         let packaged = self.profile.is_some_and(|p| p.setup == Setup::Service);
+        let npm = self.profile.is_none_or(|p| p.setup == Setup::Npm);
         let local_source = self.source == "local";
         let host = hosts.iter().find(|host| host.id == self.target).cloned();
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
@@ -35,6 +36,9 @@ impl ProjectReview {
                     return Err(
                         "Project metadata changed. Detect the project and review it again.".into(),
                     );
+                }
+                if npm {
+                    check_npm_snapshot(&facts.lock, &context.files)?;
                 }
                 ReviewedContext::Snapshot(Arc::new(context))
             } else {
@@ -110,4 +114,29 @@ impl ProjectReview {
             }
         });
     }
+}
+
+fn check_npm_snapshot(lock: &LockStatus, files: &[String]) -> Result<(), String> {
+    let locked = match lock {
+        LockStatus::Locked { file, .. } => Some(*file),
+        _ => None,
+    };
+    for name in std::iter::once("package.json").chain(locked) {
+        if !files.iter().any(|path| path == name) {
+            return Err(format!("The build context excludes {name}. Check Dockerfile.dockerignore and .dockerignore before retrying."));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn npm_snapshot_requires_the_reviewed_root_files() {
+    let lock = LockStatus::Locked { manager: dockerize::PackageManager::Npm, file: "npm-shrinkwrap.json" };
+    let mut files = vec!["sub/package.json".into(), "package-lock.json".into()];
+    assert!(check_npm_snapshot(&lock, &files).unwrap_err().contains("package.json"));
+    files.push("package.json".into());
+    assert!(check_npm_snapshot(&LockStatus::Unlocked, &files).is_ok());
+    assert!(check_npm_snapshot(&lock, &files).unwrap_err().contains("npm-shrinkwrap.json"));
+    files.push("npm-shrinkwrap.json".into());
+    assert!(check_npm_snapshot(&lock, &files).is_ok());
 }

@@ -19,6 +19,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D13. Saving generated files invalidates the next build | review/build.rs prepare_build and review/files.rs | High | Track confirmed source saves, exclude local exports of SSH projects and discard old plans before editing files. | Implemented, Rust regression compiled only |
 | D14. Changes to npm dependencies could pass review unnoticed | backend.rs detect | High | Fingerprint every manifest read, including package.json, npm locks and Vite configuration on local and SSH sources. | Implemented, Rust regression compiled only |
 | D15. npm lifecycle scripts cannot read project files | templates.rs node_setup | High | Copy source before installation for projects with install hooks or local dependencies. Keep the dependency cache layer for other projects. | Local postinstall fixture failed before and passed after. Rust regression compiled only |
+| D16. Ignore rules can exclude npm inputs after detection | review/build.rs prepare_build | Medium | Check the local snapshot for the root package manifest and selected lockfile before a local build or SSH upload. Preserve exclusions. | Implemented, regression compiled only |
 
 ## Add Server coverage
 

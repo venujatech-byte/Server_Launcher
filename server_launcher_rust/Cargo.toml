@@ -10,14 +10,14 @@ launcher-core = { path = "../shared" }
 getrandom = "0.4"
 regex = "1"
 socket2 = { version = "0.6", features = ["all"] }
-ironrdp = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", default-features = false, features = ["cliprdr", "connector", "core", "displaycontrol", "dvc", "graphics", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
-ironrdp-blocking = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4" }
-ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", features = ["openh264-libloading"] }
-ironrdp-rdpsnd-native = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", default-features = false, features = ["capture"] }
-ironrdp-rdpeai = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4" }
-ironrdp-rdpdr-native = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4" }
-ironrdp-mstsgu = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", features = ["rustls"] }
-ironrdp-tls = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", features = ["rustls-ring"] }
+ironrdp = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9", default-features = false, features = ["cliprdr", "connector", "core", "displaycontrol", "dvc", "graphics", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
+ironrdp-blocking = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9" }
+ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9", features = ["openh264-libloading"] }
+ironrdp-rdpsnd-native = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9", default-features = false, features = ["capture"] }
+ironrdp-rdpeai = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9" }
+ironrdp-rdpdr-native = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9" }
+ironrdp-mstsgu = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9", features = ["rustls"] }
+ironrdp-tls = { git = "https://github.com/Devolutions/IronRDP.git", rev = "64e7e5af293e117e352512a9243f2941d90226b9", features = ["rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rustls-native-certs = "0.8"
 x509-cert = { version = "0.2", default-features = false, features = ["std"] }

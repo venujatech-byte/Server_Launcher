@@ -43,10 +43,8 @@ pub mod theme;
 mod updater;
 pub mod wifi;
 
-use app::LauncherApp;
-use config::ConfigFile;
+use app::{LauncherApp, StartupSettings};
 use eframe::egui;
-use theme::ThemeMode;
 
 pub fn load_app_icon() -> Option<egui::IconData> {
     let png_bytes = include_bytes!("../assets/icon.png");
@@ -300,13 +298,8 @@ fn main() -> eframe::Result<()> {
         "Server Launcher",
         native_options,
         Box::new(|cc| {
-            let config_path = ConfigFile::default_path();
-            let config_file = ConfigFile::load_from_file(&config_path);
-            let initial_theme = config_file
-                .theme
-                .as_deref()
-                .map(ThemeMode::from_id_str)
-                .unwrap_or_default();
+            let settings = StartupSettings::open_legacy();
+            let initial_theme = settings.theme();
             cc.egui_ctx
                 .set_visuals(initial_theme.palette().egui_visuals());
 
@@ -348,7 +341,7 @@ fn main() -> eframe::Result<()> {
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
             cc.egui_ctx.set_style(style);
 
-            Ok(Box::new(LauncherApp::new(cc)))
+            Ok(Box::new(LauncherApp::new(cc, settings)))
         }),
     )?;
     launcher_logs::flush();

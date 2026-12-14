@@ -1,6 +1,7 @@
 impl LauncherApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (config_path, config_file, config_load_error) = Self::startup_settings();
+    pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
+        settings.start_logging();
+        let StartupSettings { path: config_path, config: config_file, load_error: config_load_error } = settings;
         let (services, app_autostart) = Self::start_configured_services(config_file.servers, config_file.app_autostart);
 
         let scanner = SystemPortScanner::new();

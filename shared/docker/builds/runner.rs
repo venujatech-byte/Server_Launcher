@@ -205,7 +205,7 @@ cat -- "$stage/metadata.json"
             .map_err(|_| if cancel.load(Ordering::Acquire) {
                 io::Error::from(io::ErrorKind::Interrupted)
             } else {
-                invalid("The build finished, but its image could not be verified on the selected engine.")
+                io::ErrorKind::NotConnected.into()
             })?;
         if image["Id"].as_str() != Some(expected) {
             return Err(invalid("The build finished, but the tag does not match its image ID on the selected engine."));

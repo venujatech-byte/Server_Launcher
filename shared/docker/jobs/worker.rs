@@ -7,6 +7,14 @@ fn diagnostic(message: String) -> String {
     redact(message.as_bytes(), &[])
 }
 
+fn unknown_reason(kind: io::ErrorKind, build: bool) -> &'static str {
+    match kind {
+        io::ErrorKind::FileTooLarge => "Client output exceeded the capture limit. Engine outcome could not be confirmed.",
+        io::ErrorKind::NotConnected if build => "Image verification unavailable. Reconnect and use Recheck engine state in Jobs. Verify the image ID before retrying.",
+        _ => "Engine outcome could not be confirmed.",
+    }
+}
+
 impl Pending {
     pub(super) fn run(self) {
         let build_target = {
@@ -104,12 +112,7 @@ impl Pending {
             // A killed client or lost connection does not establish what the engine did.
             Err(error) => {
                 let (_, live) = self.job.activity();
-                let mut text = if error.kind() == io::ErrorKind::FileTooLarge {
-                    "Client output exceeded the capture limit. Engine outcome could not be confirmed."
-                } else {
-                    "Engine outcome could not be confirmed."
-                }
-                .to_owned();
+                let mut text = unknown_reason(error.kind(), self.job.build.is_some()).to_owned();
                 if !live.trim().is_empty() {
                     text.push_str("\n\n");
                     text.push_str(&live);
@@ -131,4 +134,11 @@ impl Pending {
 fn job_diagnostics_keep_context_without_exposing_credentials() {
     let error = io::Error::new(io::ErrorKind::InvalidInput, "Buildx failed\nAuthorization: Bearer fixture");
     assert_eq!(diagnostic(error.to_string()), "Buildx failed\n[redacted]\n");
+}
+
+#[test]
+fn missing_build_verification_points_to_read_only_reconciliation() {
+    let kind = io::ErrorKind::NotConnected;
+    assert!(unknown_reason(kind, true).contains("Recheck engine state"));
+    assert!(!unknown_reason(kind, false).contains("image"));
 }

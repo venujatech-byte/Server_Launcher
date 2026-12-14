@@ -137,9 +137,9 @@ impl Plan {
                     package("Install Docker CLI", "apt-get update\nDEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove docker-ce-cli"),
                 ]);
             }
-            ("fedora", "dnf") => {
-                plan.method = "Fedora · docker-cli";
-                plan.steps.push(package("Install Docker CLI", "dnf -y install docker-cli"));
+            ("fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "ol", "dnf") => {
+                plan.method = "DNF · docker-ce-cli";
+                plan.steps.extend(engine::rpm_steps(facts, Mode::Cli)?);
             }
             ("alpine", "apk") => {
                 plan.method = "Alpine · docker-cli";

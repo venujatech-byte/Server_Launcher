@@ -2,6 +2,36 @@
 
 use super::{Facts, Mode, Plan, Privilege, Step, APT_REPO};
 
+pub(super) fn rpm_steps(facts: &Facts, mode: Mode) -> Result<[Step; 2], &'static str> {
+    let (major, minor) = facts.version.split_once('.').unwrap_or((&facts.version, "0"));
+    let arch = facts.arch.as_str();
+    let standard = matches!(arch, "x86_64" | "aarch64");
+    let supported = match (facts.id.as_str(), major) {
+        ("fedora", "44" | "45") => standard || arch == "ppc64le",
+        ("centos", "9" | "10") => {
+            facts.name.to_ascii_lowercase().contains("stream") && (standard || arch == "ppc64le")
+        }
+        ("rhel", "8" | "9" | "10") => standard || arch == "s390x",
+        ("rocky" | "almalinux" | "ol", "8" | "9" | "10") => standard,
+        _ => false,
+    };
+    if !supported || minor.parse::<u16>().is_err() {
+        return Err("Review Docker’s supported RPM releases and CPU architectures before installing.");
+    }
+    let (title, script) = match mode {
+        Mode::Cli => ("Install Docker CLI", RPM_CLI),
+        Mode::Engine => ("Install Docker Engine and plugins", RPM_INSTALL),
+    };
+    Ok([
+        Step {
+            title: "Configure Docker’s RPM repository and verify its signing key",
+            script: RPM_REPO,
+            elevated: true,
+        },
+        Step { title, script, elevated: true },
+    ])
+}
+
 const RPM_REPO: &str = r#"
 . /etc/os-release
 case "$ID" in
@@ -10,9 +40,16 @@ case "$ID" in
     ol) distro=oracle ;;
     *) exit 1 ;;
 esac
+for package in docker docker-cli docker-client docker-client-latest docker-common docker-latest docker-latest-logrotate docker-logrotate docker-selinux docker-engine-selinux docker-engine podman-docker moby-engine; do
+    if rpm -q "$package" >/dev/null 2>&1; then
+        printf 'Conflicting package %s is installed. Review the distribution instructions before replacing it.\n' "$package" >&2
+        exit 1
+    fi
+done
 base="https://download.docker.com/linux/$distro"
 if ! command -v curl >/dev/null 2>&1; then dnf -y install ca-certificates curl; fi
 if ! command -v gpg >/dev/null 2>&1; then dnf -y install gnupg2; fi
+if ! command -v cmp >/dev/null 2>&1; then dnf -y install diffutils; fi
 tmp=$(mktemp -d)
 staged=
 trap 'rm -rf -- "$tmp"; if [ -n "$staged" ]; then rm -f -- "$staged"; fi' EXIT
@@ -28,7 +65,7 @@ fi
 key=/etc/pki/rpm-gpg/RPM-GPG-KEY-docker-engine
 install -d -m 0755 /etc/pki/rpm-gpg
 if [ -e "$key" ] || [ -L "$key" ]; then
-    cmp -s "$tmp/gpg" "$key" || { printf '%s\n' 'A different Docker RPM key is already configured.' >&2; exit 1; }
+    [ -f "$key" ] && [ ! -L "$key" ] && cmp -s "$tmp/gpg" "$key" || { printf '%s\n' 'A different Docker RPM key is already configured.' >&2; exit 1; }
 else
     staged=$(mktemp /etc/pki/rpm-gpg/docker-engine.XXXXXX)
     install -m 0644 "$tmp/gpg" "$staged"
@@ -37,21 +74,35 @@ else
     staged=
 fi
 repo=/etc/yum.repos.d/docker-ce.repo
-if [ ! -e "$repo" ] && [ ! -L "$repo" ]; then
+curl --proto '=https' --proto-redir '=https' -fsSL "$base/docker-ce.repo" -o "$tmp/docker-ce.repo"
+if [ -e "$repo" ] || [ -L "$repo" ]; then
+    [ -f "$repo" ] && [ ! -L "$repo" ] && cmp -s "$tmp/docker-ce.repo" "$repo" || {
+        printf '%s\n' 'Review the existing Docker RPM repository before continuing.' >&2
+        exit 1
+    }
+else
     staged=$(mktemp /etc/yum.repos.d/docker-ce.XXXXXX)
-    curl --proto '=https' --proto-redir '=https' -fsSL "$base/docker-ce.repo" -o "$staged"
-    chmod 0644 "$staged"
+    install -m 0644 "$tmp/docker-ce.repo" "$staged"
     ln -- "$staged" "$repo"
 fi
 "#;
 
+const RPM_CLI: &str = r#"
+dnf -y --setopt=obsoletes=0 --setopt=docker-ce-stable.gpgcheck=1 \
+    --setopt=docker-ce-stable.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-docker-engine \
+    install docker-ce-cli
+"#;
+
 const RPM_INSTALL: &str = r#"
-for package in docker docker-client docker-client-latest docker-common docker-latest docker-latest-logrotate docker-logrotate docker-engine podman-docker moby-engine; do
-    if rpm -q "$package" >/dev/null 2>&1; then
-        printf 'Conflicting package %s is installed. Review the distribution instructions before replacing it.\n' "$package" >&2
-        exit 1
-    fi
-done
+. /etc/os-release
+if [ "$ID" != fedora ] && [ "$ID" != centos ]; then
+    for package in podman runc; do
+        if rpm -q "$package" >/dev/null 2>&1; then
+            printf 'Review conflicting package %s before installing Docker Engine.\n' "$package" >&2
+            exit 1
+        fi
+    done
+fi
 dnf -y --setopt=obsoletes=0 --setopt=docker-ce-stable.gpgcheck=1 \
     --setopt=docker-ce-stable.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-docker-engine \
     install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -263,14 +314,8 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
             ]);
         }
         ("fedora" | "rhel" | "centos" | "rocky" | "almalinux" | "ol", "dnf", "systemd") => {
-            if facts.id == "centos" && !facts.name.to_ascii_lowercase().contains("stream") {
-                return Err("Docker’s CentOS repository is for CentOS Stream. Use a supported release or follow the manual guide.");
-            }
             plan.method = "Docker Engine · official RPM repository";
-            plan.steps.extend([
-                step("Configure Docker’s RPM repository and verify its signing key", RPM_REPO, true),
-                step("Install Docker Engine and plugins", RPM_INSTALL, true),
-            ]);
+            plan.steps.extend(rpm_steps(facts, Mode::Engine)?);
         }
         ("alpine", "apk", "openrc") => {
             plan.method = "Docker Engine · Alpine community packages";

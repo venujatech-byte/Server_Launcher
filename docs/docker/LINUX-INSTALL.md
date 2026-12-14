@@ -20,3 +20,19 @@ Debian armhf for ARMv7 or arm64 for 64-bit; not ARMv6. Both newly acquired and
 pre-existing docker.asc must match the reviewed official Debian/Ubuntu key.
 The index check now looks for Docker's CLI in the selected suite and architecture.
 Keep APT's --no-remove guard. Resolve conflicting packages manually.
+
+## F-541: DNF
+
+Use Docker CE for both modes, not a mix of the Fedora moby-engine CLI and
+upstream docker-ce-cli. Reviewed the official repo files and matching RPM key
+on [Fedora](https://docs.docker.com/engine/install/fedora/) 44/45
+([43 reached end of life](https://discussion.fedoraproject.org/t/fedora-linux-43-has-reached-end-of-life/210034)),
+[CentOS Stream](https://docs.docker.com/engine/install/centos/) 9/10,
+[RHEL](https://docs.docker.com/engine/install/rhel/),
+[Rocky](https://docs.docker.com/engine/install/rockylinux/),
+[AlmaLinux](https://docs.docker.com/engine/install/almalinux/) and
+[Oracle Linux](https://docs.docker.com/engine/install/oraclelinux/) 8/9/10.
+Target x86_64/aarch64, plus ppc64le on Fedora and Stream, s390x on RHEL.
+Do not replace existing divergent repo files, remove conflicting packages,
+or change subscriptions or host repositories to satisfy dependencies.
+CentOS needs extras. DNF must resolve the selected packages itself.

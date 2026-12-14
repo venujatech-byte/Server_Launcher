@@ -93,3 +93,30 @@ fn apt_release_and_cpu_checks_apply_to_both_modes() {
         }
     }
 }
+
+#[test]
+fn rpm_plans_share_a_signed_source_without_installing_engine_for_cli_only() {
+    for (id, version, name, arch, valid) in [
+        ("fedora", "44", "", "ppc64le", true),
+        ("fedora", "43", "", "x86_64", false),
+        ("centos", "9", "CentOS Stream 9", "x86_64", true),
+        ("centos", "9", "CentOS", "x86_64", false),
+        ("rhel", "9.5", "", "s390x", true),
+        ("rocky", "10.1", "", "s390x", false),
+        ("almalinux", "8.10", "", "x86_64", true),
+        ("ol", "9.4", "", "aarch64", true),
+    ] {
+        let input = format!("platform=linux\nid={id}\nversion={version}\nname={name}\narch={arch}\nmanager=dnf\ninit=systemd\nprivilege=root\ndocker=no");
+        let facts = Facts::parse(input.as_bytes()).unwrap();
+        for mode in [Mode::Engine, Mode::Cli] {
+            let plan = Plan::build(&facts, mode, true);
+            assert_eq!(plan.is_ok(), valid);
+            if let Ok(plan) = plan {
+                assert!(plan.steps[0].script.contains("fingerprints"));
+                let install = plan.steps[1].script;
+                assert!(install.contains("docker-ce-cli"));
+                assert_eq!(install.contains("containerd.io"), mode == Mode::Engine);
+            }
+        }
+    }
+}

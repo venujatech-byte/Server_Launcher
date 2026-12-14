@@ -210,6 +210,10 @@ X-GNOME-UsesNotifications=true\n",
 pub fn ensure_linux_desktop_integration() {}
 
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = launcher_core::disable_process_dumps() {
+        eprintln!("Could not disable Linux process dumps: {error}");
+    }
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some()
         || std::env::var_os("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD").is_some()
     {

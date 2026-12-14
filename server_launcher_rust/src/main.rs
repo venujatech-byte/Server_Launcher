@@ -197,6 +197,10 @@ pub fn ensure_linux_desktop_integration() {}
 
 #[cfg_attr(windows, windows_subsystem = "windows")]
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = launcher_core::disable_process_dumps() {
+        eprintln!("Could not disable Linux process dumps: {error}");
+    }
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
         if let Err(error) = ssh_credentials::write_ssh_askpass_secret(None) {
             eprintln!("Server Launcher SSH askpass failed: {error}");

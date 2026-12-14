@@ -1,6 +1,6 @@
 use super::super::{
-    INVALID, Result,
-    file::{MAX_ENVELOPE_LEN, read_password_payload},
+    file::{read_password_payload, MAX_ENVELOPE_LEN},
+    Result, INVALID,
 };
 use std::{
     ffi::CStr,
@@ -11,6 +11,7 @@ use std::{
         unix::fs::MetadataExt,
     },
 };
+use zeroize::Zeroizing;
 
 /// Advisory Linux lease on an existing private profile directory object.
 ///
@@ -18,8 +19,8 @@ use std::{
 /// trusted local filesystem with exclusive advisory directory locks; remote
 /// and distributed filesystems are not covered. The caller must supply a
 /// trusted, already-open directory; this API does not resolve a
-/// profile pathname or make an unlocked pathname safe. It neither creates
-/// storage nor authenticates, reads or modifies vault contents.
+/// profile pathname or make an unlocked pathname safe. Acquiring a lease
+/// neither creates storage nor reads or modifies vault contents.
 pub struct ProfileLease {
     directory: File,
     layout: Layout,
@@ -85,15 +86,15 @@ impl ProfileLease {
         &self,
         directory: &File,
         password: &str,
-    ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    ) -> Result<Zeroizing<Vec<u8>>> {
         self.read_checked(directory, |file| read_password_payload(file, password))
     }
 
     fn read_checked(
         &self,
         directory: &File,
-        read: impl FnOnce(&File) -> Result<zeroize::Zeroizing<Vec<u8>>>,
-    ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        read: impl FnOnce(&File) -> Result<Zeroizing<Vec<u8>>>,
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let verify = |result: io::Result<()>| result.map_err(|_| INVALID);
         verify(self.recheck(directory))?;
         let expected = private_file(&self.layout.data).map_err(|_| INVALID)?;
@@ -219,3 +220,7 @@ fn unsafe_layout() -> io::Error {
 #[cfg(test)]
 #[path = "profile_lease_api_fixture.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "profile_unlock_fixture.rs"]
+mod unlock_fixtures;

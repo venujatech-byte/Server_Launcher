@@ -13,7 +13,7 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux build dependencies
         run: |
@@ -23,9 +23,9 @@ jobs:
             libwebkit2gtk-4.1-dev librsvg2-dev libx11-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxdo-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: server_launcher_rust
 
@@ -40,7 +40,7 @@ jobs:
         run: tar -czf server_launcher-linux-x86_64.tar.gz LICENSE -C server_launcher_rust/target/release server_launcher
 
       - name: Upload Linux tarball
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: server_launcher-linux-x86_64.tar.gz
           archive: false

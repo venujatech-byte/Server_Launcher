@@ -91,3 +91,24 @@ fn corruption_limits_and_failed_updates_preserve_source() {
     assert!(v.save(b"changed").is_err());
     assert_eq!(fs::read(&path).unwrap(), &bytes[..bytes.len() - 1]);
 }
+
+#[test]
+fn restore_validates_before_mutating_and_only_replaces_the_encrypted_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let target_path = dir.path().join("settings.slvault");
+    let source_path = dir.path().join("fixture.slbackup");
+    let mut target = Vault::create(&target_path, "active phrase", b"old").unwrap();
+    let source = Vault::create(&source_path, "backup phrase", b"restored payload").unwrap();
+    let before = fs::read(&target_path).unwrap();
+    let source_bytes = fs::read(&source_path).unwrap();
+    assert!(target.restore_with_rollback(&source, |_| Err("unrecognized schema".into())).is_err());
+    assert_eq!(fs::read(&target_path).unwrap(), before);
+    assert!(!dir.path().join("backups").exists());
+    let rollback = target.restore_with_rollback(&source, |data| {
+        assert_eq!(data, b"restored payload");
+        Ok(())
+    }).unwrap();
+    assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+    assert_eq!(&*Vault::open(&rollback).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"old");
+    assert_eq!(&*Vault::open(&target_path).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"restored payload");
+}

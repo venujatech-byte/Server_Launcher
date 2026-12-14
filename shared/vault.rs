@@ -221,6 +221,19 @@ impl UnlockedVault {
         Ok(path)
     }
 
+    /// Restore the exact authenticated generation already selected by the caller.
+    /// Only an encrypted destination is accepted. The schema check must validate
+    /// the complete payload without changing application state.
+    pub fn restore_with_rollback(
+        &mut self,
+        source: &UnlockedVault,
+        validate: impl FnOnce(&[u8]) -> Result<()>,
+    ) -> Result<PathBuf> {
+        let data = source.read()?;
+        validate(&data)?;
+        self.replace_with_rollback(&data)
+    }
+
     fn save_inner(&mut self, data: &[u8], rollback: Option<&Path>) -> Result<()> {
         if data.len() > LIMIT {
             return Err("Vault data exceeds 64 MiB.".into());

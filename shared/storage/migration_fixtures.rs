@@ -141,3 +141,58 @@ fn ambiguous_or_lossy_settings_leave_no_archive_and_keep_the_exact_source() {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
+
+// Exercise the same pure load/save projection used by both actual LauncherApp
+// constructors and their shared snapshot writer, without constructing either.
+#[test]
+fn admitted_theme_and_journal_are_stable_across_runtime_load_and_save() {
+    use super::runtime_settings::RuntimeSettings;
+
+    for (source, expected_theme, expected_interval) in [
+        (
+            br#"{"servers":[],"ssh_hosts":[],"future":{"keep":true}}"#.as_slice(),
+            "dark",
+            0,
+        ),
+        (
+            br#"{"servers":[],"ssh_hosts":[],"theme":"gtk4","journal_refresh_interval":17}"#
+                .as_slice(),
+            "gtk4",
+            17,
+        ),
+    ] {
+        let original = source.to_vec();
+        let portable = prepare_credential_free_settings(source).unwrap();
+        let mut decoded = PortableBackup::from_bytes(&portable).unwrap();
+        assert_eq!(decoded.config.theme.as_deref(), Some(expected_theme));
+        assert_eq!(
+            decoded.config.journal_refresh_interval,
+            Some(expected_interval)
+        );
+        (
+            decoded.config.theme,
+            decoded.config.journal_refresh_interval,
+        ) = RuntimeSettings::load(&decoded.config).saved_fields();
+        assert_eq!(super::admission::encode(&decoded).unwrap(), portable);
+        assert_eq!(source, original);
+    }
+}
+
+#[test]
+fn explicit_settings_that_the_runtime_would_rewrite_are_refused() {
+    use super::admission::RUNTIME_CHANGE;
+
+    for source in [
+        br#"{"servers":[],"ssh_hosts":[],"theme":"midnight"}"#.as_slice(),
+        br#"{"servers":[],"ssh_hosts":[],"theme":"no-longer-known"}"#.as_slice(),
+        br#"{"servers":[],"ssh_hosts":[],"theme":null}"#.as_slice(),
+        br#"{"servers":[],"ssh_hosts":[],"journal_refresh_interval":null}"#.as_slice(),
+    ] {
+        let original = source.to_vec();
+        assert_eq!(
+            prepare_credential_free_settings(source).unwrap_err(),
+            RUNTIME_CHANGE
+        );
+        assert_eq!(source, original);
+    }
+}

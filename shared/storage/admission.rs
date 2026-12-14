@@ -1,7 +1,7 @@
 //! Read-only preparation of a lossless subset of legacy launcher settings.
 //! Callers must establish profile ownership and check generations separately.
 
-use super::{BackupSecrets, ConfigFile, PortableBackup};
+use super::{runtime_settings::RuntimeSettings, BackupSecrets, ConfigFile, PortableBackup};
 use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
@@ -12,6 +12,8 @@ const TOO_LARGE: &str = "Settings exceed the vault payload limit.";
 pub(super) const INVALID: &str = "Expected complete, unambiguous launcher settings.";
 pub(super) const SECRETS: &str = "Settings with saved credentials need a separate migration.";
 pub(super) const LOSSY: &str = "Typed settings would drop or change an existing field.";
+pub(super) const RUNTIME_CHANGE: &str =
+    "An explicit theme or journal interval would change on the next settings save.";
 
 // Unlike deserializing directly into Value, reject duplicates in every object
 // before a typed decoder or an opaque extension map can discard either value.
@@ -82,7 +84,37 @@ pub(super) fn preserves_source(source: &Value, round_trip: &Value) -> bool {
     }
 }
 
+// Restore fixtures model the DTO merge only; an omitted value is not an
+// instruction to change the destination's settings.
+#[cfg(test)]
 pub(super) fn admit(source: &[u8]) -> Result<PortableBackup, String> {
+    admit_with(source, |_, _| Ok(()))
+}
+
+pub(super) fn admit_for_runtime(source: &[u8]) -> Result<PortableBackup, String> {
+    admit_with(source, |raw, config| {
+        let (theme, journal_refresh_interval) = RuntimeSettings::load(config).saved_fields();
+        if raw
+            .get("theme")
+            .is_some_and(|value| value.as_str() != theme.as_deref())
+            || raw
+                .get("journal_refresh_interval")
+                .is_some_and(|value| value.as_u64() != journal_refresh_interval.map(u64::from))
+        {
+            return Err(RUNTIME_CHANGE.into());
+        }
+        // Materialize actual runtime defaults only where the source omitted
+        // the field. The candidate must also be stable on the next save.
+        config.theme = theme;
+        config.journal_refresh_interval = journal_refresh_interval;
+        Ok(())
+    })
+}
+
+fn admit_with(
+    source: &[u8],
+    project: impl FnOnce(&Value, &mut ConfigFile) -> Result<(), String>,
+) -> Result<PortableBackup, String> {
     if source.len() > MAX_BYTES {
         return Err(TOO_LARGE.into());
     }
@@ -110,12 +142,14 @@ pub(super) fn admit(source: &[u8]) -> Result<PortableBackup, String> {
     }
     // Deserialize directly from the already checked bytes instead of cloning
     // the complete JSON tree (opaque settings may contain large user values).
-    let config: ConfigFile = serde_json::from_slice(source).map_err(|_| INVALID)?;
+    let mut config: ConfigFile = serde_json::from_slice(source).map_err(|_| INVALID)?;
 
     let encoded = serde_json::to_value(&config).map_err(|_| INVALID)?;
     if !preserves_source(&raw, &encoded) {
         return Err(LOSSY.into());
     }
+
+    project(&raw, &mut config)?;
 
     // Do not call PortableBackup::capture: it can look up saved credentials.
     let credentials = config

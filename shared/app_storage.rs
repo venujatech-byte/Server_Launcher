@@ -1,7 +1,12 @@
+mod runtime_settings { include!("storage/runtime_settings.rs"); }
 include!("storage/startup.rs");
 
 impl LauncherApp {
     fn build_config_snapshot(&self, ssh_hosts: Vec<SshRemoteHost>) -> ConfigFile {
+        let (theme, journal_refresh_interval) = runtime_settings::RuntimeSettings {
+            theme: self.theme,
+            journal_refresh_interval: self.journal_refresh_interval,
+        }.saved_fields();
         let package_downloads = self.remote_apps_managers.iter()
             .map(|(endpoint, state)| (endpoint.clone(), state.downloads()))
             .chain(std::iter::once(("local".into(), self.apps_manager.downloads())))
@@ -16,10 +21,10 @@ impl LauncherApp {
             scripts: self.scripts.clone(),
             saved_commands: self.saved_commands.clone(),
             package_downloads,
-            theme: Some(self.theme.id_str().to_string()),
+            theme,
             accent_color: self.custom_accent_color.clone(),
             app_autostart: self.app_autostart,
-            journal_refresh_interval: Some(self.journal_refresh_interval),
+            journal_refresh_interval,
             ssh_idle: self.ssh_idle,
             ssh_probe_timeouts: self.ssh_probe_timeouts,
             remote_desktop: self.remote_desktop_settings.clone(),

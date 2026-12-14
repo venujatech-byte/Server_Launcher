@@ -222,7 +222,7 @@ mod admission;
 pub(super) fn prepare_credential_free_settings(
     source: &[u8],
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
-    admission::encode(&admission::admit(source)?)
+    admission::encode(&admission::admit_for_runtime(source)?)
 }
 
 #[cfg(test)]

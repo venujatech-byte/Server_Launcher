@@ -2,6 +2,7 @@ impl LauncherApp {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
         settings.start_logging();
         let StartupSettings { path: config_path, config: config_file, load_error: config_load_error } = settings;
+        let runtime = runtime_settings::RuntimeSettings::load(&config_file);
         let (services, app_autostart) = Self::start_configured_services(config_file.servers, config_file.app_autostart);
 
         let scanner = SystemPortScanner::new();
@@ -45,11 +46,7 @@ impl LauncherApp {
         let remote_terminal_inputs = HashMap::new();
         let remote_connection_status = Arc::new(Mutex::new(HashMap::new()));
         let remote_connecting = Arc::new(Mutex::new(BTreeSet::new()));
-        let theme = config_file
-            .theme
-            .as_deref()
-            .map(ThemeMode::from_id_str)
-            .unwrap_or_default();
+        let theme = runtime.theme;
         let custom_accent_color = config_file.accent_color.clone();
 
         let script_executions = Self::start_configured_scripts(&scripts);
@@ -170,7 +167,7 @@ impl LauncherApp {
             service_search_query: String::new(),
             service_action_msg: None,
             service_enabled_cache: HashMap::new(),
-            journal_refresh_interval: config_file.journal_refresh_interval.unwrap_or(0),
+            journal_refresh_interval: runtime.journal_refresh_interval,
             last_journal_refresh: Instant::now(),
 
             systemd_tab: SystemdTab::Status,

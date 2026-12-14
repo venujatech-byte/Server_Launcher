@@ -15,7 +15,7 @@ impl StartupSettings {
     }
 
     pub(crate) fn theme(&self) -> ThemeMode {
-        self.config.theme.as_deref().map(ThemeMode::from_id_str).unwrap_or_default()
+        runtime_settings::RuntimeSettings::load(&self.config).theme
     }
 
     fn start_logging(&self) {

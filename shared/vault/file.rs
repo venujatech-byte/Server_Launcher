@@ -1,0 +1,165 @@
+use super::*;
+use std::io::{Read, Write};
+
+fn parent(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+fn input_file(path: &Path) -> Result<fs::File> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err("Select a regular backup file, not a link.".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .read(true)
+        .open(path)
+        .map_err(|_| "Could not open the backup.")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(INVALID.into());
+    }
+    Ok(file)
+}
+
+pub fn read_legacy(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    let mut data = Zeroizing::new(Vec::new());
+    input_file(path)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut data)
+        .map_err(|_| "Could not read the backup.")?;
+    if data.len() > LIMIT {
+        return Err("Backup exceeds 64 MiB.".into());
+    }
+    Ok(data)
+}
+
+impl Vault {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut file = input_file(path)?;
+        let mut prefix = [0; 8];
+        file.read_exact(&mut prefix).map_err(|_| INVALID)?;
+        let n = u32::from_be_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize;
+        if &prefix[..4] != MAGIC || n > 8192 {
+            return Err(INVALID.into());
+        }
+        let mut encoded = vec![0; n];
+        file.read_exact(&mut encoded).map_err(|_| INVALID)?;
+        let header: Header = serde_json::from_slice(&encoded).map_err(|_| INVALID)?;
+        if serde_json::to_vec(&header).map_err(|_| INVALID)? != encoded {
+            return Err(INVALID.into());
+        }
+        let mut tag = [0; 16];
+        file.read_exact(&mut tag).map_err(|_| INVALID)?;
+        let mut body = Vec::new();
+        file.take((LIMIT + 17) as u64)
+            .read_to_end(&mut body)
+            .map_err(|_| INVALID)?;
+        if !(16..=LIMIT + 16).contains(&body.len()) {
+            return Err(INVALID.into());
+        }
+        Ok(Self {
+            path: path.into(),
+            header,
+            tag,
+            body,
+        })
+    }
+
+    pub(super) fn persist(&mut self, key: &Key, overwrite: bool) -> Result<()> {
+        let parent = parent(&self.path);
+        let mut dir = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir.mode(0o700);
+        }
+        dir.recursive(true)
+            .create(parent)
+            .map_err(|_| "Cannot create the vault directory.")?;
+        let bytes = serde_json::to_vec(&self.header).map_err(|_| INVALID)?;
+        self.tag = seal(key, self.header.header_nonce, &bytes, &[])?
+            .try_into()
+            .map_err(|_| INVALID)?;
+        let mut temp =
+            tempfile::NamedTempFile::new_in(parent).map_err(|_| "Cannot stage the vault file.")?;
+        temp.write_all(MAGIC)
+            .and_then(|_| temp.write_all(&(bytes.len() as u32).to_be_bytes()))
+            .and_then(|_| temp.write_all(&bytes))
+            .and_then(|_| temp.write_all(&self.tag))
+            .and_then(|_| temp.write_all(&self.body))
+            .and_then(|_| temp.as_file().sync_all())
+            .map_err(|_| "Cannot write the vault file.")?;
+        // Reopen and authenticate the staged file before committing it.
+        let staged = Self::open(temp.path())?;
+        staged.verify(key)?;
+        if staged.body != self.body || staged.tag != self.tag {
+            return Err(INVALID.into());
+        }
+        if overwrite {
+            temp.persist(&self.path)
+                .map_err(|_| "Cannot replace the vault file.")?;
+        } else {
+            temp.persist_noclobber(&self.path)
+                .map_err(|_| "Cannot create the vault file. Choose a new name.")?;
+        }
+        #[cfg(unix)]
+        fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| "Vault replaced, but directory sync failed. Reopen before continuing.")?;
+        Ok(())
+    }
+}
+
+impl UnlockedVault {
+    pub(super) fn commit(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
+        header.header_nonce = random()?;
+        let mut next = Vault {
+            path: self.vault.path.clone(),
+            header,
+            tag: [0; 16],
+            body,
+        };
+        // A second app instance or a restored backup may have replaced the file.
+        // Keep the advisory lock off the inode being replaced. Locking the vault
+        // itself would also prevent a second verification handle on Windows.
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let guard = options
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(next.path.with_added_extension("lock"))
+            .map_err(|_| "Cannot acquire a vault lock.")?;
+        guard
+            .try_lock()
+            .map_err(|_| "Vault is busy. Retry after the other writer finishes.")?;
+        let mut disk = Vault::open(&next.path)?;
+        disk.verify(&self.key)?;
+        if disk.tag != self.vault.tag || disk.body != self.vault.body {
+            return Err("Vault changed. Reopen before saving.".into());
+        }
+        if let Some(path) = rollback {
+            disk.path = path.into();
+            disk.header.header_nonce = random()?;
+            disk.persist(&self.key, false)
+                .map_err(|_| "Could not secure the rollback copy. Original unchanged.")?;
+            // Make a newly created backups directory durable before replacement.
+            #[cfg(unix)]
+            fs::File::open(parent(&next.path)).and_then(|dir| dir.sync_all())
+                .map_err(|_| "Could not sync the rollback directory. Original unchanged.")?;
+        }
+        next.persist(&self.key, true)?;
+        self.vault = next;
+        Ok(())
+    }
+}

@@ -1,0 +1,93 @@
+use super::*;
+
+#[test]
+fn password_recovery_rewrap_and_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slbackup");
+    let data = br#"{"servers":[],"unknown":{"v":1}}"#;
+    let mut v = Vault::create(&path, "sample phrase", data).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert!(Vault::open(&path).unwrap().unlock("incorrect").is_err());
+    let recovery = v.issue_recovery_key().unwrap();
+    let before = v.vault.body.clone();
+    v.rewrap("next phrase").unwrap();
+    assert_eq!(before, v.vault.body);
+    assert!(Vault::open(&path).unwrap().unlock("sample phrase").is_err());
+    let mut v = v.lock().unlock("next phrase").unwrap();
+    let nonce = v.vault.header.body_nonce;
+    v.save(data).unwrap();
+    assert_ne!(nonce, v.vault.header.body_nonce);
+    assert_ne!(before, v.vault.body);
+    let recovered = Vault::open(&path).unwrap().recover(&recovery).unwrap();
+    assert_eq!(&*recovered.read().unwrap(), data);
+}
+
+#[test]
+fn local_key_mode_is_explicit_and_authenticated_without_os_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut v = Vault::create(&path, "sample phrase", b"data").unwrap();
+    assert!(Vault::open(&path).unwrap().unlock_os().is_err()); // no OS reference
+    let recovery = v.issue_recovery_key().unwrap();
+    let key = Zeroizing::new(random().unwrap());
+    let mut header = v.vault.header.clone();
+    header.primary = wrap(&v.key, &key, PRIMARY).unwrap();
+    header.key_mode = Mode::Os { reference: "synthetic".into() };
+    v.commit(header, v.vault.body.clone(), None).unwrap();
+    assert!(Vault::open(&path).unwrap().unlock("sample phrase").is_err());
+    assert!(Vault::open(&path).unwrap().open_slot(&key, false).is_ok());
+    let mut tampered = Vault::open(&path).unwrap();
+    tampered.header.key_mode = Mode::Os { reference: "wrong".into() };
+    assert!(tampered.recover(&recovery).is_err());
+    let mut recovered = Vault::open(&path).unwrap().recover(&recovery).unwrap();
+    recovered.rewrap("next phrase").unwrap();
+    assert_eq!(&*recovered.lock().unlock("next phrase").unwrap().read().unwrap(), b"data");
+}
+
+#[test]
+fn replacing_snapshots_only_a_verified_current_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut v = Vault::create(&path, "fixture", b"old").unwrap();
+    let stale = Vault::open(&path).unwrap();
+    let before = fs::read(&path).unwrap();
+    let folder = dir.path().join("backups");
+    fs::write(&folder, b"occupied").unwrap();
+    assert!(v.replace_with_rollback(b"new").is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    fs::rename(&folder, dir.path().join("other")).unwrap();
+    let copy = v.replace_with_rollback(b"new").unwrap();
+    assert_eq!(copy.parent(), Some(folder.as_path()));
+    assert_eq!(&*Vault::open(&copy).unwrap().unlock("fixture").unwrap().read().unwrap(), b"old");
+    assert!(stale.unlock("fixture").unwrap().replace_with_rollback(b"stale").is_err());
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    assert_eq!(&*Vault::open(&path).unwrap().unlock("fixture").unwrap().read().unwrap(), b"new");
+}
+
+#[test]
+fn corruption_limits_and_failed_updates_preserve_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slbackup");
+    let mut v = Vault::create(&path, "sample phrase", b"[]").unwrap();
+    let key = v.issue_recovery_key().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(Vault::create(&path, "another", b"changed").is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let mut bad = Vault::open(&path).unwrap();
+    bad.header.primary.wrapped[0] ^= 1;
+    assert!(bad.recover(&key).is_err()); // recovery must also authenticate the primary slot
+    let mut bad = Vault::open(&path).unwrap();
+    let Mode::Password { argon2id, .. } = &mut bad.header.key_mode else { panic!() };
+    argon2id[0] = u32::MAX;
+    assert!(bad.unlock("sample phrase").is_err());
+    for i in [0, 7, 8, bytes.len() - 1] {
+        fs::write(&path, &bytes[..i]).unwrap();
+        assert!(Vault::open(&path).and_then(|v| v.recover(&key)).is_err());
+    }
+    assert!(v.save(b"changed").is_err());
+    assert_eq!(fs::read(&path).unwrap(), &bytes[..bytes.len() - 1]);
+}

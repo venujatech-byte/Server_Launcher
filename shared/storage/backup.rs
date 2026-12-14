@@ -1,0 +1,147 @@
+use super::*;
+
+/// A preview contains counts only. Never retain a decrypted backup in egui state.
+pub(crate) struct BackupPreview {
+    pub servers: usize,
+    pub ssh_hosts: usize,
+    pub adb_devices: usize,
+    pub scripts: usize,
+    pub saved_commands: usize,
+    pub autostart_items: usize,
+    pub encrypted: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortableBackup {
+    backup_version: u8,
+    config: ConfigFile,
+    credentials: BTreeMap<String, BackupSecrets>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupSecrets {
+    ssh: String,
+    rdp: String,
+    vnc: String,
+}
+
+impl Drop for BackupSecrets {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.ssh.zeroize();
+        self.rdp.zeroize();
+        self.vnc.zeroize();
+    }
+}
+
+impl PortableBackup {
+    fn capture(mut config: ConfigFile) -> Result<Self, String> {
+        use crate::remote_desktop::credentials::{load, DesktopProtocol};
+        let mut credentials = BTreeMap::new();
+        for host in &mut config.ssh_hosts {
+            // Never export a reference to another machine's OS credential store.
+            let mut secrets = BackupSecrets { ssh: std::mem::take(&mut host.password), rdp: String::new(), vnc: String::new() };
+            if let Some(reference) = host.credential_ref.take() {
+                if secrets.ssh.is_empty() {
+                    secrets.ssh = crate::ssh_credentials::load(&reference, &crate::ssh_credentials::binding(host))?;
+                }
+            }
+            for (protocol, field) in [(DesktopProtocol::Rdp, &mut secrets.rdp), (DesktopProtocol::Vnc, &mut secrets.vnc)] {
+                if let Some(mut value) = load(host, protocol)? {
+                    *field = std::mem::take(&mut *value);
+                }
+            }
+            if let Some(p) = &mut host.rdp { p.credential_ref = None; }
+            if let Some(p) = &mut host.vnc { p.credential_ref = None; }
+            credentials.insert(host.id.clone(), secrets);
+        }
+        let backup = Self { backup_version: 1, config, credentials };
+        backup.validate()?;
+        Ok(backup)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        crate::config::validate_ids(&self.config)?;
+        if self.backup_version != 1 || self.credentials.len() != self.config.ssh_hosts.len() {
+            return Err("Unrecognized or incomplete backup.".into());
+        }
+        for host in &self.config.ssh_hosts {
+            let secrets = self.credentials.get(&host.id).ok_or("Missing backup entry.")?;
+            if !host.password.is_empty() || crate::remote_desktop::credentials::references(host).next().is_some()
+                || (host.rdp.is_none() && !secrets.rdp.is_empty())
+                || (host.vnc.is_none() && !secrets.vnc.is_empty()) {
+                return Err("Invalid backup credential mapping.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LauncherApp {
+    pub fn export_encrypted_backup(&self, path: &Path, password: &str) -> Result<(), String> {
+        if self.config_load_error.is_some() {
+            return Err("Resolve settings errors before exporting a full backup.".into());
+        }
+        if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("slbackup")) {
+            return Err("Use a new .slbackup file.".into());
+        }
+        if password.trim().is_empty() { return Err("Enter a backup passphrase.".into()); }
+        let backup = PortableBackup::capture(self.build_config_snapshot(self.ssh_hosts.clone()))?;
+        let data = zeroize::Zeroizing::new(serde_json::to_vec(&backup).map_err(|_| "Cannot serialize backup.")?);
+        launcher_core::vault::Vault::create(path, password, &data)?;
+        if launcher_core::vault::Vault::open(path)?.unlock(password)?.read()? != data {
+            return Err("Written backup did not match the requested data.".into());
+        }
+        Ok(())
+    }
+
+    pub fn preview_backup(&self, path: &Path, password: &str) -> Result<BackupPreview, String> {
+        use launcher_core::vault::Vault;
+        let encrypted = !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json"));
+        let cfg = if encrypted {
+            let data = Vault::open(path)?.unlock(password)?.read()?;
+            let backup: PortableBackup = serde_json::from_slice(&data).map_err(|_| "Invalid backup data.")?;
+            backup.validate()?;
+            backup.config
+        } else {
+            Self::read_json(path, crate::config::parse_import)?.0
+        };
+        Ok(BackupPreview::new(&cfg, encrypted))
+    }
+}
+
+impl BackupPreview {
+    pub(super) fn new(cfg: &ConfigFile, encrypted: bool) -> Self {
+        Self {
+            servers: cfg.servers.len(),
+            ssh_hosts: cfg.ssh_hosts.len(),
+            adb_devices: cfg.adb_devices.len(),
+            scripts: cfg.scripts.len(),
+            saved_commands: cfg.saved_commands.len(),
+            autostart_items: cfg.servers.iter().filter(|s| s.autostart).count()
+                + cfg.scripts.iter().filter(|s| s.autostart).count(),
+            encrypted,
+        }
+    }
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+
+    #[test]
+    fn portable_backup_separates_secrets_and_rejects_missing_mappings() {
+        let cfg: ConfigFile = serde_json::from_str(r#"{
+            "servers":[{"key":"a","name":"A","command":"example","env":{"API":"test"},"headers":{"Token":"test"}}],
+            "ssh_hosts":[{"id":"h","name":"Example","host":"example.invalid","password":"fixture"}]
+        }"#).unwrap();
+        let mut backup = PortableBackup::capture(cfg).unwrap();
+        assert!(backup.config.ssh_hosts[0].password.is_empty());
+        assert_eq!(backup.credentials["h"].ssh, "fixture");
+        assert_eq!(backup.config.servers[0].headers["Token"], "test");
+        backup.credentials.clear();
+        assert!(backup.validate().is_err());
+    }
+}

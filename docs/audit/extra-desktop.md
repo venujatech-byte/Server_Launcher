@@ -87,3 +87,17 @@ The dispatcher file shrank from 3,587 to 276 lines; this is a split, not a
 (except tail-return syntax), all 4,310 setup literals, the test bodies and
 comments. Both locked workspace checks passed with existing warnings.
 No install, uninstall or service command was executed.
+
+## F-715 · maintenance · setup responsibilities
+
+At `setup/model.rs:308–757`, `exec.rs:104–375` and `registry.rs:81–548`,
+inventory parsing, removal previews and target validation were mixed with
+their callers and fixtures. Keep each module's public entry points; extract
+its helpers and tests under matching directory names. Separate ownership
+package rules and warnings, manual removal and legacy instructions. Attach
+the existing SLD/1 parser documentation to the parser rather than unrelated
+XFCE helpers. Leave embedded installation scripts in their original locations.
+
+The only setup literal changes since F-714 were seven test-only relative paths
+that now resolve to the same registry JSON. Locked workspace checks passed on
+Linux and Windows GNU with existing warnings. Host commands were not run.

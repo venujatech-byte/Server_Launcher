@@ -1,5 +1,5 @@
-//! End-to-end cold activation ONLY within a test-owned TempDir. The path-based
-//! writer below is the real vault crate API, not a production cutover entry.
+//! End-to-end cold activation only within a test-owned TempDir. The backend
+//! publishes by descriptor; this fixture is not a production cutover entry.
 
 use super::{prepare_credential_free_settings, PortableBackup};
 use launcher_core::vault::{
@@ -107,40 +107,10 @@ impl Fixture {
             .pin_legacy_source(&root)
             .map_err(|err| err.to_string())?;
         let candidate = prepare_credential_free_settings(source.bytes())?;
-        source.recheck(&root).map_err(|err| err.to_string())?;
         let profile = File::open(self.profile()).map_err(|err| err.to_string())?;
-
-        // This path writer is deliberately confined to our own disposable
-        // filesystem layout. Production still needs a descriptor writer.
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(self.stage())
-            .map_err(|err| err.to_string())?;
-        Vault::create(&self.active(), create_factor, &candidate)?;
-        let fresh = Vault::open(&self.active())?.unlock(reopen_factor)?.read()?;
-        PortableBackup::from_bytes(&fresh)?;
-        if fresh != candidate {
-            return Err("fresh fixture envelope did not match admission".into());
-        }
-
-        let stage = File::open(self.stage()).map_err(|err| err.to_string())?;
-        stage
-            .sync_all()
-            .and_then(|_| profile.sync_all())
-            .map_err(|err| err.to_string())?;
-        source.recheck(&root).map_err(|err| err.to_string())?;
-        // Only publish after durable stage sync and independent auth plus
-        // exact equality. If anything is ambiguous, leave it blocked.
-        let marker = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(self.marker())
-            .map_err(|err| err.to_string())?;
-        marker
-            .sync_all()
-            .and_then(|_| stage.sync_all())
-            .map_err(|err| err.to_string())?;
+        source
+            .stage_activation(&root, create_factor, prepare_credential_free_settings)?
+            .publish(&root, reopen_factor)?;
         drop(source);
 
         let active = transition.promote(&root).map_err(|err| err.to_string())?;
@@ -258,4 +228,86 @@ fn source_pin_requires_reserve_and_rejects_a_changed_generation_without_a_write(
     );
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
     assert!(!fixture.stage().exists());
+}
+
+#[test]
+fn existing_marker_is_not_clobbered_or_accepted_from_the_same_reservation() {
+    let fixture = Fixture::new(VALID);
+    let (root, transition) = fixture.reserve().unwrap();
+    let source = transition.pin_legacy_source(&root).unwrap();
+    let pending = source
+        .stage_activation(&root, PHRASE, prepare_credential_free_settings)
+        .unwrap();
+    assert!(!fixture.marker().exists());
+    // A conflicting empty marker is physically present. A successful fresh
+    // unlock must still not claim ownership of it or allow old-handle promote.
+    let marker = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(fixture.marker())
+        .unwrap();
+    marker.sync_all().unwrap();
+    let inode = marker.metadata().unwrap().ino();
+    assert!(pending.publish(&root, PHRASE).is_err());
+    assert_eq!(fs::metadata(fixture.marker()).unwrap().ino(), inode);
+    assert_eq!(fs::metadata(fixture.marker()).unwrap().len(), 0);
+    drop(source);
+    assert!(transition.promote(&root).is_err());
+    drop(root);
+
+    assert!(fixture.fixture_start(WRONG).is_err());
+    let expected = prepare_credential_free_settings(VALID).unwrap();
+    assert!(
+        matches!(fixture.fixture_start(PHRASE), Ok(FixtureRead::Active(bytes)) if bytes == expected)
+    );
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn a_changed_staged_generation_is_not_published_or_replaced() {
+    let fixture = Fixture::new(VALID);
+    let (root, transition) = fixture.reserve().unwrap();
+    let source = transition.pin_legacy_source(&root).unwrap();
+    let pending = source
+        .stage_activation(&root, PHRASE, prepare_credential_free_settings)
+        .unwrap();
+    let encrypted = fs::read(fixture.active()).unwrap();
+    File::open(fixture.active())
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+
+    assert!(pending.publish(&root, PHRASE).is_err());
+    assert!(!fixture.marker().exists());
+    assert_eq!(fs::read(fixture.active()).unwrap(), encrypted);
+    drop(source);
+    assert!(transition.promote(&root).is_err());
+    drop(root);
+    assert!(fixture.fixture_start(PHRASE).is_err());
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn a_changed_source_after_staging_leaves_the_orphan_unpublished() {
+    let fixture = Fixture::new(VALID);
+    let (root, transition) = fixture.reserve().unwrap();
+    let source = transition.pin_legacy_source(&root).unwrap();
+    let pending = source
+        .stage_activation(&root, PHRASE, prepare_credential_free_settings)
+        .unwrap();
+    let before = fs::read(fixture.active()).unwrap();
+    File::open(fixture.legacy())
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+
+    assert!(pending.publish(&root, PHRASE).is_err());
+    assert!(!fixture.marker().exists());
+    assert_eq!(fs::read(fixture.active()).unwrap(), before);
+    drop(source);
+    assert!(transition.promote(&root).is_err());
+    drop(root);
+    assert!(fixture.fixture_start(PHRASE).is_err());
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }

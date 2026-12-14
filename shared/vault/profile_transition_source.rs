@@ -8,6 +8,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "profile_transition_activation.rs"]
+mod activation;
+pub use activation::StagedActivation;
+
 /// A private canonical legacy file pinned under a live exclusive reservation.
 /// The descriptor is read-only and neither the descriptor nor a writable
 /// pathname is exposed. This is not protection against noncooperating writers.

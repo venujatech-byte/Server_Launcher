@@ -156,22 +156,27 @@ fn primary(key: &Key, password: &str) -> Result<(Mode, Slot)> {
     Ok((mode, slot))
 }
 
+fn new_password_contents(password: &str, data: &[u8]) -> Result<(Header, Vec<u8>, Key)> {
+    if data.len() > LIMIT {
+        return Err("Vault data exceeds 64 MiB.".into());
+    }
+    let key = Zeroizing::new(random()?);
+    let (key_mode, primary) = primary(&key, password)?;
+    let header = Header {
+        key_mode,
+        primary,
+        recovery: None,
+        body_nonce: random()?,
+        header_nonce: random()?,
+        managed_v1: None,
+    };
+    let body = seal(&key, header.body_nonce, MAGIC, data)?;
+    Ok((header, body, key))
+}
+
 impl Vault {
     pub fn create(path: &Path, password: &str, data: &[u8]) -> Result<UnlockedVault> {
-        if data.len() > LIMIT {
-            return Err("Vault data exceeds 64 MiB.".into());
-        }
-        let key = Zeroizing::new(random()?);
-        let (key_mode, primary) = primary(&key, password)?;
-        let header = Header {
-            key_mode,
-            primary,
-            recovery: None,
-            body_nonce: random()?,
-            header_nonce: random()?,
-            managed_v1: None,
-        };
-        let body = seal(&key, header.body_nonce, MAGIC, data)?;
+        let (header, body, key) = new_password_contents(password, data)?;
         let mut vault = Self {
             path: path.into(),
             header,

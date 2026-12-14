@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 #[path = "profile_transition.rs"]
 mod transition;
-pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransitionLease};
+pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransitionLease, StagedActivation};
 
 /// Advisory Linux lease on an existing private profile directory object.
 ///

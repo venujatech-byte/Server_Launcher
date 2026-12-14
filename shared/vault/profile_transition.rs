@@ -1,11 +1,19 @@
 //! Inactive-profile reservation on the same inode used by the active lease.
 
 use super::{open_at, private_directory, private_file, same_inode, unsafe_layout, ProfileLease};
-use std::{fs::File, io};
+use std::{
+    fs::File,
+    io,
+    sync::atomic::{AtomicU8, Ordering},
+};
 
 #[path = "profile_transition_source.rs"]
 mod source;
-pub use source::PinnedLegacySource;
+pub use source::{PinnedLegacySource, StagedActivation};
+
+const UNSTARTED: u8 = 0;
+const PENDING: u8 = 1;
+const PUBLISHED: u8 = 2;
 
 #[derive(Clone, Copy)]
 pub enum ProfileTransitionIntent {
@@ -24,6 +32,7 @@ pub enum ProfileTransitionIntent {
 pub struct ProfileTransitionLease {
     profile: File,
     intent: ProfileTransitionIntent,
+    publication: AtomicU8,
 }
 
 impl ProfileTransitionLease {
@@ -39,7 +48,11 @@ impl ProfileTransitionLease {
             ProfileTransitionIntent::ReserveActivation => profile.try_lock(),
         }
         .map_err(io::Error::from)?;
-        let gate = Self { profile, intent };
+        let gate = Self {
+            profile,
+            intent,
+            publication: AtomicU8::new(UNSTARTED),
+        };
         gate.recheck(config_home)?;
 
         // Check only while holding the lock. No stale pre-lock "inactive"
@@ -90,15 +103,29 @@ impl ProfileTransitionLease {
         )
     }
 
+    fn begin_publication(&self) -> io::Result<()> {
+        self.publication
+            .compare_exchange(UNSTARTED, PENDING, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| ())
+            .map_err(|_| unsafe_layout())
+    }
+
+    fn confirm_publication(&self) {
+        self.publication.store(PUBLISHED, Ordering::Release);
+    }
+
     /// Consume an exclusive reservation after the caller has independently
     /// completed a durable activation. Move the same locked descriptor into
     /// the active lease without releasing or reacquiring it. The current
     /// profile and complete active layout must still match. This does not
     /// authenticate settings. On error the reservation is dropped and no
-    /// active lease is returned. Never continue with a stale state decision
-    /// or fall back to legacy storage after a failed promotion.
+    /// active lease is returned. Once descriptor staging has started, only
+    /// successful publication enables promotion. Never reuse a stale state
+    /// decision or fall back to legacy storage after an uncertain outcome.
     pub fn promote(self, config_home: &File) -> io::Result<ProfileLease> {
-        if !matches!(self.intent, ProfileTransitionIntent::ReserveActivation) {
+        if !matches!(self.intent, ProfileTransitionIntent::ReserveActivation)
+            || self.publication.load(Ordering::Acquire) == PENDING
+        {
             return Err(unsafe_layout());
         }
         self.recheck(config_home)?;

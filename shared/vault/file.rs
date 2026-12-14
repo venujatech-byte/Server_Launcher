@@ -71,6 +71,28 @@ pub(super) fn read_envelope(mut file: impl Read) -> Result<Envelope> {
     Ok(Envelope { header, tag, body })
 }
 
+pub(super) fn write_envelope(
+    mut writer: impl Write,
+    header: &Header,
+    body: &[u8],
+    key: &Key,
+) -> Result<[u8; 16]> {
+    let bytes = serde_json::to_vec(header).map_err(|_| INVALID)?;
+    if bytes.len() > MAX_HEADER_LEN {
+        return Err(INVALID.into());
+    }
+    let tag: [u8; 16] = seal(key, header.header_nonce, &bytes, &[])?
+        .try_into()
+        .map_err(|_| INVALID)?;
+    writer.write_all(MAGIC)
+        .and_then(|_| writer.write_all(&(bytes.len() as u32).to_be_bytes()))
+        .and_then(|_| writer.write_all(&bytes))
+        .and_then(|_| writer.write_all(&tag))
+        .and_then(|_| writer.write_all(body))
+        .map_err(|_| "Cannot write the vault file.")?;
+    Ok(tag)
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn read_password_payload(file: &fs::File, password: &str) -> Result<Zeroizing<Vec<u8>>> {
     let Envelope { header, tag, body } = read_envelope(file)?;
@@ -125,19 +147,10 @@ impl Vault {
         dir.recursive(true)
             .create(parent)
             .map_err(|_| "Cannot create the vault directory.")?;
-        let bytes = serde_json::to_vec(&self.header).map_err(|_| INVALID)?;
-        self.tag = seal(key, self.header.header_nonce, &bytes, &[])?
-            .try_into()
-            .map_err(|_| INVALID)?;
         let mut temp =
             tempfile::NamedTempFile::new_in(parent).map_err(|_| "Cannot stage the vault file.")?;
-        temp.write_all(MAGIC)
-            .and_then(|_| temp.write_all(&(bytes.len() as u32).to_be_bytes()))
-            .and_then(|_| temp.write_all(&bytes))
-            .and_then(|_| temp.write_all(&self.tag))
-            .and_then(|_| temp.write_all(&self.body))
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|_| "Cannot write the vault file.")?;
+        self.tag = write_envelope(&mut temp, &self.header, &self.body, key)?;
+        temp.as_file().sync_all().map_err(|_| "Cannot write the vault file.")?;
         // Reopen and authenticate the staged file before committing it.
         let staged = Self::open(temp.path())?;
         staged.verify(key)?;

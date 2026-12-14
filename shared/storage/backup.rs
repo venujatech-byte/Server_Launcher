@@ -240,3 +240,7 @@ mod rotation_fixtures;
 #[cfg(test)]
 #[path = "bound_credential_fixtures.rs"]
 mod bound_credential_fixtures;
+
+#[cfg(test)]
+#[path = "package_admission_fixtures.rs"]
+mod package_admission_fixtures;

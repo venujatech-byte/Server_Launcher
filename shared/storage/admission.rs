@@ -14,6 +14,8 @@ pub(super) const SECRETS: &str = "Settings with saved credentials need a separat
 pub(super) const LOSSY: &str = "Typed settings would drop or change an existing field.";
 pub(super) const RUNTIME_CHANGE: &str =
     "An explicit theme or journal interval would change on the next settings save.";
+pub(super) const PACKAGE_HISTORY_CHANGE: &str =
+    "Package download history would change on the next settings save.";
 
 // Unlike deserializing directly into Value, reject duplicates in every object
 // before a typed decoder or an opaque extension map can discard either value.
@@ -107,6 +109,14 @@ pub(super) fn admit_for_runtime(source: &[u8]) -> Result<PortableBackup, String>
         // the field. The candidate must also be stable on the next save.
         config.theme = theme;
         config.journal_refresh_interval = journal_refresh_interval;
+        let history =
+            crate::apps::package_history::round_trip(std::mem::take(&mut config.package_downloads));
+        if let Some(authored) = raw.get("package_downloads") {
+            if &serde_json::to_value(&history).map_err(|_| INVALID)? != authored {
+                return Err(PACKAGE_HISTORY_CHANGE.into());
+            }
+        }
+        config.package_downloads = history;
         Ok(())
     })
 }

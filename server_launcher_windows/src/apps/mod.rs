@@ -6,6 +6,8 @@ mod install;
 pub(crate) mod winget_job;
 #[path = "../../../shared/apps/package_jobs.rs"]
 mod package_jobs;
+#[path = "../../../shared/apps/package_history.rs"]
+pub(crate) mod package_history;
 pub mod model;
 #[path = "../../../shared/apps/remote.rs"]
 mod remote;

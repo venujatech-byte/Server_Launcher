@@ -32,7 +32,9 @@ impl LauncherApp {
 
         let selected_machine = "local".to_string();
         let mut ssh_hosts = config_file.ssh_hosts;
-        let mut package_downloads = config_file.package_downloads;
+        let (apps_manager, remote_apps_managers) = crate::apps::package_history::restore_endpoints(
+            config_file.package_downloads, crate::apps::AppsManagerState::with_downloads,
+        );
         let credential_warning = Self::load_saved_passwords(&mut ssh_hosts);
         let saved_host_credential_refs = ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references).cloned().collect();
         let migrate_credentials = ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
@@ -310,10 +312,8 @@ impl LauncherApp {
             docker_page: crate::docker::page::DockerPage::with_sudo_hosts(config_file.docker_sudo_hosts.clone()),
             dockerize_review: None,
             ssh_dockerize_projects: HashMap::new(),
-            apps_manager: crate::apps::AppsManagerState::with_downloads(package_downloads.remove("local").unwrap_or_default()),
-            remote_apps_managers: package_downloads.into_iter()
-                .map(|(endpoint, downloads)| (endpoint, crate::apps::AppsManagerState::with_downloads(downloads)))
-                .collect(),
+            apps_manager,
+            remote_apps_managers,
 
             // ADB / Android Device Cockpit State
             adb_devices,

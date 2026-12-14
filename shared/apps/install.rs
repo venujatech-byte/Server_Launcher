@@ -100,7 +100,7 @@ pub(super) enum Manager {
 }
 
 impl Manager {
-    fn stored_name(self) -> &'static str {
+    pub(super) fn stored_name(self) -> &'static str {
         match self {
             #[cfg(windows)]
             Self::Winget => "winget",
@@ -110,7 +110,7 @@ impl Manager {
         }
     }
 
-    fn from_stored_name(name: &str) -> Option<Self> {
+    pub(super) fn from_stored_name(name: &str) -> Option<Self> {
         match name {
             #[cfg(windows)]
             "winget" => Some(Self::Winget),
@@ -422,19 +422,11 @@ fn winget_download_size(id: &str) -> Option<String> {
 
 impl PackageInstaller {
     pub(super) fn restore_downloads(&mut self, downloads: Vec<crate::config::PackageDownload>) {
-        for entry in downloads.into_iter().take(50) {
-            if let Some(manager) = Manager::from_stored_name(&entry.manager).filter(|_| valid_package(&entry.package)) {
-                self.jobs.restore_install(entry.package, manager);
-            }
-        }
+        super::package_history::restore(&mut self.jobs, downloads);
     }
 
     pub(super) fn downloads(&self) -> Vec<crate::config::PackageDownload> {
-        self.jobs.completed.iter().filter(|(job, success, _)| *success && !job.remove)
-            .map(|(job, _, _)| crate::config::PackageDownload {
-                package: job.package.clone(),
-                manager: job.manager.stored_name().into(),
-            }).collect()
+        super::package_history::serialize(&self.jobs)
     }
 
     fn confirm_install(&mut self, manager: Manager, ids: Vec<String>, host: Option<crate::config::SshRemoteHost>, ctx: &egui::Context) {

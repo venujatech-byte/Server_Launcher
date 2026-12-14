@@ -7,11 +7,9 @@ impl LauncherApp {
             theme: self.theme,
             journal_refresh_interval: self.journal_refresh_interval,
         }.saved_fields();
-        let package_downloads = self.remote_apps_managers.iter()
-            .map(|(endpoint, state)| (endpoint.clone(), state.downloads()))
-            .chain(std::iter::once(("local".into(), self.apps_manager.downloads())))
-            .filter(|(_, downloads)| !downloads.is_empty())
-            .collect();
+        let package_downloads = crate::apps::package_history::save_endpoints(
+            &self.apps_manager, &self.remote_apps_managers, crate::apps::AppsManagerState::downloads,
+        );
         ConfigFile {
             servers: self.services.iter().map(|s| s.config.clone()).collect(),
             server_tab_order: self.server_tab_order.clone(),

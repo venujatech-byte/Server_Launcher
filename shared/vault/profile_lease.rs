@@ -224,3 +224,7 @@ mod tests;
 #[cfg(test)]
 #[path = "profile_unlock_fixture.rs"]
 mod unlock_fixtures;
+
+#[cfg(test)]
+#[path = "profile_transition_fixture.rs"]
+mod transition_fixture;

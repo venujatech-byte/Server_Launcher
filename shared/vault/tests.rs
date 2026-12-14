@@ -181,3 +181,59 @@ fn legacy_archival_preserves_exact_bytes_and_refuses_invalid_or_occupied_outputs
     assert_eq!(fs::read(&source).unwrap(), original);
     assert_eq!(fs::read(&archive).unwrap(), stored);
 }
+
+#[test]
+fn managed_and_manual_history_do_not_have_distinct_authenticated_provenance() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut vault = Vault::create(&path, "first synthetic password", b"fixture").unwrap();
+    let manual = vault.replace_with_rollback(b"fixture").unwrap();
+    let managed = vault
+        .save_with_snapshots(b"next fixture")
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let manual_bytes = fs::read(&manual).unwrap();
+    let mut old = Vault::open(&path)
+        .unwrap()
+        .unlock("first synthetic password")
+        .unwrap();
+    vault.rewrap("next synthetic password").unwrap();
+
+    let manual_envelope = Vault::open(&manual).unwrap();
+    let managed_envelope = Vault::open(&managed).unwrap();
+    let mut wrong_key = Zeroizing::new([0; 32]);
+    wrong_key[0] = vault.key[0] ^ 1;
+    // The current data key authenticates both old envelopes, even after rewrap.
+    for archive in [&manual_envelope, &managed_envelope] {
+        assert_eq!(&*archive.verify(&vault.key).unwrap(), b"fixture");
+        assert!(archive.verify(&wrong_key).is_err());
+    }
+    // Random nonces differ, but there is no authenticated kind or identity
+    // that distinguishes these two history write paths.
+    let comparable = |mut header: Header| {
+        header.body_nonce = [0; 24];
+        header.header_nonce = [0; 24];
+        serde_json::to_vec(&header).unwrap()
+    };
+    assert_ne!(manual.file_name(), managed.file_name());
+    assert_eq!(
+        comparable(manual_envelope.header.clone()),
+        comparable(managed_envelope.header)
+    );
+    assert!(old.save(b"stale write").is_err());
+    assert_eq!(fs::read(&manual).unwrap(), manual_bytes);
+    assert!(Vault::open(&manual)
+        .unwrap()
+        .unlock("next synthetic password")
+        .is_err());
+    assert_eq!(
+        &*manual_envelope
+            .unlock("first synthetic password")
+            .unwrap()
+            .read()
+            .unwrap(),
+        b"fixture"
+    );
+    assert_eq!(&*vault.read().unwrap(), b"next fixture");
+}

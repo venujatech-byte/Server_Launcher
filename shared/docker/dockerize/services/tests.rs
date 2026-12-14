@@ -138,3 +138,25 @@ fn node_checks_the_reviewed_entry_file() {
     assert!(before.contains("COPY . ."));
     assert!(after.contains(r#"CMD ["node","index.js"]"#));
 }
+
+#[test]
+fn python_profiles_respect_whole_minor_ranges_and_leave_patch_pins_for_review() {
+    for (range, base) in [
+        (">=3.10, <4", "python:3.12-slim"),
+        (">=3.13.0,<3.14", "python:3.13-slim"),
+        (">=3.10, <3.12, !=3.11.*", "python:3.10-slim"),
+        ("==3.11.*", "python:3.11-slim"),
+        ("==3.11.4", ""),
+        (">=3.14,<3.12", ""),
+    ] {
+        let manifest = format!("[project]\nrequires-python='{range}'\ndependencies=['flask']");
+        let facts = detect(|_| Ok(false), |file, _| {
+            Ok((file == "pyproject.toml").then(|| manifest.clone()))
+        }).unwrap();
+        let profile = resolve(&facts, Launch::default()).unwrap();
+        assert_eq!(profile.base, base, "{range}");
+        let generate = |image| profile.generate(&facts, 5000, &profile.startup(5000), image, false, None);
+        assert_eq!(generate(base).is_ok(), !base.is_empty());
+        assert!(generate("python:3.11.4-slim").is_ok());
+    }
+}

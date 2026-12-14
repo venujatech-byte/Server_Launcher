@@ -6,7 +6,15 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
     let m = &facts.manifests;
     let has = |dep| m.dependencies.contains(&dep);
     let npm = |name, port, cmd| Profile::new(name, "node", port, Npm, cmd);
-    let python = |name, port, cmd| Profile::new(name, "python:3.12-slim", port, Python, cmd);
+    let python = |name, port, cmd| {
+        let base = python_image(m.python.as_deref());
+        let profile = Profile::new(name, base, port, Python, cmd);
+        if base.is_empty() {
+            profile.note("Choose a Python image matching requires-python. The range needs manual review.")
+        } else {
+            profile
+        }
+    };
     let source = |name, image, port, steps, cmd| Profile::new(name, image, port, Source(steps), cmd);
     let dev = || {
         if has("next") {
@@ -107,6 +115,39 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
             "caddy run --config /app/Caddyfile").note("Review the Caddyfile listener and content root."),
         _ => return None,
     })
+}
+
+// shortcut: only infer floating minor tags for whole-minor ranges. Review patch pins manually.
+fn python_image(requirement: Option<&str>) -> &'static str {
+    let Some(range) = requirement else { return "python:3.12-slim" };
+    for (minor, image) in [
+        (12, "python:3.12-slim"), (13, "python:3.13-slim"), (14, "python:3.14-slim"),
+        (11, "python:3.11-slim"), (10, "python:3.10-slim"),
+    ] {
+        if range.split(',').all(|term| {
+            let term = term.trim();
+            if matches!(term, ">=3" | ">=3.0" | "<4" | "<4.0" | "==3.*") {
+                return true;
+            }
+            let Some((op, version)) = term.split_once("3.") else { return false };
+            let op = op.trim_end();
+            let number = match op {
+                ">=" | "<" => version.strip_suffix(".0").unwrap_or(version),
+                "==" | "!=" if version.ends_with(".*") => &version[..version.len() - 2],
+                _ => return false,
+            };
+            let Ok(bound) = number.parse::<u16>() else { return false };
+            match op {
+                ">=" => minor >= bound,
+                "<" => minor < bound,
+                "==" => minor == bound,
+                _ => minor != bound,
+            }
+        }) {
+            return image;
+        }
+    }
+    ""
 }
 
 pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, String> {

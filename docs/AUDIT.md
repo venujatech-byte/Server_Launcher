@@ -104,7 +104,7 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | --- | --- | --- |
 | F-403 | RDP audio, gateway, display protocol and clipboard backend sharing | Verified in both editions; native not run |
 | F-404 | VNC handshake, framebuffer and pixel decoder sharing | Verified in both editions; native not run |
-| F-111 | Identical package installation and job queues | Verified in both editions |
+| F-111B | Share only the identical package job queue and WinGet worker; leave installer rendering unchanged. | In verification |
 | F-311 | Redact SSH host credentials from Debug | Verified in both editions |
 | F-312 | Separate SSH benchmark timing output from diagnostics | Bash syntax and both Cargo checks passed; live host not run |
 | F-318 | Share SSH credential validation and policy flags | Verified in both editions |
@@ -113,3 +113,5 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-102 | Directory root for the shared SSH transport | Planned |
 | F-120–121 | Preserve original frontend paths while consolidating Cargo workspace and log core | In verification |
 | F-313–317 | Narrow lockfile advisory updates | In verification |
+| F-410 | Share common telemetry script while preserving each edition's original payload exactly. | In verification |
+| F-320–321 | Share SSH listener parsing and bounded capture without changing authentication, native callbacks, or UI. | In verification |

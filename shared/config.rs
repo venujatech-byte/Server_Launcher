@@ -390,39 +390,48 @@ impl ConfigFile {
     }
 
     pub(crate) fn try_load_from_file(path: &Path) -> Result<Self, String> {
-        fn read(path: &Path) -> Result<Option<ConfigFile>, String> {
-            match fs::read_to_string(path) {
-                Ok(content) => serde_json::from_str(&content).map(Some)
-                    .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(format!("Could not read {}: {error}", path.display())),
-            }
-        }
-
-        if let Some(config) = read(path)? {
+        if let Some(config) = Self::read_legacy_config(path)? {
             return Ok(config);
         }
         #[cfg(any(windows, target_os = "linux"))]
         if Self::user_config_path().as_deref() == Some(path) {
-            // Read legacy settings until the first save to the per-user location.
-            for legacy in [PathBuf::from("servers.json"), PathBuf::from("../servers.json")] {
-                if let Some(config) = read(&legacy)? {
-                    return Ok(config);
-                }
+            return Self::try_load_legacy_fallback();
+        }
+        Ok(Self::default())
+    }
+
+    /// The historical fallbacks after an absent selected per-user file,
+    /// without attempting that per-user file. A caller that only observed a
+    /// missing root must not race its later protected bootstrap by reading it.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn try_load_legacy_fallback() -> Result<Self, String> {
+        // Read legacy settings until the first save to the per-user location.
+        for legacy in [PathBuf::from("servers.json"), PathBuf::from("../servers.json")] {
+            if let Some(config) = Self::read_legacy_config(&legacy)? {
+                return Ok(config);
             }
-            #[cfg(target_os = "linux")]
-            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
-                if let Some(config) = read(&home.join("servers.json"))? {
-                    return Ok(config);
-                }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+            if let Some(config) = Self::read_legacy_config(&home.join("servers.json"))? {
+                return Ok(config);
             }
-            if let Ok(exe) = std::env::current_exe() {
-                if let Some(config) = read(&exe.with_file_name("servers.json"))? {
-                    return Ok(config);
-                }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(config) = Self::read_legacy_config(&exe.with_file_name("servers.json"))? {
+                return Ok(config);
             }
         }
         Ok(Self::default())
+    }
+
+    fn read_legacy_config(path: &Path) -> Result<Option<ConfigFile>, String> {
+        match fs::read_to_string(path) {
+            Ok(content) => serde_json::from_str(&content).map(Some)
+                .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+        }
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<(), String> {

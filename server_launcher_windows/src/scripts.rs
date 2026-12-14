@@ -33,6 +33,8 @@ pub struct ScriptExecution {
     pub askpass_dir: Option<std::path::PathBuf>,
 }
 
+include!("../../shared/script_run_state.rs");
+
 impl ScriptExecution {
     pub fn new(script_id: String) -> Self {
         Self {
@@ -88,17 +90,9 @@ pub fn execute_local_script(
     execution: &mut ScriptExecution,
     sudo_password: Option<&str>,
 ) {
-    execution.stop();
-    execution.logs = Arc::new(Mutex::new(VecDeque::new()));
-    execution.cancel_flag = Arc::new(AtomicBool::new(false));
+    execution.begin_run();
     let status_arc = Arc::clone(&execution.status);
     let logs_arc = Arc::clone(&execution.logs);
-    let _cancel_flag = Arc::clone(&execution.cancel_flag);
-
-    if let Ok(mut st) = status_arc.lock() {
-        *st = ScriptRunStatus::Running;
-    }
-    execution.started_at = Some(Instant::now());
 
     let shell = if script.shell.trim().is_empty() {
         if cfg!(windows) {
@@ -300,16 +294,9 @@ pub fn execute_remote_script(
     execution: &mut ScriptExecution,
     sudo_password: Option<&str>,
 ) {
-    execution.stop();
-    execution.logs = Arc::new(Mutex::new(VecDeque::new()));
-    execution.cancel_flag = Arc::new(AtomicBool::new(false));
+    execution.begin_run();
     let status_arc = Arc::clone(&execution.status);
     let logs_arc = Arc::clone(&execution.logs);
-
-    if let Ok(mut st) = status_arc.lock() {
-        *st = ScriptRunStatus::Running;
-    }
-    execution.started_at = Some(Instant::now());
 
     let shell = if script.shell.trim().is_empty() {
         "bash"

@@ -1,6 +1,8 @@
 pub(crate) mod clipboard_image;
 pub(crate) mod clipboard_sync;
+#[path = "../../../shared/remote_desktop/credentials.rs"]
 pub mod credentials;
+#[path = "../../../shared/remote_desktop/editor.rs"]
 pub(crate) mod editor;
 pub(crate) mod framebuffer;
 pub(crate) mod input;
@@ -8,8 +10,10 @@ pub(crate) mod input;
 pub(crate) mod keymap;
 mod os_logo;
 pub(crate) mod probe;
+#[path = "../../../shared/remote_desktop/profile.rs"]
 pub(crate) mod profile;
 pub(crate) mod rdp;
+#[path = "../../../shared/remote_desktop/rdp_drives.rs"]
 pub(crate) mod rdp_drives;
 pub(crate) mod rdp_clipboard;
 #[path = "../../../shared/remote_desktop/setup/mod.rs"]
@@ -17,15 +21,20 @@ pub(crate) mod setup;
 pub(crate) mod rdp_input;
 mod recording;
 pub(crate) mod screenshot;
+#[path = "../../../shared/remote_desktop/session.rs"]
 pub(crate) mod session;
+#[path = "../../../shared/remote_desktop/trust.rs"]
 pub(crate) mod trust;
 pub(crate) mod tunnel;
+#[path = "../../../shared/remote_desktop/ui_kit.rs"]
 pub(crate) mod ui_kit;
 pub(crate) mod viewer;
 pub(crate) mod vnc;
+#[path = "../../../shared/remote_desktop/ssh_audio.rs"]
 mod ssh_audio;
 mod vnc_clipboard;
 #[cfg(target_os = "linux")]
+#[path = "../../../shared/remote_desktop/x11_keyboard.rs"]
 mod x11_keyboard;
 #[cfg(target_os = "windows")]
 mod windows_keyboard;

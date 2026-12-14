@@ -189,7 +189,7 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
         if facts.product_type != Some(1) {
             return Err("Docker Desktop requires Windows 10 or 11. Windows Server needs a Linux VM or a Linux SSH target.");
         }
-        if !matches!(facts.arch.to_ascii_lowercase().as_str(), "amd64" | "x64" | "arm64") {
+        if !facts.supported_windows_arch() {
             return Err("This Windows architecture requires manual setup.");
         }
         // 19045 is Windows 10 22H2, not a common minimum for all later Windows releases.

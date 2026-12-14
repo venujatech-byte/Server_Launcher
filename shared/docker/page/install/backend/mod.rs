@@ -46,6 +46,12 @@ pub(super) struct Facts {
     archive_tools: bool,
 }
 
+impl Facts {
+    fn supported_windows_arch(&self) -> bool {
+        matches!(self.arch.to_ascii_lowercase().as_str(), "amd64" | "x64" | "arm64")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Step {
     title: &'static str,
@@ -85,11 +91,15 @@ impl Plan {
             windows: facts.windows, privilege: Privilege::Direct, steps: Vec::new(),
         };
         if facts.windows {
-            if !facts.arch.eq_ignore_ascii_case("amd64") && !facts.arch.eq_ignore_ascii_case("x64")
-            {
+            if !facts.supported_windows_arch() {
                 return Err("This Windows architecture requires manual installation.");
             }
-            if facts.manager != "winget" {
+            // WinGet: Windows 10 1809+ clients, or Windows Server 2025+.
+            let winget_os = matches!(
+                (facts.product_type, facts.windows_build),
+                (Some(1), Some(17763..)) | (Some(2 | 3), Some(26100..))
+            );
+            if !winget_os || facts.manager != "winget" {
                 return Err("WinGet is unavailable on this Windows target. Use Docker’s manual installation instructions.");
             }
             plan.method = "WinGet · Docker.DockerCLI";

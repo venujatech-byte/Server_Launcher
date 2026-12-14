@@ -37,3 +37,19 @@ fn desktop_preflights_wsl_and_reuses_an_existing_install() {
     assert!(verify.contains("--context desktop-linux info"));
     assert!(!plan.steps.iter().any(|s| s.script.contains("Invoke-WebRequest")));
 }
+
+#[test]
+fn winget_cli_has_its_own_os_and_architecture_limits() {
+    for facts in [windows("ARM64", 1, 26100), windows("AMD64", 1, 17763), windows("x64", 3, 26100)] {
+        let plan = Plan::build(&facts, Mode::Cli, false).unwrap();
+        assert_eq!(plan.steps.len(), 2);
+        assert!(plan.steps[0].script.contains("--id Docker.DockerCLI --exact --source winget --scope user"));
+        assert!(plan.steps[1].script.contains("WinGet\\Links\\docker.exe"));
+    }
+    for facts in [windows("AMD64", 1, 17134), windows("AMD64", 3, 20348), windows("x86", 1, 26100)] {
+        assert!(Plan::build(&facts, Mode::Cli, false).is_err());
+    }
+    let mut facts = windows("ARM64", 1, 26100);
+    facts.manager.clear();
+    assert!(Plan::build(&facts, Mode::Cli, false).is_err());
+}

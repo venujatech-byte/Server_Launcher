@@ -22,7 +22,9 @@ pub(crate) fn binding(host: &crate::config::SshRemoteHost) -> String {
     digest.update(host.port.to_le_bytes());
     format!("{:x}", digest.finalize())
 }
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(not(windows))]
+use std::process::Stdio;
 
 pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
     let host_key = if host.strict_host_key {
@@ -108,6 +110,7 @@ pub(crate) fn write_ssh_askpass_secret(entered: Option<String>) -> Result<(), St
         .map_err(|_| "Could not return the saved SSH password to OpenSSH.".to_owned())
 }
 
+#[cfg(not(windows))]
 fn run(mut command: Command, input: Option<&str>) -> Result<String, String> {
     command
         .stdin(if input.is_some() {
@@ -180,51 +183,62 @@ pub(crate) fn load(reference: &str, binding: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn powershell(body: &str) -> Command {
-    use std::os::windows::process::CommandExt;
-    let mut command = Command::new("powershell.exe");
-    command
-        .creation_flags(0x08000000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", body]);
-    command
+fn dpapi(input: &[u8], binding: &str, protect: bool) -> Result<String, String> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Cryptography::{
+            CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        },
+    };
+    use zeroize::Zeroize;
+
+    fn blob(bytes: &[u8]) -> Result<CRYPT_INTEGER_BLOB, String> {
+        Ok(CRYPT_INTEGER_BLOB {
+            cbData: bytes.len().try_into().map_err(|_| "Credential is too large.")?,
+            pbData: bytes.as_ptr().cast_mut(),
+        })
+    }
+    let input = blob(input)?;
+    // Preserve .NET ProtectedData's CurrentUser scope and exact UTF-8 entropy.
+    let entropy = blob(binding.as_bytes())?;
+    let flags = CRYPTPROTECT_UI_FORBIDDEN;
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: DPAPI reads both borrowed input buffers during this call only.
+    // The successful output belongs to us until LocalFree, including on bad UTF-8.
+    unsafe {
+        let ok = if protect {
+            CryptProtectData(&input, null(), &entropy, null(), null(), flags, &mut out)
+        } else {
+            CryptUnprotectData(&input, null_mut(), &entropy, null(), null(), flags, &mut out)
+        };
+        if ok == 0 || out.pbData.is_null() {
+            return Err("Could not access this Windows credential.".into());
+        }
+        let bytes = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
+        let result = if protect {
+            Ok(STANDARD.encode(&*bytes))
+        } else {
+            std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| "Invalid protected credential.".into())
+        };
+        bytes.zeroize();
+        LocalFree(out.pbData.cast());
+        result
+    }
 }
 
 #[cfg(windows)]
 pub(crate) fn protect(password: &str, binding: &str) -> Result<String, String> {
-    let mut command = powershell(
-        r#"
-        $ErrorActionPreference = 'Stop'
-        Add-Type -AssemblyName System.Security
-        $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
-        $entropy = [Text.Encoding]::UTF8.GetBytes($env:SL_CREDENTIAL_TARGET)
-        $blob = [Security.Cryptography.ProtectedData]::Protect($bytes, $entropy, 'CurrentUser')
-        [Console]::Write([Convert]::ToBase64String($blob))
-    "#,
-    );
-    command.env("SL_CREDENTIAL_TARGET", binding);
-    let value = run(command, Some(&STANDARD.encode(password)))?;
-    if value.is_empty() {
-        return Err("Windows did not return a protected credential.".into());
-    }
-    Ok(value)
+    dpapi(password.as_bytes(), binding, true)
 }
 
 #[cfg(windows)]
 pub(crate) fn load(reference: &str, binding: &str) -> Result<String, String> {
-    let mut command = powershell(
-        r#"
-        $ErrorActionPreference = 'Stop'
-        Add-Type -AssemblyName System.Security
-        $blob = [Convert]::FromBase64String([Console]::In.ReadToEnd())
-        $entropy = [Text.Encoding]::UTF8.GetBytes($env:SL_CREDENTIAL_TARGET)
-        $bytes = [Security.Cryptography.ProtectedData]::Unprotect($blob, $entropy, 'CurrentUser')
-        [Console]::Write([Convert]::ToBase64String($bytes))
-    "#,
-    );
-    command.env("SL_CREDENTIAL_TARGET", binding);
-    decode(&run(command, Some(reference))?)
+    let blob = STANDARD.decode(reference).map_err(|_| "Invalid protected credential.")?;
+    dpapi(&blob, binding, false)
 }
 
+#[cfg(not(windows))]
 fn decode(value: &str) -> Result<String, String> {
     let bytes = STANDARD
         .decode(value)
@@ -252,6 +266,15 @@ pub(crate) fn discard(references: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn dpapi_preserves_utf8_and_rejects_another_binding() {
+        let sample = "sample 😀 key";
+        let blob = protect(sample, "test-a").unwrap();
+        assert!(load(&blob, "test-a").is_ok_and(|value| value == sample));
+        assert!(load(&blob, "test-b").is_err());
+    }
 
     #[test]
     fn askpass_binds_the_selected_profile_and_custom_config() {

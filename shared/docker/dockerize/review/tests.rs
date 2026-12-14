@@ -128,3 +128,36 @@ fn public_access_does_not_follow_a_changed_machine() {
     review.invalidate_for_host_change(&[]);
     assert!(!review.exposed);
 }
+
+#[test]
+fn saved_vite_server_produces_a_filtered_upload_without_editing_the_project() {
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("package.json", r#"{"name":"demo","scripts":{"dev":"vite","build":"vite build"},"devDependencies":{"vite":"7"}}"#),
+        ("package-lock.json", r#"{"lockfileVersion":3}"#),
+        ("index.html", "<title>fixture</title>"),
+        ("Dockerfile", "FROM scratch"),
+        (".dockerignore", "private.txt\n"),
+        ("private.txt", "excluded"),
+        (".env", "dummy"),
+    ] {
+        fs::write(root.path().join(name), text).unwrap();
+    }
+    let mut review = ProjectReview::for_server(
+        root.path().display().to_string(), Default::default(), "npm run dev", 4321,
+    );
+    review.apply_detection(dockerize::detect_local(root.path()).unwrap());
+    review.compose = true;
+    let recipe = review.recipe().unwrap();
+    assert!(recipe.dockerfile.contains("RUN npm ci"));
+    assert!(recipe.dockerfile.contains(r#""--port","4321","--strictPort""#));
+    assert!(recipe.compose.as_ref().unwrap().contains("127.0.0.1:8080:4321"));
+    let upload = Manifest::review_recipe(root.path(), &recipe, &AtomicBool::new(false)).unwrap();
+    assert_eq!(upload.files, [
+        "Dockerfile", "Dockerfile.dockerignore", "index.html", "package-lock.json", "package.json",
+    ]);
+    assert_eq!(upload.preview, recipe.dockerfile);
+    assert_eq!(fs::read_to_string(root.path().join("Dockerfile")).unwrap(), "FROM scratch");
+    assert!(!root.path().join("compose.yaml").exists());
+}

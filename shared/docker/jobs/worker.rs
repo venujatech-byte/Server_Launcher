@@ -10,6 +10,7 @@ fn diagnostic(message: String) -> String {
 fn unknown_reason(kind: io::ErrorKind, build: bool) -> &'static str {
     match kind {
         io::ErrorKind::FileTooLarge => "Client output exceeded the capture limit. Engine outcome could not be confirmed.",
+        io::ErrorKind::TimedOut if build => "The build exceeded the launcher’s time limit. The engine outcome could not be confirmed. Check Jobs and the build log before retrying.",
         io::ErrorKind::NotConnected if build => "Image verification unavailable. Reconnect and use Recheck engine state in Jobs. Verify the image ID before retrying.",
         _ => "Engine outcome could not be confirmed.",
     }
@@ -141,4 +142,12 @@ fn missing_build_verification_points_to_read_only_reconciliation() {
     let kind = io::ErrorKind::NotConnected;
     assert!(unknown_reason(kind, true).contains("Recheck engine state"));
     assert!(!unknown_reason(kind, false).contains("image"));
+}
+
+
+#[test]
+fn only_build_timeouts_report_the_launcher_deadline() {
+    assert!(unknown_reason(io::ErrorKind::TimedOut, true).contains("launcher’s time limit"));
+    assert!(!unknown_reason(io::ErrorKind::Interrupted, true).contains("time limit"));
+    assert!(!unknown_reason(io::ErrorKind::TimedOut, false).contains("time limit"));
 }

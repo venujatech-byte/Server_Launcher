@@ -50,16 +50,20 @@ pub(super) fn run_progress(
             job.wake();
             seen = length;
         }
+        let canceled = job.cancel_requested();
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
+            Ok(None) if !canceled && start.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(250));
             }
             result => {
                 super::super::stop_stream(&mut child);
                 return Err(result
                     .err()
-                    .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
+                    .unwrap_or_else(|| {
+                        (if canceled { io::ErrorKind::Interrupted }
+                        else { io::ErrorKind::TimedOut }).into()
+                    }));
             }
         }
     };

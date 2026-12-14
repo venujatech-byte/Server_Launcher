@@ -2,7 +2,7 @@
 //! Not a live restore controller: no app, profile lease, migration, or providers.
 
 use super::{
-    migration_fixtures::{admit, preserves_source, StrictJson},
+    admission::{self, admit, preserves_source, StrictJson},
     ConfigFile, PortableBackup,
 };
 use launcher_core::vault::{self, UnlockedVault, Vault};
@@ -76,14 +76,7 @@ impl SelectedSource {
 }
 
 fn encode(backup: &PortableBackup) -> Result<Zeroizing<Vec<u8>>, String> {
-    backup.validate()?;
-    // Config contains HashMaps. The review compares exact planned bytes,
-    // so independent revalidation must order all object keys identically.
-    let mut canonical = serde_json::to_value(backup).map_err(|_| PLAN_CHANGED)?;
-    canonical.sort_all_objects();
-    serde_json::to_vec(&canonical)
-        .map(Zeroizing::new)
-        .map_err(|_| PLAN_CHANGED.into())
+    admission::encode(backup).map_err(|_| PLAN_CHANGED.into())
 }
 
 fn decode_portable(data: &[u8]) -> Result<PortableBackup, String> {

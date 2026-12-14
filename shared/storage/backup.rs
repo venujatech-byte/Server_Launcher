@@ -211,6 +211,20 @@ mod backup_tests {
     }
 }
 
+#[path = "admission.rs"]
+mod admission;
+
+/// Prepare a strict portable candidate without reading a file or resolving a
+/// credential. This excludes saved SSH/RDP/VNC authentication, not arbitrary
+/// sensitive values in commands, environment variables or opaque extensions.
+/// A candidate is not permission to activate, archive or replace anything.
+#[allow(dead_code)] // The active writer/cutover is not wired.
+pub(super) fn prepare_credential_free_settings(
+    source: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    admission::encode(&admission::admit(source)?)
+}
+
 #[cfg(test)]
 #[path = "migration_fixtures.rs"]
 mod migration_fixtures;

@@ -1,0 +1,154 @@
+//! Read-only preparation of a lossless subset of legacy launcher settings.
+//! Callers must establish profile ownership and check generations separately.
+
+use super::{BackupSecrets, ConfigFile, PortableBackup};
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value};
+use std::fmt;
+use zeroize::Zeroizing;
+
+const MAX_BYTES: usize = 64 * 1024 * 1024; // Existing vault payload limit.
+const TOO_LARGE: &str = "Settings exceed the vault payload limit.";
+pub(super) const INVALID: &str = "Expected complete, unambiguous launcher settings.";
+pub(super) const SECRETS: &str = "Settings with saved credentials need a separate migration.";
+pub(super) const LOSSY: &str = "Typed settings would drop or change an existing field.";
+
+// Unlike deserializing directly into Value, reject duplicates in every object
+// before a typed decoder or an opaque extension map can discard either value.
+pub(super) struct StrictJson(pub(super) Value);
+
+impl<'de> Deserialize<'de> for StrictJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct JsonVisitor;
+        impl<'de> Visitor<'de> for JsonVisitor {
+            type Value = Value;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("JSON with unique fields and integral numbers")
+            }
+            fn visit_bool<E: Error>(self, value: bool) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_i64<E: Error>(self, value: i64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_u64<E: Error>(self, value: u64) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_str<E: Error>(self, value: &str) -> Result<Value, E> {
+                Ok(value.into())
+            }
+            fn visit_unit<E: Error>(self) -> Result<Value, E> {
+                Ok(Value::Null)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(StrictJson(value)) = sequence.next_element()? {
+                    values.push(value);
+                }
+                Ok(Value::Array(values))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+                let mut values = Map::new();
+                while let Some((key, StrictJson(value))) = map.next_entry()? {
+                    if values.insert(key, value).is_some() {
+                        return Err(A::Error::custom(INVALID));
+                    }
+                }
+                Ok(Value::Object(values))
+            }
+        }
+
+        // Fractional/exponent syntax and integers outside u64/i64 would be
+        // converted through f64. Decline them rather than guessing precision.
+        deserializer.deserialize_any(JsonVisitor).map(Self)
+    }
+}
+
+pub(super) fn preserves_source(source: &Value, round_trip: &Value) -> bool {
+    match (source, round_trip) {
+        (Value::Object(original), Value::Object(decoded)) => original.iter().all(|(key, value)| {
+            decoded
+                .get(key)
+                .is_some_and(|next| preserves_source(value, next))
+        }),
+        (Value::Array(original), Value::Array(decoded)) => {
+            original.len() == decoded.len()
+                && original
+                    .iter()
+                    .zip(decoded)
+                    .all(|(left, right)| preserves_source(left, right))
+        }
+        _ => source == round_trip,
+    }
+}
+
+pub(super) fn admit(source: &[u8]) -> Result<PortableBackup, String> {
+    if source.len() > MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    let StrictJson(raw) = serde_json::from_slice(source).map_err(|_| INVALID)?;
+    // Admit canonical settings objects, not alternate import formats that
+    // generate keys, coerce types, or reinterpret arbitrary dictionaries.
+    let hosts = raw
+        .get("ssh_hosts")
+        .and_then(Value::as_array)
+        .ok_or(INVALID)?;
+    if !raw.get("servers").is_some_and(Value::is_array)
+        || raw.get("backup_version").is_some()
+        || raw.get("credentials").is_some()
+    {
+        return Err(INVALID.into());
+    }
+    // Check raw known auth fields before typed deserialization, which can
+    // otherwise silently discard older inline desktop passwords.
+    if hosts.iter().any(|host| {
+        std::iter::once(host)
+            .chain(["rdp", "vnc"].into_iter().filter_map(|name| host.get(name)))
+            .any(|entry| entry.get("password").is_some() || entry.get("credential_ref").is_some())
+    }) {
+        return Err(SECRETS.into());
+    }
+    // Deserialize directly from the already checked bytes instead of cloning
+    // the complete JSON tree (opaque settings may contain large user values).
+    let config: ConfigFile = serde_json::from_slice(source).map_err(|_| INVALID)?;
+
+    let encoded = serde_json::to_value(&config).map_err(|_| INVALID)?;
+    if !preserves_source(&raw, &encoded) {
+        return Err(LOSSY.into());
+    }
+
+    // Do not call PortableBackup::capture: it can look up saved credentials.
+    let credentials = config
+        .ssh_hosts
+        .iter()
+        .map(|host| {
+            (
+                host.id.clone(),
+                BackupSecrets {
+                    ssh: String::new(),
+                    rdp: String::new(),
+                    vnc: String::new(),
+                },
+            )
+        })
+        .collect();
+    let backup = PortableBackup {
+        backup_version: 1,
+        config,
+        credentials,
+    };
+    backup.validate()?;
+    Ok(backup)
+}
+
+// Config includes HashMaps; a reviewed generation needs deterministic bytes.
+pub(super) fn encode(backup: &PortableBackup) -> Result<Zeroizing<Vec<u8>>, String> {
+    backup.validate()?;
+    let mut canonical = serde_json::to_value(backup).map_err(|_| INVALID)?;
+    canonical.sort_all_objects();
+    let bytes = Zeroizing::new(serde_json::to_vec(&canonical).map_err(|_| INVALID)?);
+    if bytes.len() > MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(bytes)
+}

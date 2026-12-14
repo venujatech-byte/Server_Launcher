@@ -2,24 +2,17 @@
 //! is not wired. Restore is intentionally not an autosave: it must go through
 //! reviewed rollback-first publication even while the periodic timer is armed.
 
-use super::migration_fixtures::admit;
+use super::prepare_credential_free_settings as validated_payload;
 use launcher_core::vault::{SnapshotSave, UnlockedVault, Vault};
 use std::{
     fs::{self, File, FileTimes},
     time::{Duration, UNIX_EPOCH},
 };
-use zeroize::Zeroizing;
 
 const PASS: &str = "disposable rotation fixture";
 const ORIGINAL: &[u8] = br#"{"servers":[],"ssh_hosts":[],"theme":"dark","future":{"keep":1}}"#;
 const PREVIOUS: &[u8] = br#"{"servers":[],"ssh_hosts":[],"theme":"dark","future":{"keep":2}}"#;
 const CURRENT: &[u8] = br#"{"servers":[],"ssh_hosts":[],"theme":"dark","future":{"keep":3}}"#;
-
-fn validated_payload(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    serde_json::to_vec(&admit(bytes)?)
-        .map(Zeroizing::new)
-        .map_err(|_| "fixture encoding failed".into())
-}
 
 fn request_periodic_save(vault: &mut UnlockedVault, bytes: &[u8]) -> Result<SnapshotSave, String> {
     let candidate = validated_payload(bytes)?;

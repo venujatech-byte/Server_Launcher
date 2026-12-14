@@ -2,7 +2,7 @@ use super::{admission, PortableBackup};
 use crate::config::ConfigFile;
 use launcher_core::vault::profile::{
     ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
-    ProtectedRollback,
+    ProtectedRollback, ProtectedSnapshotOutcome,
 };
 use zeroize::Zeroizing;
 
@@ -27,6 +27,7 @@ pub(crate) enum ColdStartupBlock {
 pub(crate) struct ProtectedStartup {
     config: ConfigFile,
     storage: Option<ProtectedProfileSession>,
+    snapshot: ProtectedSnapshotOutcome,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,6 +49,10 @@ impl ProtectedStartup {
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
+    pub(crate) fn last_snapshot_outcome(&self) -> ProtectedSnapshotOutcome {
+        self.snapshot
+    }
+
     pub(crate) fn save(&mut self, candidate: &ConfigFile) -> Result<(), ProtectedSaveFailure> {
         use ProtectedSaveFailure::{InvalidSettings, ReopenRequired};
         if self.storage.is_none() {
@@ -55,7 +60,9 @@ impl ProtectedStartup {
         }
         let (admitted, payload) = encode_candidate(candidate)?;
         let storage = self.storage.take().ok_or(ReopenRequired)?;
-        self.storage = Some(storage.save(&payload).map_err(|_| ReopenRequired)?);
+        let (storage, outcome) = storage.save_with_snapshot(&payload).map_err(|_| ReopenRequired)?;
+        self.storage = Some(storage);
+        self.snapshot = outcome;
         self.config = admitted;
         Ok(())
     }
@@ -159,6 +166,7 @@ impl ColdStartup {
             Ok(config) => Self::Active(Box::new(ProtectedStartup {
                 config,
                 storage: Some(storage),
+                snapshot: ProtectedSnapshotOutcome::NotDue,
             })),
             Err(_) => Self::Blocked(ColdStartupBlock::InvalidSettings),
         }

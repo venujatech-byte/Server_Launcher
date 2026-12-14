@@ -17,6 +17,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "profile_history.rs"]
+mod snapshots;
+pub use snapshots::ProtectedSnapshotOutcome;
+
 const PRIMARY: &CStr = c"settings.slvault";
 const PENDING: &CStr = c".settings-save-pending";
 const REOPEN: &str =
@@ -52,6 +56,7 @@ pub struct ProtectedProfileSession {
     header: Header,
     generation: Metadata,
     proof: Proof,
+    last_snapshot: Option<std::time::Instant>,
 }
 
 /// One authenticated encrypted input, bound to the selected regular-file
@@ -140,6 +145,7 @@ impl ProtectedProfileLease {
                 header: encrypted.header,
                 generation,
                 proof,
+                last_snapshot: None,
             },
             bytes,
         ))

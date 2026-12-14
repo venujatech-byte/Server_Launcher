@@ -12,14 +12,14 @@ pub struct SnapshotSave {
     pub cleanup_incomplete: bool,
 }
 
-const EVERY: Duration = Duration::from_secs(5 * 60);
+pub(super) const EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl ManagedSnapshot {
     fn prefix(owner: &[u8; 16]) -> String {
         format!("auto-v1-{}-", URL_SAFE_NO_PAD.encode(owner))
     }
 
-    fn filename(&self) -> String {
+    pub(super) fn filename(&self) -> String {
         format!(
             "{}{}.slvault",
             Self::prefix(&self.owner),

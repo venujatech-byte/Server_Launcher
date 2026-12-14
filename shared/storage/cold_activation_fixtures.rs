@@ -661,3 +661,6 @@ mod app_dispatch;
 
 #[path = "protected_restore_fixtures.rs"]
 mod protected_restore_fixtures;
+
+#[path = "protected_snapshot_fixtures.rs"]
+mod protected_snapshot_fixtures;

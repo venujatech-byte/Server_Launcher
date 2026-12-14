@@ -293,3 +293,23 @@ replace UI, automated recovery, native Windows, or user-profile activation.
 The passphrase check runs synchronously only in this small debug fixture;
 the headless egui/real-writer tests do not verify focus or accessibility on a
 native display, nor power-loss or process recovery on any OS.
+
+
+### F-919: Authenticated descriptor-owned automatic copies
+
+An acknowledged ordinary protected write can preserve the exact prior
+settings payload as an authenticated managed-v1 copy under the vault's
+private `automatic-backups` directory. It never changes a restore rollback,
+and it uses no pathname vault fallback. The managed owner is a directory
+identity namespace hint only; it is not lineage authentication. Previous
+ciphertext is verified with the owned data key, its copy has a new header
+nonce, and publication uses a synced fixed staging slot and no-clobber rename.
+An unconfirmed primary does not create a backup. A snapshot failure is a
+separate outcome and does not undo a confirmed primary or start the
+five-minute successful-snapshot throttle.
+
+This checkpoint does not enumerate or delete history. It intentionally
+retains legacy, manual, unrelated and damaged files, and any unconfirmed
+stage is left for explicit review. Bounded descriptor-based classification,
+complete-set rechecks, and eligible deletion remain necessary before claiming
+rotation. Existing manual and restore rollback routes are separate.

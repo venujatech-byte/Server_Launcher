@@ -9,7 +9,7 @@ pub use lease::{
     linux_config_home, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
     PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
     ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
-    ProtectedRollback, StagedActivation,
+    ProtectedRollback, ProtectedSnapshotOutcome, StagedActivation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

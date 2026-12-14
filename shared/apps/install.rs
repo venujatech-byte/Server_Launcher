@@ -518,7 +518,9 @@ fn download_packages(
 ) -> Result<bool, String> {
     use std::io::Write;
     cmd.stdin(Stdio::piped());
-    let password = password.filter(|password| !password.is_empty() && !password.contains(['\r', '\n'])).map(str::to_owned);
+    let password = password.filter(|password| !password.is_empty()).map(|value| {
+        crate::remote::validate_password_line(value).map(|()| value.to_owned())
+    }).transpose()?;
     let control = Arc::clone(control);
     let mut watcher = None;
     let (done, stopped) = mpsc::channel();
@@ -627,15 +629,16 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
             super::actions::stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
                 .map(|success| (success, false))
         };
-        let result = if host.is_some() && password.contains(['\r', '\n']) {
-            Err("The sudo password cannot contain a line break.".into())
+        let admission = host.as_ref().map_or(Ok(()), |_| crate::remote::validate_password_line(&password));
+        let result = if let Err(error) = admission {
+            Err(error.into())
         } else if let Some(host) = host {
             let apply = || super::remote::run_package(&host, manager, &package, remove, &password, &tx, &ctx)
                 .map(|ok| (ok, false));
             if let Some(control) = download_control {
                 super::remote::validate_install(&host, manager, &package).and_then(|()| {
                     run_download(
-                        || super::remote::privileged_command(&host, &download_command(manager, &package), &password),
+                        || super::remote::privileged_command(&host, &download_command(manager, &package), !password.is_empty()),
                         Some(&host), Some(&password), control, &tx, &ctx, apply,
                     )
                 })
@@ -1507,6 +1510,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn download_control_follows_optional_sudo_line() {
+        let fixture = "  synthetic ' password  ";
+        let host: crate::config::SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Fixture","host":"example.invalid"}"#,
+        ).unwrap();
+        let context = egui::Context::default();
+        for secret in [None, Some(fixture)] {
+            let control = Arc::new(DownloadControl::new());
+            control.transition(DownloadPhase::Downloading, DownloadPhase::Cancelling);
+            let mut dummy = Command::new("/bin/sh");
+            dummy.arg("-c").arg(if secret.is_some() {
+                r#"IFS= read -r first && [ "$first" = "  synthetic ' password  " ] &&
+                   IFS= read -r control && [ "$control" = cancel ]"#
+            } else {
+                r#"IFS= read -r control && [ "$control" = cancel ]"#
+            });
+            let (tx, _) = mpsc::channel();
+            assert!(download_packages(dummy, Some(&host), secret, &control, &tx, &context).unwrap());
+        }
+        let control = Arc::new(DownloadControl::new());
+        let (tx, _) = mpsc::channel();
+        let error = download_packages(Command::new("/nonexistent"), Some(&host),
+            Some("invalid\0line"), &control, &tx, &context).unwrap_err();
+        assert!(error.contains("single-line password"));
     }
 
     #[cfg(target_os = "linux")]

@@ -2,7 +2,7 @@ use super::install::Manager;
 use std::process::{Command, Stdio};
 use super::{actions::format_bytes, AppEntry, AppSource, AppsEvent, AppsManagerState};
 use crate::config::SshRemoteHost;
-use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output};
+use crate::remote::{build_ssh_command, build_ssh_pipe_command, shell_quote, ssh_probe_output, validate_password_line};
 use std::time::Duration;
 
 impl AppsManagerState {
@@ -188,9 +188,9 @@ pub(super) fn detect_manager(host: &SshRemoteHost) -> Result<Manager, String> {
     }
 }
 
-pub(super) fn privileged_command(host: &SshRemoteHost, command: &Command, password: &str) -> Command {
+pub(super) fn privileged_command(host: &SshRemoteHost, command: &Command, has_sudo_password: bool) -> Command {
     let command = shell_command(command);
-    let auth = if password.is_empty() {
+    let auth = if !has_sudo_password {
         ""
     } else {
         r#"IFS= read -r password || exit 1
@@ -203,7 +203,11 @@ unset password
     let script = format!(
         "export LC_ALL=C\n{auth}if [ \"$(id -u)\" -eq 0 ]; then {command}; else sudo -n -- {command}; fi"
     );
-    build_ssh_command(host, &script)
+    if has_sudo_password {
+        build_ssh_pipe_command(host, &script)
+    } else {
+        build_ssh_command(host, &script)
+    }
 }
 
 fn stream_privileged(
@@ -211,10 +215,8 @@ fn stream_privileged(
     tx: &std::sync::mpsc::Sender<AppsEvent>, ctx: &egui::Context,
 ) -> Result<bool, String> {
     use std::io::Write;
-    if password.contains(['\r', '\n']) {
-        return Err("The sudo password cannot contain a line break.".into());
-    }
-    let mut cmd = privileged_command(host, command, password);
+    validate_password_line(password)?;
+    let mut cmd = privileged_command(host, command, !password.is_empty());
     cmd.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() });
     let run = crate::launcher_logs::Run::remote(&cmd, crate::launcher_logs::Source::System, &host.id, Some(&host.name));
     run.redact_secret(password);
@@ -404,6 +406,25 @@ mod tests {
         let mut cmd = Command::new("apt-cache");
         cmd.args(["search", "--", "one'; echo two"]);
         assert_eq!(shell_command(&cmd), "'apt-cache' 'search' '--' 'one'\\''; echo two'");
+    }
+
+    #[test]
+    fn package_sudo_password_uses_verified_non_pty_transport() {
+        let host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Fixture","host":"example.invalid","port":2222}"#,
+        ).unwrap();
+        let package = Command::new("package-fixture");
+        let baseline = privileged_command(&host, &package, false);
+        let protected = privileged_command(&host, &package, true);
+        let argv = |cmd: &Command| cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let normal = argv(&baseline);
+        let secure = argv(&protected);
+        assert!(!normal.iter().any(|arg| arg == "-T"));
+        for expected in ["-T", "StrictHostKeyChecking=yes", "ubuntu@example.invalid", "2222"] {
+            assert!(secure.iter().any(|arg| arg == expected));
+        }
+        assert!(!normal.last().unwrap().contains("IFS= read"));
+        assert!(secure.last().unwrap().contains("IFS= read"));
     }
 
     #[test]

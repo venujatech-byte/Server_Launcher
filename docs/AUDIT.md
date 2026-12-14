@@ -180,3 +180,6 @@ No UI changes, destructive installs, personal computer connections, live SSH, or
 | F-560 | Bind the reviewed facts to the selected target and strict verified SSH session. | In verification |
 | F-561 | Separate privileged installer stdin from sudo credentials, including when no prompt is needed. | In verification |
 | F-562 | Reject ambiguous scan output and existing unsupported daemon/service setups. | In verification |
+
+- **F-563:** Reject duplicate or contradictory fields in the platform detection response before planning commands.
+- Installer coverage, upstream documentation, and intentionally unrun native cases: [Docker installer audit](docker/INSTALLATION_AUDIT.md).

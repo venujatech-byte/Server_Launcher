@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 #[path = "history/scan.rs"]
-mod scan;
+pub(super) mod scan;
 
 /// A cleanup failure does not mean the vault save failed.
 pub struct SnapshotSave {
@@ -15,7 +15,7 @@ pub struct SnapshotSave {
 pub(super) const EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl ManagedSnapshot {
-    fn prefix(owner: &[u8; 16]) -> String {
+    pub(super) fn prefix(owner: &[u8; 16]) -> String {
         format!("auto-v1-{}-", URL_SAFE_NO_PAD.encode(owner))
     }
 

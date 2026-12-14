@@ -1,7 +1,14 @@
-//! Descriptor-owned automatic snapshots. Retention cleanup is not routed here.
+//! Descriptor-owned automatic snapshots and bounded retention.
 use super::*;
-use crate::vault::{history::EVERY, ManagedSnapshot};
+use crate::vault::{
+    history::{scan::Limits, EVERY},
+    ManagedSnapshot,
+};
 use std::{os::unix::fs::MetadataExt, time::Instant};
+
+#[path = "profile_history_rotation.rs"]
+mod rotation;
+use rotation::Published;
 
 const HISTORY: &CStr = c"automatic-backups";
 const STAGE: &CStr = c".automatic-snapshot-pending";
@@ -10,6 +17,7 @@ const STAGE: &CStr = c".automatic-snapshot-pending";
 pub enum ProtectedSnapshotOutcome {
     NotDue,
     Written,
+    WrittenRotationIncomplete,
     Unconfirmed,
 }
 
@@ -23,16 +31,21 @@ impl ProtectedProfileSession {
         }
         let previous = self.current_envelope()?;
         let mut saved = self.save(data)?;
-        let outcome = if saved.write_snapshot(previous).is_ok() {
-            saved.last_snapshot = Some(Instant::now());
-            Written
-        } else {
-            Unconfirmed
+        let outcome = match saved.write_snapshot(previous) {
+            Ok(published) => {
+                saved.last_snapshot = Some(Instant::now());
+                if saved.trim_history(&published, Limits::DEFAULT).is_ok() {
+                    Written
+                } else {
+                    WrittenRotationIncomplete
+                }
+            }
+            Err(_) => Unconfirmed,
         };
         Ok((saved, outcome))
     }
 
-    fn write_snapshot(&self, mut previous: Envelope) -> Result<()> {
+    fn write_snapshot(&self, mut previous: Envelope) -> Result<Published> {
         if previous.header.managed_v1.is_some() {
             return Err(REOPEN.into());
         }
@@ -85,7 +98,15 @@ impl ProtectedProfileSession {
         directory.sync_all().map_err(|_| REOPEN)?;
         check_history(&vault, &version)?;
         read_named(&directory, &component, &file, &proof)?;
-        Ok(())
+        Ok(Published {
+            vault,
+            directory,
+            file,
+            version,
+            component,
+            managed,
+            proof,
+        })
     }
 }
 

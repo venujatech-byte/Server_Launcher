@@ -4,16 +4,16 @@ use std::{
     time::SystemTime,
 };
 
-const KEEP: usize = 10;
+pub(in crate::vault) const KEEP: usize = 10;
 
 #[derive(Clone, Copy)]
-pub(super) struct Limits {
-    pub(super) entries: usize,
-    pub(super) bytes: u64,
+pub(in crate::vault) struct Limits {
+    pub(in crate::vault) entries: usize,
+    pub(in crate::vault) bytes: u64,
 }
 
 impl Limits {
-    pub(super) const DEFAULT: Self = Self {
+    pub(in crate::vault) const DEFAULT: Self = Self {
         entries: 256,
         // Enough for a complete rotation of eleven 64 MiB envelopes.
         bytes: 768 * 1024 * 1024,
@@ -25,9 +25,9 @@ fn invalid() -> io::Error {
 }
 
 #[derive(PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: SystemTime,
+pub(in crate::vault) struct Stamp {
+    pub(in crate::vault) len: u64,
+    pub(in crate::vault) modified: SystemTime,
     #[cfg(unix)]
     identity: (u64, u64, i64, i64, i64, i64),
     #[cfg(windows)]
@@ -35,7 +35,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(meta: &fs::Metadata) -> io::Result<Self> {
+    pub(in crate::vault) fn of(meta: &fs::Metadata) -> io::Result<Self> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         #[cfg(windows)]
@@ -72,7 +72,7 @@ impl Stamp {
     }
 }
 
-fn file_stamp(meta: &fs::Metadata) -> io::Result<Stamp> {
+pub(in crate::vault) fn file_stamp(meta: &fs::Metadata) -> io::Result<Stamp> {
     if !meta.is_file() {
         return Err(invalid());
     }
@@ -128,7 +128,7 @@ fn stable_read(path: &Path, remaining: &mut u64) -> io::Result<(file::Envelope, 
     Ok((envelope, before))
 }
 
-fn managed_id(name: &std::ffi::OsStr, prefix: &str) -> Option<[u8; 16]> {
+pub(in crate::vault) fn managed_id(name: &std::ffi::OsStr, prefix: &str) -> Option<[u8; 16]> {
     let id = name
         .to_str()?
         .strip_prefix(prefix)?

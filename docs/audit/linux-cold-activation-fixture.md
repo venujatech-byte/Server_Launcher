@@ -313,3 +313,24 @@ retains legacy, manual, unrelated and damaged files, and any unconfirmed
 stage is left for explicit review. Bounded descriptor-based classification,
 complete-set rechecks, and eligible deletion remain necessary before claiming
 rotation. Existing manual and restore rollback routes are separate.
+
+### F-920: Bounded descriptor-relative retention
+
+After a confirmed automatic copy the protected writer now attempts to retain
+ten authenticated managed copies. It never scans outside its held private
+automatic history directory and does not route through the pathname-based
+vault API. It reuses the managed-v1 filename/role and the bounds of 256 entries
+and 768 MiB per complete scan, accepting only the current data-key lineage.
+Unreadable matching candidates, invalid authentication, unfinished staging,
+scan limits, inconsistent scans, or active generation drift block cleanup.
+When deletion is eligible, two complete scans must agree; the active and
+newly created snapshot generations are checked before deletion, and the
+new snapshot is retained even if its timestamp is older. Only authenticated
+matching generations are removed. Manual/imported/restore rollback files
+are not enrolled.
+
+An incomplete rotation leaves extra copies and is reported separately from
+the acknowledged primary write and confirmed automatic copy. This mechanism
+coordinates cooperative local descriptor holders, not older binaries or
+noncooperating same-UID edits or filesystem races. Production startup remains
+unwired.

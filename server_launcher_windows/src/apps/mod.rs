@@ -1,7 +1,9 @@
 pub mod actions;
 mod install;
 #[cfg(windows)]
+#[path = "../../../shared/apps/winget_job.rs"]
 pub(crate) mod winget_job;
+#[path = "../../../shared/apps/package_jobs.rs"]
 mod package_jobs;
 pub mod model;
 mod remote;

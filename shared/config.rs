@@ -437,6 +437,103 @@ impl ConfigFile {
     }
 }
 
+/// Parse the whole document before callers update a single service or credential.
+/// The flag distinguishes complete settings from a server-only legacy import.
+pub(crate) fn parse_import(content: &str) -> Result<(ConfigFile, bool), String> {
+    use serde_json::Value;
+    const INVALID: &str = "Invalid configuration. Check every record and its unique key.";
+    fn map_servers(map: &serde_json::Map<String, Value>) -> Result<Vec<ServerConfig>, String> {
+        map.iter().map(|(key, value)| {
+            if value.get("port").is_some_and(|p| p.as_u64().is_none_or(|n| n > u16::MAX as u64))
+                || ["env", "headers"].iter().any(|name| value.get(*name).is_some_and(|v| !v.is_object()))
+                || value.get("args").is_some_and(|v| v.as_array().is_none_or(|a| !a.iter().all(Value::is_string))) {
+                return Err(INVALID.into());
+            }
+            parse_server_json_value(key, value).ok_or_else(|| INVALID.into())
+        }).collect()
+    }
+    if content.trim().is_empty() { return Err("File is empty".into()); }
+    let mut value: Value = serde_json::from_str(content).map_err(|_| INVALID)?;
+    let (mut cfg, full) = if let Some(servers) = value.get_mut("servers") {
+        // 1. Try parsing full ConfigFile (when JSON object contains ConfigFile keys).
+        if let Some(map) = servers.as_object() {
+            *servers = serde_json::to_value(map_servers(map)?).map_err(|_| INVALID)?;
+        }
+        let full = ["ssh_hosts", "adb_devices", "scripts", "saved_commands", "server_tab_order",
+            "theme", "accent_color", "ssh_idle", "ssh_probe_timeouts", "logs", "remote_desktop",
+            "app_autostart", "journal_refresh_interval", "package_downloads", "docker_sudo_hosts"]
+            .iter().any(|k| value.get(*k).is_some());
+        (serde_json::from_value::<ConfigFile>(value).map_err(|_| INVALID)?, full)
+    } else {
+        let servers = match value {
+            // 2. Try parsing as Vec<ServerConfig> array.
+            Value::Array(_) => serde_json::from_value(value).map_err(|_| INVALID)?,
+            // 3. MCP servers format (Claude Desktop / Gemini CLI / Cursor configs).
+            Value::Object(map) if map.contains_key("mcpServers") =>
+                map_servers(map.get("mcpServers").and_then(Value::as_object).ok_or(INVALID)?)?,
+            // Single server object.
+            Value::Object(map) if ["command","url"].iter().any(|k| map.get(*k).is_some_and(Value::is_string)) => {
+                let mut single = serde_json::Map::new();
+                single.insert("imported".into(), Value::Object(map));
+                map_servers(&single)?
+            }
+            // Dictionary format: { "stitch": { "type": "http", ... } }.
+            Value::Object(map) => map_servers(&map)?,
+            _ => return Err(INVALID.into()),
+        };
+        if servers.is_empty() { return Err(INVALID.into()); }
+        (ConfigFile { servers, ..Default::default() }, false)
+    };
+    for server in &mut cfg.servers {
+        if server.key.trim().is_empty() { server.key = server.name.to_lowercase().replace(' ', "_"); }
+    }
+    fn unique<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        values.all(|id| !id.trim().is_empty() && seen.insert(id))
+    }
+    if !unique(cfg.servers.iter().map(|s| s.key.as_str()))
+        || !unique(cfg.ssh_hosts.iter().map(|s| s.id.as_str()))
+        || !unique(cfg.adb_devices.iter().map(|s| s.id.as_str()))
+        || !unique(cfg.scripts.iter().map(|s| s.id.as_str()))
+        || !unique(cfg.saved_commands.iter().map(|s| s.id.as_str())) {
+        return Err(INVALID.into());
+    }
+    Ok((cfg, full))
+}
+
+#[cfg(test)]
+mod import_fixtures {
+    use super::*;
+
+    #[test]
+    fn accepts_the_supported_legacy_shapes_and_roundtrips() {
+        for input in [
+            r#"{"servers":[{"key":"a","name":"A","command":"echo"}],"theme":"dark"}"#,
+            r#"[{"key":"a","name":"A","command":"echo"}]"#,
+            r#"{"servers":{"a":{"command":"echo"}}}"#,
+            r#"{"mcpServers":{"a":{"command":"echo","args":["example"]}}}"#,
+            r#"{"a":{"type":"http","url":"https://example.invalid"}}"#,
+            r#"{"name":"A","command":"echo"}"#,
+        ] {
+            let (cfg, _) = parse_import(input).unwrap();
+            assert_eq!(cfg.servers.len(), 1);
+            let serialized = serde_json::to_value(cfg).unwrap();
+            let (restored, _) = parse_import(&serialized.to_string()).unwrap();
+            assert_eq!(serde_json::to_value(restored).unwrap(), serialized);
+        }
+    }
+
+    #[test]
+    fn rejects_partial_or_ambiguous_imports() {
+        for input in [
+            r#"{"servers":[],"ssh_hosts":[{}]}"#,
+            r#"{"mcpServers":{"a":{"command":"echo"},"b":42}}"#,
+            r#"{"servers":{"a":{"command":"echo","port":65536}}}"#,
+            r#"{"servers":[{"key":"a","name":"one","command":"echo"},{"key":"a","name":"two","command":"echo"}]}"#,
+        ] { assert!(parse_import(input).is_err()); }
+    }
+}
+
 pub fn parse_server_json_value(key: &str, val: &serde_json::Value) -> Option<ServerConfig> {
     // 1. If it directly deserializes as ServerConfig and has content
     if let Ok(mut cfg) = serde_json::from_value::<ServerConfig>(val.clone()) {

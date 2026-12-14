@@ -17,3 +17,7 @@ Locations refer to `2612fe67`. All inputs used for validation are synthetic. Nei
 ## Native credential provider
 
 - F-202 · Medium · `shared/ssh_credentials.rs:183–226`. Windows launched PowerShell to call .NET ProtectedData. Call [user-scoped DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) directly with the same UTF-8 password bytes, binding entropy and standard base64 blob; forbid UI and [wipe and release the result](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata). No credential rewrites. Status: UNVERIFIED on native Windows, including cross-reading old fixtures. Application credentials returned to existing callers are still Strings and need a separate lifetime audit.
+
+## Read and validate legacy imports
+
+- F-203 · High · Linux `app.rs:1853`, Windows `app.rs:1952`. Malformed full settings could be retried as server-only data and maps silently skipped invalid records. Parse into a complete candidate first, rejecting invalid rows, unsupported ports, empty IDs and duplicates before editing services. Reuse an existing SSH reference only on the same target with no entered password. Synthetic fixtures cover known array, wrapper, map, MCP and single-server shapes; no personal files supplied. Status: Linux and Windows GNU checks passed; fixtures compiled, not executed. This does not yet make persistence failures transactional.

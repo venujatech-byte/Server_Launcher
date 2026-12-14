@@ -304,191 +304,75 @@ impl LauncherApp {
     }
 
     pub fn import_from_json_str(&mut self, content: &str) -> Result<(usize, usize), String> {
-        let trimmed = content.trim();
-        if trimmed.is_empty() {
-            return Err("File is empty".to_string());
-        }
-
+        let (cfg, full) = crate::config::parse_import(content)?;
         let mut imported = 0;
         let mut updated = 0;
-
-        fn add_server(
-            srv_cfg: ServerConfig,
-            services: &mut Vec<Service>,
-            imported: &mut usize,
-            updated: &mut usize,
-        ) {
-            let key = if srv_cfg.key.trim().is_empty() {
-                srv_cfg.name.to_lowercase().replace(' ', "_")
+        for server in cfg.servers {
+            if let Some(current) = self.services.iter_mut().find(|s| s.config.key == server.key) {
+                current.config = server;
+                updated += 1;
             } else {
-                srv_cfg.key.clone()
-            };
-            let mut final_cfg = srv_cfg;
-            final_cfg.key = key;
-
-            if let Some(existing) = services.iter_mut().find(|s| s.config.key == final_cfg.key) {
-                existing.config = final_cfg;
-                *updated += 1;
-            } else {
-                services.push(Service::new(final_cfg));
-                *imported += 1;
+                self.services.push(Service::new(server));
+                imported += 1;
             }
         }
-
-        // 1. Try parsing full ConfigFile (when JSON object contains ConfigFile keys)
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if let Some(obj) = val.as_object() {
-                let is_full_config = [
-                    "ssh_hosts",
-                    "adb_devices",
-                    "scripts",
-                    "saved_commands",
-                    "server_tab_order",
-                    "theme",
-                    "accent_color",
-                    "ssh_idle",
-                    "ssh_probe_timeouts",
-                ]
-                .iter()
-                .any(|k| obj.contains_key(*k));
-
-                if is_full_config {
-                    if let Ok(cfg) = serde_json::from_value::<ConfigFile>(val.clone()) {
-                        for s in cfg.servers {
-                            add_server(s, &mut self.services, &mut imported, &mut updated);
-                        }
-                        for key in cfg.server_tab_order {
-                            if !self.server_tab_order.contains(&key) {
-                                self.server_tab_order.push(key);
-                            }
-                        }
-                        for h in cfg.ssh_hosts {
-                            if let Some(existing) = self.ssh_hosts.iter_mut().find(|e| e.id == h.id) {
-                                let kept_ref = existing.credential_ref.clone();
-                                *existing = h;
-                                if existing.credential_ref.is_none() {
-                                    existing.credential_ref = kept_ref;
-                                }
-                                updated += 1;
-                            } else {
-                                self.ssh_hosts.push(h);
-                                imported += 1;
-                            }
-                        }
-                        for dev in cfg.adb_devices {
-                            if let Some(existing) = self.adb_devices.iter_mut().find(|e| e.id == dev.id) {
-                                *existing = dev;
-                                updated += 1;
-                            } else {
-                                self.adb_devices.push(dev);
-                                imported += 1;
-                            }
-                        }
-                        for sc in cfg.scripts {
-                            if let Some(existing) = self.scripts.iter_mut().find(|e| e.id == sc.id) {
-                                *existing = sc;
-                                updated += 1;
-                            } else {
-                                self.scripts.push(sc);
-                                imported += 1;
-                            }
-                        }
-                        for cmd in cfg.saved_commands {
-                            if let Some(existing) = self.saved_commands.iter_mut().find(|e| e.id == cmd.id) {
-                                *existing = cmd;
-                                updated += 1;
-                            } else {
-                                self.saved_commands.push(cmd);
-                                imported += 1;
-                            }
-                            self.command_catalog_view = None;
-                        }
-                        if let Some(theme_id) = cfg.theme {
-                            self.theme = ThemeMode::from_id_str(&theme_id);
-                        }
-                        if cfg.accent_color.is_some() {
-                            self.custom_accent_color = cfg.accent_color.clone();
-                            if let Some(ref hex) = self.custom_accent_color {
-                                self.settings_custom_hex_input = hex.clone();
-                            }
-                        }
-                        self.app_autostart = cfg.app_autostart;
-                        if let Some(interval) = cfg.journal_refresh_interval {
-                            self.journal_refresh_interval = interval;
-                        }
-                        self.ssh_idle = cfg.ssh_idle;
-                        self.ssh_probe_timeouts = cfg.ssh_probe_timeouts;
-                        return Ok((imported, updated));
-                    }
+        if full {
+            for key in cfg.server_tab_order {
+                if !self.server_tab_order.contains(&key) {
+                    self.server_tab_order.push(key);
                 }
             }
+            for mut host in cfg.ssh_hosts {
+                if let Some(current) = self.ssh_hosts.iter_mut().find(|h| h.id == host.id) {
+                    if host.credential_ref.is_none() && host.password.is_empty()
+                        && crate::ssh_credentials::binding(current) == crate::ssh_credentials::binding(&host) {
+                        host.credential_ref.clone_from(&current.credential_ref);
+                    }
+                    *current = host;
+                    updated += 1;
+                } else {
+                    self.ssh_hosts.push(host);
+                    imported += 1;
+                }
+            }
+            fn merge<T>(current: &mut Vec<T>, incoming: Vec<T>, id: fn(&T) -> &str) -> (usize, usize) {
+                let total = incoming.len();
+                let before = current.len();
+                for item in incoming {
+                    if let Some(entry) = current.iter_mut().find(|e| id(e) == id(&item)) {
+                        *entry = item;
+                    } else {
+                        current.push(item);
+                    }
+                }
+                let added = current.len() - before;
+                (added, total - added)
+            }
+            if !cfg.saved_commands.is_empty() {
+                self.command_catalog_view = None;
+            }
+            for (new, changed) in [
+                merge(&mut self.adb_devices, cfg.adb_devices, |v| &v.id),
+                merge(&mut self.scripts, cfg.scripts, |v| &v.id),
+                merge(&mut self.saved_commands, cfg.saved_commands, |v| &v.id),
+            ] {
+                imported += new;
+                updated += changed;
+            }
+            if let Some(id) = cfg.theme {
+                self.theme = ThemeMode::from_id_str(&id);
+            }
+            if let Some(hex) = cfg.accent_color {
+                self.settings_custom_hex_input = hex.clone();
+                self.custom_accent_color = Some(hex);
+            }
+            self.app_autostart = cfg.app_autostart;
+            if let Some(interval) = cfg.journal_refresh_interval {
+                self.journal_refresh_interval = interval;
+            }
+            self.ssh_idle = cfg.ssh_idle;
+            self.ssh_probe_timeouts = cfg.ssh_probe_timeouts;
         }
-
-        // 2. Try parsing as Vec<ServerConfig> array
-        if let Ok(servers) = serde_json::from_str::<Vec<ServerConfig>>(trimmed) {
-            if !servers.is_empty() {
-                for s in servers {
-                    add_server(s, &mut self.services, &mut imported, &mut updated);
-                }
-                return Ok((imported, updated));
-            }
-        }
-
-        // 3. Try parsing generic JSON object with a "servers" or "mcpServers" field, or direct map
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if let Some(servers_val) = val.get("servers") {
-                if let Ok(servers) = serde_json::from_value::<Vec<ServerConfig>>(servers_val.clone()) {
-                    if !servers.is_empty() {
-                        for s in servers {
-                            add_server(s, &mut self.services, &mut imported, &mut updated);
-                        }
-                        return Ok((imported, updated));
-                    }
-                } else if let Some(map) = servers_val.as_object() {
-                    for (key, srv_val) in map {
-                        if let Some(srv_cfg) = crate::config::parse_server_json_value(key, srv_val) {
-                            add_server(srv_cfg, &mut self.services, &mut imported, &mut updated);
-                        }
-                    }
-                    if imported > 0 || updated > 0 {
-                        return Ok((imported, updated));
-                    }
-                }
-            }
-
-            // MCP servers format (Claude Desktop / Gemini CLI / Cursor configs)
-            if let Some(mcp_map) = val.get("mcpServers").and_then(|v| v.as_object()) {
-                for (key, srv_val) in mcp_map {
-                    if let Some(srv_cfg) = crate::config::parse_server_json_value(key, srv_val) {
-                        add_server(srv_cfg, &mut self.services, &mut imported, &mut updated);
-                    }
-                }
-                if imported > 0 || updated > 0 {
-                    return Ok((imported, updated));
-                }
-            }
-
-            // Dictionary format: { "stitch": { "type": "http", ... } }
-            if let Some(map) = val.as_object() {
-                let mut map_imported = false;
-                for (key, srv_val) in map {
-                    if let Some(srv_cfg) = crate::config::parse_server_json_value(key, srv_val) {
-                        add_server(srv_cfg, &mut self.services, &mut imported, &mut updated);
-                        map_imported = true;
-                    }
-                }
-                if map_imported && (imported > 0 || updated > 0) {
-                    return Ok((imported, updated));
-                }
-            }
-
-            // Single server object
-            if let Some(single) = crate::config::parse_server_json_value("imported", &val) {
-                add_server(single, &mut self.services, &mut imported, &mut updated);
-                return Ok((imported, updated));
-            }
-        }
-
-        Err("Invalid servers JSON format. Expected a configuration containing a 'servers' list or an array of server objects.".to_string())
+        Ok((imported, updated))
     }
 }

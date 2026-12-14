@@ -135,3 +135,22 @@ fn managed_snapshots_are_throttled_and_do_not_remove_unmanaged_files() {
     assert_eq!(fs::read_dir(backup_dir).unwrap().count(), 12); // ten managed + two unrelated
     assert_eq!(&*target.read().unwrap(), &[10]);
 }
+
+#[test]
+fn legacy_archival_preserves_exact_bytes_and_refuses_invalid_or_occupied_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("servers.json");
+    let archive = source.with_extension("slarchive");
+    let original = br#"{ "servers": [], "unknown": {"nested":true} }"#;
+    fs::write(&source, original).unwrap();
+    assert!(Vault::archive_legacy(&source, &archive, "archive phrase", |_| Err("invalid fixture".into())).is_err());
+    assert!(!archive.exists());
+    Vault::archive_legacy(&source, &archive, "archive phrase", |bytes| {
+        serde_json::from_slice::<serde_json::Value>(bytes).map(|_| ()).map_err(|_| "invalid JSON".into())
+    }).unwrap();
+    assert_eq!(&*Vault::open(&archive).unwrap().unlock("archive phrase").unwrap().read().unwrap(), original);
+    let stored = fs::read(&archive).unwrap();
+    assert!(Vault::archive_legacy(&source, &archive, "new phrase", |_| Ok(())).is_err());
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(&archive).unwrap(), stored);
+}

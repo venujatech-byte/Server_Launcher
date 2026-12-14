@@ -38,6 +38,30 @@ pub fn read_legacy(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 impl Vault {
+    /// Preserve an explicit legacy source byte-for-byte in an encrypted archive.
+    /// The original is never altered. This does not resolve OS credential
+    /// references and cannot mark the archived settings active.
+    pub fn archive_legacy(
+        source: &Path,
+        archive: &Path,
+        password: &str,
+        validate: impl FnOnce(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        if !archive.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("slarchive")) {
+            return Err("Choose a new .slarchive file for the encrypted legacy copy.".into());
+        }
+        let original = read_legacy(source)?;
+        validate(&original)?;
+        Self::create(archive, password, &original)?;
+        if Self::open(archive)?.unlock(password)?.read()? != original {
+            return Err("The saved archive did not match the legacy settings.".into());
+        }
+        if read_legacy(source)? != original {
+            return Err("Legacy settings changed during archival. Keep the original and retry with a new name.".into());
+        }
+        Ok(())
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let mut file = input_file(path)?;
         let mut prefix = [0; 8];

@@ -12,9 +12,14 @@ elif command -v sudo >/dev/null 2>&1; then privilege=sudo
 elif command -v doas >/dev/null 2>&1; then privilege=doas
 else privilege=none; fi
 printf 'privilege=%s\n' "$privilege"
-for manager in apt-get dnf apk; do
-    if command -v "$manager" >/dev/null 2>&1; then printf 'manager=%s\n' "$manager"; break; fi
-done
+case "$ID" in
+    ubuntu|debian|raspbian) manager=apt-get ;;
+    fedora|rhel|centos|rocky|almalinux|ol) manager=dnf ;;
+    alpine) manager=apk ;;
+    arch) manager=pacman ;;
+    *) manager= ;;
+esac
+if [ -n "$manager" ] && command -v "$manager" >/dev/null 2>&1; then printf 'manager=%s\n' "$manager"; fi
 if command -v docker >/dev/null 2>&1; then printf 'docker=yes\n'; else printf 'docker=no\n'; fi
 if command -v dockerd >/dev/null 2>&1; then printf 'engine_binary=yes\n'; fi
 state=absent

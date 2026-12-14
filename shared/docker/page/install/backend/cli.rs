@@ -68,6 +68,16 @@ chmod 0644 "$tmp"
 ln -- "$tmp" "$source"
 "#;
 
+pub(super) fn check_alpine(version: &str) -> Result<(), &'static str> {
+    // Alpine community is maintained only until the next stable release.
+    let (branch, patch) = version.rsplit_once('.').unwrap_or(("", ""));
+    if version == "3.25" || (branch == "3.25" && patch.parse::<u16>().is_ok()) {
+        Ok(())
+    } else {
+        Err("Check Docker package availability on a maintained Alpine community branch.")
+    }
+}
+
 pub(super) const STATIC_CLI: &str = r#"
 case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m) ;; *) exit 1 ;; esac
 archive=docker-cli_29.10.2.tgz

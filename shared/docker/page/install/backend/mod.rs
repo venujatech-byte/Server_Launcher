@@ -142,6 +142,7 @@ impl Plan {
                 plan.steps.extend(engine::rpm_steps(facts, Mode::Cli)?);
             }
             ("alpine", "apk") => {
+                cli::check_alpine(&facts.version)?;
                 plan.method = "Alpine · docker-cli";
                 plan.steps.extend([
                     package("Refresh APK indexes", "apk update"),

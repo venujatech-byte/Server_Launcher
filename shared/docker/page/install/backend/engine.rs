@@ -317,7 +317,17 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
             plan.method = "Docker Engine · official RPM repository";
             plan.steps.extend(rpm_steps(facts, Mode::Engine)?);
         }
+        ("arch", "pacman", "systemd") if facts.arch == "x86_64" => {
+            // Never refresh the package database without upgrading, or upgrade the whole host.
+            plan.method = "Docker Engine · Arch Linux packages";
+            plan.steps.push(step(
+                "Install Docker Engine and plugins",
+                "pacman -S --needed --noconfirm docker docker-buildx docker-compose",
+                true,
+            ));
+        }
         ("alpine", "apk", "openrc") => {
+            super::cli::check_alpine(&facts.version)?;
             plan.method = "Docker Engine · Alpine community packages";
             plan.steps.extend([
                 step("Refresh APK indexes", "apk update", true),

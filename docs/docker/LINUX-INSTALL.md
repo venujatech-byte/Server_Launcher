@@ -36,3 +36,21 @@ Target x86_64/aarch64, plus ppc64le on Fedora and Stream, s390x on RHEL.
 Do not replace existing divergent repo files, remove conflicting packages,
 or change subscriptions or host repositories to satisfy dependencies.
 CentOS needs extras. DNF must resolve the selected packages itself.
+
+## F-542: Arch Linux and Alpine
+
+[Arch Linux docker](https://archlinux.org/packages/extra/x86_64/docker/files/)
+bundles CLI, daemon and service. Use it only for x86_64 Engine with
+[Compose](https://archlinux.org/packages/extra/x86_64/docker-compose/files/) and
+[Buildx](https://archlinux.org/packages/extra/x86_64/docker-buildx/files/).
+CLI-only uses the standalone route instead. Use the host's already up-to-date
+[pacman](https://man.archlinux.org/man/pacman.8.en) database. If stale,
+update the host separately; do not trigger a partial or full system upgrade.
+
+[Alpine community](https://alpinelinux.org/releases/) 3.25 requires configured
+community repositories. Confirmed docker, docker-openrc, docker-cli,
+docker-cli-compose and docker-cli-buildx entries in the official
+[3.25 indexes](https://dl-cdn.alpinelinux.org/alpine/v3.25/community/) for
+x86_64, aarch64, x86, armv7, armhf, riscv64, ppc64le, s390x and loongarch64.
+APK resolves the package ABI. Only Engine mode requires OpenRC.
+Review the release gate when Alpine community support rolls forward.

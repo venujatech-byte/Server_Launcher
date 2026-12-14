@@ -120,3 +120,28 @@ fn rpm_plans_share_a_signed_source_without_installing_engine_for_cli_only() {
         }
     }
 }
+
+#[test]
+fn arch_and_alpine_preserve_cli_only_and_native_init_boundaries() {
+    let input = b"platform=linux\nid=arch\nmanager=pacman\narch=x86_64\ninit=systemd\nprivilege=root\narchive_tools=yes\ndocker=no";
+    let mut facts = Facts::parse(input).unwrap();
+    let plan = Plan::build(&facts, Mode::Engine, false).unwrap();
+    assert_eq!(
+        plan.steps[0].script,
+        "pacman -S --needed --noconfirm docker docker-buildx docker-compose"
+    );
+    let cli = Plan::build(&facts, Mode::Cli, false).unwrap();
+    assert!(!cli.steps.iter().any(|step| step.script.contains("pacman")));
+    facts.arch = "aarch64".into();
+    assert!(Plan::build(&facts, Mode::Engine, false).is_err());
+
+    let input = b"platform=linux\nid=alpine\nversion=3.25.0\nmanager=apk\narch=aarch64\ninit=openrc\nprivilege=doas\ndocker=no";
+    let mut facts = Facts::parse(input).unwrap();
+    let plan = Plan::build(&facts, Mode::Engine, true).unwrap();
+    assert!(plan.steps[1].script.contains("docker-openrc docker-cli-compose docker-cli-buildx"));
+    assert!(plan.steps[2].script.contains("rc-update add docker default"));
+    let cli = Plan::build(&facts, Mode::Cli, true).unwrap();
+    assert_eq!(cli.steps[1].script, "apk add docker-cli");
+    facts.version = "3.25.0_alpha".into();
+    assert!(Plan::build(&facts, Mode::Engine, true).is_err());
+}

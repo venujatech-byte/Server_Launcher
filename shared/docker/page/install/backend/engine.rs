@@ -96,6 +96,7 @@ $arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITEW6432')
 if (!$arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($arch) {
     'AMD64' { 'amd64' }
+    'x64' { 'amd64' }
     'ARM64' { 'arm64' }
     default { throw 'This architecture is unsupported.' }
 }
@@ -169,12 +170,11 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
         if facts.product_type != Some(1) {
             return Err("Docker Desktop requires Windows 10 or 11. Windows Server needs a Linux VM or a Linux SSH target.");
         }
-        let min_build = match facts.arch.to_ascii_lowercase().as_str() {
-            "amd64" | "x64" => 19045,
-            "arm64" => 22631,
-            _ => return Err("This Windows architecture requires manual setup."),
-        };
-        if facts.windows_build.is_none_or(|build| build < min_build) {
+        if !matches!(facts.arch.to_ascii_lowercase().as_str(), "amd64" | "x64" | "arm64") {
+            return Err("This Windows architecture requires manual setup.");
+        }
+        // 19045 is Windows 10 22H2, not a common minimum for all later Windows releases.
+        if !matches!(facts.windows_build, Some(19045 | 22631..)) {
             return Err("This Windows release is too old for the documented Docker Desktop setup.");
         }
         plan.method = "Docker Desktop · WSL 2";
@@ -271,3 +271,7 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
     ]);
     Ok(plan)
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod windows_tests;

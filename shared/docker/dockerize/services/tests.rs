@@ -179,3 +179,15 @@ fn legacy_poetry_metadata_supplies_missing_project_defaults() {
         assert_eq!(profile.base, image);
     }
 }
+
+#[test]
+fn unlocked_poetry_projects_install_main_dependencies() {
+    let manifest = "[tool.poetry.dependencies]\nflask='*'\nrequests='*'";
+    let facts = detect(|_| Ok(false), |file, _| {
+        Ok((file == "pyproject.toml").then(|| manifest.into()))
+    }).unwrap();
+    let profile = resolve(&facts, Launch::default()).unwrap();
+    let steps = applications::python_setup(&facts, profile).unwrap();
+    assert!(steps.contains("poetry install --no-root --only main"));
+    assert!(!steps.contains("test -s poetry.lock"));
+}

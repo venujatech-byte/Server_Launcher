@@ -25,6 +25,7 @@ pub(in crate::docker) struct Manifests {
     pub project: Option<String>,
     pub python: Option<String>,
     pub pep621: bool,
+    pub poetry_dependencies: bool,
     pub workspace: bool,
     pub install_needs_source: bool,
     pub bad_lock: bool,
@@ -99,6 +100,7 @@ impl Manifests {
                         result.python_dependencies(deps.iter().filter_map(toml::Value::as_str));
                     }
                     if let Some(deps) = poetry.and_then(|p| p.get("dependencies")?.as_table()) {
+                        result.poetry_dependencies = true;
                         if let Some(range) = deps.get("python").and_then(toml::Value::as_str) {
                             // Poetry's ^3.x permits later minors below 4.
                             result.python.get_or_insert_with(|| match range.strip_prefix("^3.") {

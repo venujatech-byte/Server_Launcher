@@ -298,6 +298,11 @@ mod remote_host_lifetime_tests {
 }
 
 /// State for the sudo-password popup dialog.
+#[path = "../../shared/sudo_cache.rs"]
+mod sudo_cache;
+use sudo_cache::SudoCache;
+use zeroize::Zeroizing;
+
 #[derive(Clone, Debug)]
 pub struct SudoPopupState {
     pub open: bool,
@@ -666,7 +671,7 @@ pub struct LauncherApp {
     pub remote_journal_logs: Arc<Mutex<HashMap<String, String>>>,
     pub systemd_actions_in_flight: Arc<Mutex<HashSet<String>>>,
     systemd_action_results: Arc<Mutex<VecDeque<SystemdActionResult>>>,
-    remote_sudo_passwords: HashMap<String, String>,
+    remote_sudo_passwords: HashMap<String, SudoCache>,
     service_details_cache: HashMap<String, (SystemdService, Instant)>,
     service_query_errors: HashMap<String, Instant>,
     pub remote_service_action_msg: Arc<Mutex<Option<String>>>,
@@ -782,7 +787,7 @@ pub struct LauncherApp {
 
     // Sudo popup for local system-level systemd operations
     pub sudo_popup: SudoPopupState,
-    pub local_sudo_password: String, // remembered for the session
+    pub(crate) local_sudo_password: SudoCache,
 
     // Import status notification: (message, is_error, timestamp)
     pub import_status_msg: Option<(String, bool, Instant)>,
@@ -1219,7 +1224,7 @@ impl LauncherApp {
             sensors_cached_sort: String::new(),
             sensors_cached_sort_desc: false,
             sudo_popup: SudoPopupState::default(),
-            local_sudo_password: String::new(),
+            local_sudo_password: SudoCache::default(),
             import_status_msg: config_load_error.map(|error| {
                 (format!("{error}. Restore the settings file and restart before saving."), true, Instant::now())
             }).or(credential_warning),
@@ -2622,6 +2627,8 @@ impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         frame_trace::sample(self, ctx);
+        self.local_sudo_password.expire();
+        self.remote_sudo_passwords.retain(|_, password| !password.is_empty());
         let mut downloads_changed = self.apps_manager.poll_events(ctx);
         for state in self.remote_apps_managers.values_mut() {
             downloads_changed |= state.poll_events(ctx);
@@ -7424,7 +7431,7 @@ impl LauncherApp {
         &self,
         action: PendingSudoAction,
         host: Option<&SshRemoteHost>,
-        password: Option<String>,
+        password: Option<Zeroizing<String>>,
     ) {
         let host_lifetime = host.and_then(|host| self.remote_host_lifetime(host));
         if host.is_some() && host_lifetime.is_none() {
@@ -7468,14 +7475,14 @@ impl LauncherApp {
         } else {
             password.or_else(|| {
                 host.as_ref()
-                    .and_then(|host| self.remote_sudo_passwords.get(&host.id).cloned())
-                    .or_else(|| host.is_none().then(|| self.local_sudo_password.clone()))
+                    .and_then(|host| self.remote_sudo_passwords.get(&host.id).and_then(SudoCache::copy))
+                    .or_else(|| host.is_none().then(|| self.local_sudo_password.copy()).flatten())
             })
         };
         let sensor_collector = self.sensors_collector.clone();
         let results = self.systemd_action_results.clone();
         std::thread::spawn(move || {
-            let pass = password.as_deref().filter(|password| !password.is_empty());
+            let pass = password.as_ref().map(|password| password.as_str()).filter(|password| !password.is_empty());
             let result = match &action {
                 PendingSudoAction::UnlockSensorAccess => {
                     if host.is_some() {
@@ -7910,7 +7917,7 @@ impl LauncherApp {
                 Some("The original remote host is no longer configured.".into());
             return;
         }
-        let password = self.sudo_popup.password_input.clone();
+        let password = Zeroizing::new(self.sudo_popup.password_input.clone());
         if password.is_empty() {
             self.sudo_popup.error = Some("Enter the sudo password for this host.".into());
             return;
@@ -7918,9 +7925,9 @@ impl LauncherApp {
         if self.sudo_popup.remember_password {
             if let Some(host) = &host {
                 self.remote_sudo_passwords
-                    .insert(host.id.clone(), password.clone());
+                    .entry(host.id.clone()).or_default().remember(&password);
             } else {
-                self.local_sudo_password = password.clone();
+                self.local_sudo_password.remember(&password);
             }
         }
         self.queue_systemd_action(action, host.as_ref(), Some(password));

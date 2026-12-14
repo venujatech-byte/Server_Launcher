@@ -13,8 +13,7 @@ use std::sync::{
 use std::thread;
 
 #[cfg(target_os = "linux")]
-#[path = "../../shared/script_drain.rs"]
-mod local_child_drain;
+use crate::script_drain as local_child_drain;
 
 #[cfg(target_os = "linux")]
 static LOCAL_TERMINALS: local_child_drain::ScriptDrain = local_child_drain::ScriptDrain::new();
@@ -494,12 +493,12 @@ impl TerminalSession {
 
                 let stdout = stdout.map(|out| {
                     crate::service::spawn_joinable_logged_stream_reader(
-                        out, logs_arc.clone(), 2000, LogKind::Stdout, run.clone(),
+                        out, logs_arc.clone(), 2000, LogKind::Stdout, None, run.clone(),
                     )
                 });
                 let stderr = stderr.map(|err| {
                     crate::service::spawn_joinable_logged_stream_reader(
-                        err, logs_arc.clone(), 2000, LogKind::Stderr, run.clone(),
+                        err, logs_arc.clone(), 2000, LogKind::Stderr, None, run.clone(),
                     )
                 });
                 #[cfg(not(target_os = "linux"))]

@@ -212,13 +212,7 @@ pub(crate) fn spawn_logged_stream_reader<R: Read + Send + 'static>(
     repaint: Option<egui::Context>,
     run: Run,
 ) {
-    let stream_kind = if default_kind == LogKind::Stderr { Stream::Stderr } else { Stream::Stdout };
-    let stream = LoggedReader::new(stream, run, stream_kind);
-    if let Some(repaint) = repaint {
-        spawn_stream_reader_with_repaint(stream, logs, max_logs, default_kind, Some(repaint));
-    } else {
-        spawn_stream_reader(stream, logs, max_logs, default_kind);
-    }
+    drop(spawn_joinable_logged_stream_reader(stream, logs, max_logs, default_kind, repaint, run));
 }
 
 /// Start the existing logger with a receipt for actual EOF and thread exit.
@@ -227,10 +221,11 @@ pub(crate) fn spawn_joinable_logged_stream_reader<R: Read + Send + 'static>(
     logs: Arc<Mutex<VecDeque<LogEntry>>>,
     max_logs: usize,
     default_kind: LogKind,
+    repaint: Option<egui::Context>,
     run: Run,
 ) -> thread::JoinHandle<bool> {
     let stream_kind = if default_kind == LogKind::Stderr { Stream::Stderr } else { Stream::Stdout };
-    spawn_joinable_stream_reader(LoggedReader::new(stream, run, stream_kind), logs, max_logs, default_kind, None)
+    spawn_joinable_stream_reader(LoggedReader::new(stream, run, stream_kind), logs, max_logs, default_kind, repaint)
 }
 
 pub fn spawn_stream_reader<R: Read + Send + 'static>(

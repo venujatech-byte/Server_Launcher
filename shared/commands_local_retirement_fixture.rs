@@ -108,6 +108,7 @@ fn actual_logged_read_failure_does_not_certify_retirement() {
         Arc::clone(&logs),
         10,
         LogKind::Stdout,
+        None,
         run.clone(),
     );
     let reached_eof = crate::service::spawn_joinable_logged_stream_reader(
@@ -115,6 +116,7 @@ fn actual_logged_read_failure_does_not_certify_retirement() {
         logs,
         10,
         LogKind::Stderr,
+        None,
         run,
     );
     let drain = local_child_drain::ScriptDrain::new();

@@ -34,6 +34,8 @@ pub mod lucide;
 pub mod power;
 #[path = "../../shared/procmgr/mod.rs"]
 pub mod procmgr;
+#[path = "../../shared/script_drain.rs"]
+mod script_drain;
 pub mod scripts;
 pub mod sensors;
 #[path = "../../shared/systemd/mod.rs"]

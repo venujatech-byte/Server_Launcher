@@ -36,8 +36,7 @@ pub struct ScriptExecution {
     pub askpass_dir: Option<std::path::PathBuf>,
 }
 
-#[path = "../../shared/script_drain.rs"]
-mod script_drain;
+use crate::script_drain;
 
 include!("../../shared/script_run_state.rs");
 

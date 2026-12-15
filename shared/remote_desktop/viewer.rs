@@ -60,21 +60,7 @@ impl Viewer {
         if self.dynamic_resize && self.last_window_size.is_none() {
             ctx.request_repaint();
         } else if self.connection.is_none() && !self.confirm_unencrypted_vnc {
-            if let Some(host) = &self.session_host {
-                self.connection = Some(start_connection(
-                    host.clone(),
-                    &self.config_path,
-                    &self.rdp_options,
-                    self.protocol,
-                    if self.dynamic_resize {
-                        self.last_window_size
-                    } else {
-                        None
-                    },
-                    None,
-                    ctx,
-                ));
-            }
+            self.connection = self.start_connection(ConnectionAttempt::Fresh, ctx);
         }
         if self.show_certificate_prompt(ctx) {
             return;

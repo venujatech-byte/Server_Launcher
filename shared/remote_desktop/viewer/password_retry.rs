@@ -32,25 +32,11 @@ impl Viewer {
                 });
             },
         );
-        if retry {
-            if let Some(host) = &self.session_host {
-                self.session_password = Some(std::mem::take(&mut self.password_entry));
-                self.connection = Some(start_connection(
-                    host.clone(),
-                    &self.config_path,
-                    &self.rdp_options,
-                    self.protocol,
-                    if self.dynamic_resize {
-                        self.last_window_size
-                    } else {
-                        None
-                    },
-                    self.session_password.clone(),
-                    ctx,
-                ));
-                self.texture = None;
-                ctx.request_repaint();
-            }
+        if retry && self.session_host.is_some() {
+            self.session_password = Some(std::mem::take(&mut self.password_entry));
+            self.connection = self.start_connection(ConnectionAttempt::SessionPassword, ctx);
+            self.texture = None;
+            ctx.request_repaint();
         }
     }
 }

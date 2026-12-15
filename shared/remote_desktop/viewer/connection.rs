@@ -15,44 +15,94 @@ fn session_persistence_path(
     config_path.with_file_name(format!("remote-session-{filename}.ron"))
 }
 
-fn start_connection(
-    host: crate::config::SshRemoteHost,
-    config_path: &Path,
-    rdp_options: &super::rdp::RuntimeOptions,
-    protocol: DesktopProtocol,
-    fit_window_size: Option<[u32; 2]>,
-    session_password: Option<Zeroizing<String>>,
-    ctx: &egui::Context,
-) -> Arc<Mutex<Connection>> {
-    match protocol {
-        DesktopProtocol::Rdp => {
-            let monitor_pixels = ctx.input(|input| {
-                let viewport = input.viewport();
-                let scale = viewport.native_pixels_per_point.unwrap_or(1.0);
-                viewport.monitor_size.map(|size| size * scale)
-            });
-            let monitor_size = monitor_pixels.map(|size| {
-                super::rdp::display_dimensions(size.x.round() as u32, size.y.round() as u32)
-            });
-            super::rdp::start(
-                host,
-                config_path.to_owned(),
-                rdp_options.clone(),
-                monitor_size,
-                fit_window_size,
-                session_password,
-                ctx.clone(),
-            )
+struct LegacyConnectionSource<'a> {
+    host: &'a crate::config::SshRemoteHost,
+    config_path: &'a Path,
+}
+
+enum ConnectionAttempt {
+    Fresh,
+    SessionPassword,
+    Reconnect,
+}
+
+impl ConnectionAttempt {
+    fn options(
+        self,
+        dynamic_resize: bool,
+        last_window_size: Option<[u32; 2]>,
+        session_password: Option<&Zeroizing<String>>,
+    ) -> (Option<[u32; 2]>, Option<&Zeroizing<String>>) {
+        let fit_size = if dynamic_resize { last_window_size } else { None };
+        match self {
+            Self::Fresh => (fit_size, None),
+            Self::SessionPassword => (fit_size, session_password),
+            // Existing reconnects retain the last window size even outside Fit Window mode.
+            Self::Reconnect => (last_window_size, session_password),
         }
-        DesktopProtocol::Vnc => {
-            Connection::start(host, config_path.to_owned(), session_password, ctx.clone())
+    }
+}
+
+impl LegacyConnectionSource<'_> {
+    fn start(
+        self,
+        rdp_options: &super::rdp::RuntimeOptions,
+        protocol: DesktopProtocol,
+        fit_window_size: Option<[u32; 2]>,
+        session_password: Option<Zeroizing<String>>,
+        ctx: &egui::Context,
+    ) -> Arc<Mutex<Connection>> {
+        let host = self.host.clone();
+        let config_path = self.config_path.to_owned();
+        match protocol {
+            DesktopProtocol::Rdp => {
+                let monitor_pixels = ctx.input(|input| {
+                    let viewport = input.viewport();
+                    let scale = viewport.native_pixels_per_point.unwrap_or(1.0);
+                    viewport.monitor_size.map(|size| size * scale)
+                });
+                let monitor_size = monitor_pixels.map(|size| {
+                    super::rdp::display_dimensions(size.x.round() as u32, size.y.round() as u32)
+                });
+                super::rdp::start(
+                    host,
+                    config_path,
+                    rdp_options.clone(),
+                    monitor_size,
+                    fit_window_size,
+                    session_password,
+                    ctx.clone(),
+                )
+            }
+            DesktopProtocol::Vnc => Connection::start(host, config_path, session_password, ctx.clone()),
         }
     }
 }
 
 impl Viewer {
+    fn start_connection(
+        &self,
+        attempt: ConnectionAttempt,
+        ctx: &egui::Context,
+    ) -> Option<Arc<Mutex<Connection>>> {
+        let source = LegacyConnectionSource {
+            host: self.session_host.as_ref()?,
+            config_path: &self.config_path,
+        };
+        let (fit_size, password) = attempt.options(
+            self.dynamic_resize,
+            self.last_window_size,
+            self.session_password.as_ref(),
+        );
+        Some(source.start(
+            &self.rdp_options, self.protocol, fit_size, password.cloned(), ctx,
+        ))
+    }
+
     fn reconnect(&mut self, ctx: &egui::Context) {
-        let Some(host) = self.session_host.clone() else { return };
+        if self.session_host.is_none() {
+            return;
+        }
         #[cfg(any(windows, target_os = "linux"))]
         {
             self.native_keyboard.take();
@@ -71,15 +121,7 @@ impl Viewer {
         }
         self.texture = None;
         self.framebuffer = Framebuffer::default();
-        self.connection = Some(start_connection(
-            host,
-            &self.config_path,
-            &self.rdp_options,
-            self.protocol,
-            self.last_window_size,
-            self.session_password.clone(),
-            ctx,
-        ));
+        self.connection = self.start_connection(ConnectionAttempt::Reconnect, ctx);
         ctx.request_repaint();
     }
 }
@@ -95,6 +137,25 @@ fn close_on_failure_waits_until_retries_finish() {
     assert!(!should_close_after_failure(true, true, true));
     assert!(should_close_after_failure(true, true, false));
     assert!(!should_close_after_failure(false, true, false));
+}
+
+#[cfg(test)]
+#[test]
+fn connection_attempts_keep_window_sizing_and_use_only_the_session_password() {
+    let password = Zeroizing::new(String::from("synthetic session input"));
+    for size in [None, Some([912, 624])] {
+        for dynamic in [true, false] {
+            for session in [None, Some(&password)] {
+                let fit = if dynamic { size } else { None };
+                let fresh = ConnectionAttempt::Fresh.options(dynamic, size, session);
+                let retry = ConnectionAttempt::SessionPassword.options(dynamic, size, session);
+                let reconnect = ConnectionAttempt::Reconnect.options(dynamic, size, session);
+                assert_eq!(fresh, (fit, None));
+                assert_eq!(retry, (fit, session));
+                assert_eq!(reconnect, (size, session));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

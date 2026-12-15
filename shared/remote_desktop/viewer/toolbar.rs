@@ -193,35 +193,21 @@ impl Viewer {
                                     }).inner;
                                     toolbar_tip(scaling_menu.response, "Change how the remote display fits this window");
                                     self.keyboard_toolbar(ui, connected);
-                                    if frame.finished {
-                                        if let Some(host) = &self.session_host {
-                                            if ui.button("Edit settings").clicked() {
-                                                let mut output = std::io::stdout().lock();
-                                                if writeln!(output, "{}", super::session::EDIT_SETTINGS)
-                                                    .and_then(|()| output.flush())
-                                                    .is_err()
-                                                {
-                                                    self.clipboard_notice =
-                                                        Some((Instant::now(), "Could not open settings".into()));
-                                                }
+                                    if frame.finished && self.session_host.is_some() {
+                                        if ui.button("Edit settings").clicked() {
+                                            let mut output = std::io::stdout().lock();
+                                            if writeln!(output, "{}", super::session::EDIT_SETTINGS)
+                                                .and_then(|()| output.flush())
+                                                .is_err()
+                                            {
+                                                self.clipboard_notice =
+                                                    Some((Instant::now(), "Could not open settings".into()));
                                             }
-                                            if ui.button("Retry").clicked() {
-                                                self.connection = Some(start_connection(
-                                                    host.clone(),
-                                                    &self.config_path,
-                                                    &self.rdp_options,
-                                                    self.protocol,
-                                                    if self.dynamic_resize {
-                                                        self.last_window_size
-                                                    } else {
-                                                        None
-                                                    },
-                                                    None,
-                                                    ctx,
-                                                ));
-                                                self.texture = None;
-                                                ctx.request_repaint();
-                                            }
+                                        }
+                                        if ui.button("Retry").clicked() {
+                                            self.connection = self.start_connection(ConnectionAttempt::Fresh, ctx);
+                                            self.texture = None;
+                                            ctx.request_repaint();
                                         }
                                     }
                                     if toolbar_toggle_button(

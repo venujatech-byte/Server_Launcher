@@ -1,5 +1,5 @@
-//! Disposable test certificates and byte-buffer TLS. No sockets, credential
-//! providers, system roots or application settings are used.
+//! Disposable test certificates and local TLS fixtures. Tests use byte buffers
+//! or an anonymous Unix socket pair, never a network peer or credentials.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustls::{
@@ -240,4 +240,73 @@ fn legacy_pin_reopens_after_always_and_cannot_clobber_an_existing_pin() {
     assert!(reopened.persist(&"c".repeat(64)).is_err());
     assert_eq!(reopened.lookup().unwrap(), Some(fingerprint()));
     assert_eq!(trace.0.lock().unwrap().ask, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ordinary_legacy_pin_survives_shared_rdp_gate_without_credential_io() {
+    use std::{io::Read, os::unix::net::UnixStream};
+    use x509_cert::der::Decode as _;
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server = ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert(LEAF)],
+            PrivateKeyDer::from(PrivatePkcs8KeyDer::from(STANDARD.decode(TEST_KEY).unwrap())),
+        )
+        .unwrap();
+    let server = Arc::new(server);
+    let fixture = tempfile::tempdir().unwrap();
+    let host: SshRemoteHost = serde_json::from_str(
+        r#"{"id":"desktop","name":"Fixture","host":"certificate.invalid","rdp":{"enabled":true}}"#,
+    )
+    .unwrap();
+    let config = fixture.path().join("servers.json");
+    for saved in [fingerprint(), "a".repeat(64)] {
+        let store = LegacyPinStore::new(&config, &host);
+        store.persist(&saved).unwrap();
+        let peer = server.clone();
+        let (client, mut remote) = UnixStream::pair().unwrap();
+        for socket in [&client, &remote] {
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        let thread = std::thread::spawn(move || {
+            let mut server = ServerConnection::new(peer).unwrap();
+            while server.is_handshaking() {
+                if server.complete_io(&mut remote).is_err() {
+                    return false;
+                }
+            }
+            // The ordinary gate only provides a TLS stream and channel
+            // binding; this fixture does not send any CredSSP frame.
+            server.reader().read(&mut [0u8; 1]).is_err()
+        });
+        let verifier = Arc::new(Verifier::with_policy(store, None, provider.clone(), |_, _| {
+            panic!("an existing pin must not require approval")
+        }));
+        let result = crate::remote_desktop::rdp::tls::connect(
+            client,
+            ServerName::try_from(NAME.to_owned()).unwrap(),
+            provider.clone(),
+            verifier,
+        );
+        if saved == fingerprint() {
+            let (verified_tls, binding) = result.unwrap();
+            let leaf = cert(LEAF);
+            let decoded = x509_cert::Certificate::from_der(leaf.as_ref()).unwrap();
+            assert_eq!(binding, decoded.tbs_certificate.subject_public_key_info.subject_public_key.as_bytes().unwrap());
+            drop(verified_tls);
+            assert!(thread.join().unwrap());
+        } else {
+            assert!(result.is_err());
+            assert!(!thread.join().unwrap());
+        }
+        let store = LegacyPinStore::new(&config, &host);
+        assert_eq!(store.lookup().unwrap(), Some(saved));
+        remove_saved_pin(&store.0).unwrap();
+    }
 }

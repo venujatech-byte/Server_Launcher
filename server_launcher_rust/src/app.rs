@@ -18,6 +18,9 @@ mod commands;
 mod systemd;
 #[cfg(target_os = "linux")]
 mod cold_close;
+#[cfg(target_os = "linux")]
+#[path = "../../shared/ui_kit/secret_field.rs"]
+mod vault_input;
 mod settings;
 #[cfg(debug_assertions)]
 #[path = "../../shared/frame_trace.rs"]

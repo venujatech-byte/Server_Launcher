@@ -2,14 +2,12 @@
 
 #[path = "../../../../shared/storage/app_lock.rs"]
 mod coordinator;
-#[path = "../../../../shared/ui_kit/secret_field.rs"]
-mod secret_field;
 
 use super::{blocked, private_dir, publish_fixture, require, FACTOR, FIXTURE};
 use coordinator::{AppLock, Phase};
 use eframe::egui;
 use launcher_core::vault::profile::{ConfigRoot, ConfigRootResolution};
-use secret_field::SecretField;
+use crate::app::vault_input::SecretField;
 use std::{
     cell::Cell,
     fs::{self, OpenOptions},

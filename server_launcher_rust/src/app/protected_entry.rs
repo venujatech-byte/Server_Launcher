@@ -14,9 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "../../../shared/ui_kit/secret_field.rs"]
-mod secret_field;
-use secret_field::SecretField;
+use crate::app::vault_input::SecretField;
 
 pub(crate) struct Admission {
     pub(crate) settings: StartupSettings,

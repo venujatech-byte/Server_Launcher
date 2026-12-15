@@ -145,12 +145,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     require(
-        matches!(admit(&config_home, "wrong synthetic factor"), Err(ColdStartupBlock::Authentication)),
-        "A wrong factor unlocked the closed session.",
+        matches!(admit(&config_home, FACTOR), Err(ColdStartupBlock::Authentication)),
+        "The old password unlocked the closed session.",
     )?;
-    let fresh = admit(&config_home, FACTOR).map_err(blocked)?;
+    let fresh = admit(&config_home, cold_close::UPDATED).map_err(blocked)?;
     require(
         frame_seen.get()
+            && fresh.has_recovery_key()
             && fresh.config().and_then(|cfg| cfg.theme.as_deref()) == Some("dracula")
             && fs::read(&legacy)? == FIXTURE
             && fs::metadata(&encrypted)?.ino() != identity
@@ -158,7 +159,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !vault.join(".settings-save-pending").exists(),
         "Native frame/save/fresh encrypted reopen did not match the fixture.",
     )?;
-    println!("Protected startup lab: rejected unsafe and wrong-factor starts; native LauncherApp rejected unsaved and busy exits, closed after save and verified retirement, then reopened its synthetic settings; legacy unchanged.");
+    println!("Protected startup lab: rejected unsafe and wrong-factor starts; native LauncherApp rejected unsaved and busy exits, confirmed the recovery key, changed the password, verified retirement and reopened with only the new password; legacy unchanged.");
     Ok(())
 }
 

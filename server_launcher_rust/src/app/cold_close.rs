@@ -9,9 +9,13 @@ use eframe::egui::{self, Context, ViewportCommand};
 use launcher_core::runtime_work;
 use std::time::{Duration, Instant};
 
+mod factors;
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) dockerize_used: bool,
+    edit: factors::Edit,
+    retry: super::settings::BackupRetry,
     confirm_until: Option<Instant>,
     notice: Option<&'static str>,
     closing: Option<Instant>,
@@ -47,10 +51,13 @@ impl LauncherApp {
                     self.cold_close.notice = self.begin_cold_close(ui.ctx()).err();
                 }
             });
-        } else if ui.button("Lock and close").clicked() {
-            self.cold_close.notice = None;
-            self.cold_close.confirm_until = Some(Instant::now() + Duration::from_secs(30));
-            ui.ctx().request_repaint_after(Duration::from_secs(30));
+        } else {
+            if ui.button("Lock and close").clicked() {
+                self.cold_close.notice = None;
+                self.cold_close.confirm_until = Some(Instant::now() + Duration::from_secs(30));
+                ui.ctx().request_repaint_after(Duration::from_secs(30));
+            }
+            self.factor_controls(ui);
         }
         if let Some(reason) = self.cold_close.notice {
             ui.label(reason);
@@ -96,7 +103,10 @@ impl LauncherApp {
 
     /// All checks before the seal are passive. No automatic save, worker
     /// cancellation, speculative credential erase, or irreversible fencing.
-    pub(super) fn begin_cold_close(&mut self, ctx: &Context) -> Result<(), &'static str> {
+    fn idle_profile(
+        &mut self,
+        ctx: &Context,
+    ) -> Result<(&std::path::Path, &super::ProtectedStartup), &'static str> {
         let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
             return Err("This profile is not encrypted.");
         };
@@ -151,6 +161,11 @@ impl LauncherApp {
         if !profile.can_close(home, &self.build_config_snapshot(self.ssh_hosts.clone())) {
             return Err(UNSAVED);
         }
+        Ok((home, profile))
+    }
+
+    pub(super) fn begin_cold_close(&mut self, ctx: &Context) -> Result<(), &'static str> {
+        self.idle_profile(ctx)?;
         // No ordinary frame dispatch after this point. A last-minute new
         // protected worker rejects the seal without changing admission.
         if !runtime_work::seal_if_idle() {
@@ -169,6 +184,11 @@ impl LauncherApp {
     /// Poll each owner without waiting in the UI thread or signaling a
     /// process. Process teardown, not this frame, ends key ownership.
     pub(super) fn cold_close_frame(&mut self, ctx: &Context) -> bool {
+        // Never dispatch workspace shortcuts (including Ctrl+A / Ctrl+X)
+        // or persist settings while the key editor owns the frame.
+        if self.factor_frame(ctx) {
+            return true;
+        }
         let Some(start) = self.cold_close.closing else {
             if self.cold_close.confirm_until.is_some()
                 && (!self.settings_modal_open

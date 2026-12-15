@@ -12,7 +12,9 @@ impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         if let AppSettingsStorage::Protected(owner) = &mut self.settings_storage {
-            self.desktop_sessions.serve_protected_direct(|binding, request| owner.serve_direct_rdp_review(binding, request));
+            self.desktop_sessions.serve_protected_direct(|binding, request, admission| {
+                owner.serve_direct_rdp_review(binding, request, admission)
+            });
         }
         #[cfg(target_os = "linux")]
         if self.cold_close_frame(ctx) {

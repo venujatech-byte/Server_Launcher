@@ -197,7 +197,7 @@ impl eframe::App for Frame {
         if let AppSettingsStorage::Protected(owner) = &mut self.app.settings_storage {
             self.app
                 .desktop_sessions
-                .serve_protected_direct(|binding, request| {
+                .serve_protected_direct(|binding, request, admission| {
                     self.requests += 1;
                     if (self.case == Case::Stale && self.requests == 3)
                         || (self.case == Case::StaleReview
@@ -209,7 +209,7 @@ impl eframe::App for Frame {
                         self.drifted = owner.save(&config).is_ok();
                         // The real validator must independently refuse the old generation.
                     }
-                    let outcome = owner.serve_direct_rdp_review(binding, request);
+                    let outcome = owner.serve_direct_rdp_review(binding, request, admission);
                     if matches!(&outcome, PinReply::Saved) {
                         self.saved += 1;
                     }

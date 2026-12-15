@@ -21,7 +21,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -76,7 +76,72 @@ pub(crate) struct Launch {
 }
 pub(super) struct Requests {
     binding: Binding,
-    receiver: Receiver<(PinRequest, SyncSender<PinReply>)>,
+    receiver: Receiver<PendingRequest>,
+}
+
+// Dropping the supervisor's observer retires all of its queued requests at
+// once, before grace-period exit waiting or stream cleanup.
+#[derive(Default)]
+struct ObserverAdmission(Arc<Mutex<bool>>);
+
+impl ObserverAdmission {
+    fn for_request(&self, deadline: Instant) -> RequestAdmission {
+        RequestAdmission { retired: self.0.clone(), deadline }
+    }
+}
+
+impl Drop for ObserverAdmission {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|error| error.into_inner()) = true;
+    }
+}
+
+pub(crate) struct RequestAdmission {
+    retired: Arc<Mutex<bool>>,
+    deadline: Instant,
+}
+
+impl RequestAdmission {
+    fn is_live(&self) -> bool {
+        self.retired.lock().is_ok_and(|retired| !*retired && Instant::now() < self.deadline)
+    }
+
+    // The retirement mutex orders this one-use check with supervisor
+    // revocation. An admitted transaction may finish with normal atomic
+    // save/readback semantics; retirement cannot undo a committed write.
+    pub(crate) fn claim_write(self) -> bool {
+        self.is_live()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_live() -> Self {
+        Self {
+            retired: Arc::new(Mutex::new(false)),
+            deadline: Instant::now() + Duration::from_secs(60),
+        }
+    }
+}
+
+struct PendingRequest {
+    request: PinRequest,
+    admission: RequestAdmission,
+    reply: SyncSender<PinReply>,
+}
+
+fn dispatch_request(
+    pending: PendingRequest,
+    binding: &mut Binding,
+    closed: bool,
+    verify: impl FnOnce(&mut Binding, PinRequest, RequestAdmission) -> PinReply,
+) {
+    let answer = if !closed && pending.admission.is_live() {
+        verify(binding, pending.request, pending.admission)
+    } else {
+        binding.vacancy = false;
+        binding.review = None;
+        PinReply::Denied
+    };
+    let _ = pending.reply.try_send(answer);
 }
 
 impl Sessions {
@@ -186,19 +251,14 @@ impl Sessions {
 
     pub(crate) fn serve_protected_direct(
         &mut self,
-        mut verify: impl FnMut(&mut Binding, PinRequest) -> PinReply,
+        mut verify: impl FnMut(&mut Binding, PinRequest, RequestAdmission) -> PinReply,
     ) {
         for session in self.open.values_mut() {
             let Some(requests) = &mut session.protected else {
                 continue;
             };
-            if let Ok((request, reply)) = requests.receiver.try_recv() {
-                let bound = if session.control.closed() {
-                    PinReply::Denied
-                } else {
-                    verify(&mut requests.binding, request)
-                };
-                let _ = reply.try_send(bound);
+            if let Ok(pending) = requests.receiver.try_recv() {
+                dispatch_request(pending, &mut requests.binding, session.control.closed(), &mut verify);
             }
         }
     }
@@ -216,9 +276,10 @@ fn observer(
     socket: UnixDatagram,
     seal: [u8; 32],
     scope: String,
-    jobs: SyncSender<(PinRequest, SyncSender<PinReply>)>,
+    jobs: SyncSender<PendingRequest>,
     ctx: egui::Context,
 ) -> ChildObserver {
+    let admission = ObserverAdmission::default();
     let mut phase = 0;
     let mut reply: Option<(Receiver<PinReply>, Instant)> = None;
     let startup = Instant::now() + Duration::from_secs(4);
@@ -252,8 +313,13 @@ fn observer(
                     return Err(refused());
                 }
                 let (sender, waiting) = mpsc::sync_channel(1);
-                jobs.try_send((request, sender)).map_err(|_| refused())?;
-                reply = Some((waiting, Instant::now() + Duration::from_secs(4)));
+                let deadline = Instant::now() + Duration::from_secs(4);
+                jobs.try_send(PendingRequest {
+                    request,
+                    admission: admission.for_request(deadline),
+                    reply: sender,
+                }).map_err(|_| refused())?;
+                reply = Some((waiting, deadline));
                 ctx.request_repaint();
             }
             Err(error)
@@ -265,6 +331,43 @@ fn observer(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+pub(crate) fn dispatch_expired_or_retired_fixture(
+    binding: &mut Binding,
+    request: PinRequest,
+    expired: bool,
+    verify: impl FnOnce(&mut Binding, PinRequest, RequestAdmission) -> PinReply,
+) -> PinReply {
+    let mut observer = Some(ObserverAdmission::default());
+    let now = Instant::now();
+    let deadline = if expired { now } else { now + Duration::from_secs(30) };
+    let admission = observer.as_ref().unwrap().for_request(deadline);
+    let (sender, waiting) = mpsc::sync_channel(1);
+    let (reply, answer) = mpsc::sync_channel(1);
+    assert!(sender.try_send(PendingRequest { request, admission, reply }).is_ok());
+    if !expired {
+        drop(observer.take());
+    }
+    // Stand in for the supervisor still waiting for a graceful child exit;
+    // its retirement has already revoked the queued request.
+    dispatch_request(waiting.try_recv().unwrap(), binding, false, verify);
+    answer.try_recv().unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn revoke_write_fixture(expired: bool) -> RequestAdmission {
+    let observer = ObserverAdmission::default();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut admission = observer.for_request(deadline);
+    if expired {
+        // Keep this synthetic custody live; expire the monotonic deadline.
+        admission = RequestAdmission::fixture_live();
+        admission.deadline = Instant::now();
+    }
+    drop(observer);
+    admission
 }
 
 pub(crate) struct Client {

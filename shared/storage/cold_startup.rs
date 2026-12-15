@@ -94,6 +94,7 @@ impl ProtectedStartup {
         &mut self,
         binding: &mut crate::remote_desktop::session::protected_direct::Binding,
         request: crate::remote_desktop::session::protected_direct::PinRequest,
+        admission: crate::remote_desktop::session::protected_direct::RequestAdmission,
     ) -> crate::remote_desktop::session::protected_direct::PinReply {
         use crate::remote_desktop::session::protected_direct::{Approval, PinReply, PinRequest};
         use protected_rdp_authority_proof::{Route, TrustReview};
@@ -128,7 +129,7 @@ impl ProtectedStartup {
                     }
                     storage.save(data)
                 };
-                if plan.confirm_staged(self, &binding.home, write).is_err() { return PinReply::Denied; }
+                if plan.confirm_staged(self, &binding.home, || admission.claim_write(), write).is_err() { return PinReply::Denied; }
                 let Some(revision) = self.storage.as_ref().and_then(|storage| storage.selected_revision(&binding.home).ok()) else { return PinReply::Denied };
                 // This explicitly reviewed child may use the new generation.
                 // Other sessions still hold their old authority.

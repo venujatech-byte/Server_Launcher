@@ -86,11 +86,13 @@ impl TrustReview {
         self,
         owner: &mut ProtectedStartup,
         home: &Path,
+        claim_write: impl FnOnce() -> bool,
         write: impl FnOnce(ProtectedProfileSession, &[u8]) -> Result<ProtectedProfileSession, String>,
     ) -> Result<(), String> {
         // The one-use approval token refers to this exact TLS-verified fingerprint.
         let fingerprint = String::from(self.fingerprint.clone());
-        self.confirm_with(owner, home, Route::Direct, &fingerprint, &fingerprint, write)
+        self.confirm_with_admission(owner, home, Route::Direct, &fingerprint, &fingerprint,
+            claim_write, write)
     }
 
     // Inject only the existing descriptor writer's outcome in the broker
@@ -102,6 +104,20 @@ impl TrustReview {
         peer_route: Route,
         confirmed: &str,
         peer_fingerprint: &str,
+        write: impl FnOnce(ProtectedProfileSession, &[u8]) -> Result<ProtectedProfileSession, String>,
+    ) -> Result<(), String> {
+        self.confirm_with_admission(owner, home, peer_route, confirmed, peer_fingerprint,
+            || true, write)
+    }
+
+    fn confirm_with_admission(
+        self,
+        owner: &mut ProtectedStartup,
+        home: &Path,
+        peer_route: Route,
+        confirmed: &str,
+        peer_fingerprint: &str,
+        claim_write: impl FnOnce() -> bool,
         write: impl FnOnce(ProtectedProfileSession, &[u8]) -> Result<ProtectedProfileSession, String>,
     ) -> Result<(), String> {
         let storage = owner.storage.as_ref().ok_or(REFUSED)?;
@@ -136,6 +152,11 @@ impl TrustReview {
             }
         }
         let amended = active_payload::encode(&settings, &authority)?;
+        // Read-only admission above can take time. Do not take or retire the
+        // live storage session if the broker lapsed before we claim the write.
+        if Instant::now() >= self.expires || !claim_write() {
+            return Err(REFUSED.into());
+        }
         // Any ambiguous outcome retires the original storage session. Never
         // send a success reply until the owned writer acknowledges durability.
         let saved = write(owner.storage.take().ok_or(REFUSED)?, &amended)?;

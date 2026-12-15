@@ -26,7 +26,7 @@ fn fixture() -> Fixture {
 
 #[test]
 fn owner_rejects_wrong_route_cancelled_or_replayed_review_tickets() {
-    use crate::remote_desktop::session::protected_direct::{PinReply, PinRequest};
+    use crate::remote_desktop::session::protected_direct::{PinReply, PinRequest, RequestAdmission};
     let profile = fixture();
     let home = profile.root.path();
     let mut owner = active_for_save(&profile, PHRASE);
@@ -37,28 +37,82 @@ fn owner_rejects_wrong_route_cancelled_or_replayed_review_tickets() {
     let route = binding.scope.clone();
     let fingerprint = "c".repeat(64);
     let before = fs::read(profile.active()).unwrap();
+    use crate::remote_desktop::session::protected_direct::Binding;
+    let submit = |owner: &mut ProtectedStartup, binding: &mut Binding, request| {
+        owner.serve_direct_rdp_review(binding, request, RequestAdmission::fixture_live())
+    };
 
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Lookup("a".repeat(64))), PinReply::Denied));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Stage(fingerprint.clone())), PinReply::Denied));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Lookup(route.clone())), PinReply::Missing));
-    let PinReply::Staged(cancelled) = owner.serve_direct_rdp_review(&mut binding, PinRequest::Stage(fingerprint.clone())) else {
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup("a".repeat(64))), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Stage(fingerprint.clone())), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup(route.clone())), PinReply::Missing));
+    let PinReply::Staged(cancelled) = submit(&mut owner, &mut binding, PinRequest::Stage(fingerprint.clone())) else {
         panic!("review was not staged");
     };
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Cancel(cancelled)), PinReply::Cancelled));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Confirm(cancelled)), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Cancel(cancelled)), PinReply::Cancelled));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(cancelled)), PinReply::Denied));
     assert_eq!(fs::read(profile.active()).unwrap(), before);
 
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Lookup(route.clone())), PinReply::Missing));
-    let PinReply::Staged(accepted) = owner.serve_direct_rdp_review(&mut binding, PinRequest::Stage(fingerprint.clone())) else {
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup(route.clone())), PinReply::Missing));
+    let PinReply::Staged(accepted) = submit(&mut owner, &mut binding, PinRequest::Stage(fingerprint.clone())) else {
         panic!("review was not staged");
     };
     assert_ne!(cancelled, accepted);
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Confirm(accepted)), PinReply::Saved));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Confirm(accepted)), PinReply::Denied));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut stale, PinRequest::Lookup(route.clone())), PinReply::Denied));
-    assert!(matches!(owner.serve_direct_rdp_review(&mut binding, PinRequest::Lookup(route)), PinReply::Stored(pin) if pin == fingerprint));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(accepted)), PinReply::Saved));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(accepted)), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut stale, PinRequest::Lookup(route.clone())), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup(route)), PinReply::Stored(pin) if pin == fingerprint));
     assert_ne!(fs::read(profile.active()).unwrap(), before);
     assert_eq!(fs::read(profile.legacy()).unwrap(), RAW);
+}
+
+#[test]
+fn expiry_or_retirement_before_dispatch_or_write_never_changes_ciphertext() {
+    use crate::remote_desktop::session::protected_direct::{
+        dispatch_expired_or_retired_fixture, revoke_write_fixture, PinReply, PinRequest,
+        RequestAdmission,
+    };
+    let profile = fixture();
+    let home = profile.root.path();
+    let mut owner = active_for_save(&profile, PHRASE);
+    let saved = owner.config().unwrap().clone();
+    let host = &saved.ssh_hosts[0];
+    let before = fs::read(profile.active()).unwrap();
+    for expired in [true, false] {
+        for before_dispatch in [true, false] {
+            let mut binding = owner.direct_rdp_launch(home, host, &saved.remote_desktop)
+                .unwrap().binding;
+            let lookup = PinRequest::Lookup(binding.scope.clone());
+            let admission = RequestAdmission::fixture_live();
+            assert!(matches!(owner.serve_direct_rdp_review(&mut binding, lookup, admission), PinReply::Missing));
+            let admission = RequestAdmission::fixture_live();
+            let PinReply::Staged(ticket) = owner.serve_direct_rdp_review(
+                &mut binding, PinRequest::Stage("c".repeat(64)), admission,
+            ) else { panic!("live review was not staged"); };
+            let request = PinRequest::Confirm(ticket);
+            let answer = if before_dispatch {
+                dispatch_expired_or_retired_fixture(&mut binding, request, expired,
+                    |_, _, _| panic!("a no-longer-owned request was dispatched"))
+            } else {
+                // Model revocation after dequeue: the real storage-side
+                // validator must still refuse immediately before the writer.
+                owner.serve_direct_rdp_review(&mut binding, request, revoke_write_fixture(expired))
+            };
+            assert!(matches!(answer, PinReply::Denied));
+            assert_eq!(fs::read(profile.active()).unwrap(), before);
+            assert!(owner.config().is_some(), "refusal did not retire healthy storage");
+            assert!(matches!(owner.serve_direct_rdp_review(
+                &mut binding, PinRequest::Confirm(ticket), RequestAdmission::fixture_live(),
+            ), PinReply::Denied));
+        }
+    }
+    drop(owner);
+    let mut reopened = active_for_save(&profile, PHRASE);
+    let mut binding = reopened.direct_rdp_launch(home, host, &saved.remote_desktop)
+        .unwrap().binding;
+    let lookup = PinRequest::Lookup(binding.scope.clone());
+    assert!(matches!(reopened.serve_direct_rdp_review(
+        &mut binding, lookup, RequestAdmission::fixture_live(),
+    ), PinReply::Missing));
 }
 
 fn broker(f: &Fixture, owner: &ProtectedStartup, mode: &str) -> OwnedBroker {

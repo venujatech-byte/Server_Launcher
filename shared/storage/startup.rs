@@ -18,7 +18,7 @@ impl StartupSettings {
             config,
             load_error,
             #[cfg(target_os = "linux")]
-            storage: AppSettingsStorage::Legacy,
+            storage: AppSettingsStorage::Legacy(None),
         }
     }
 

@@ -466,14 +466,14 @@ impl ConfigFile {
             path.to_path_buf()
         };
         let directory = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        #[cfg(not(target_os = "linux"))]
         fs::create_dir_all(directory)
             .map_err(|e| format!("Could not create configuration directory: {e}"))?;
-        // Reacquire after creating a missing parent. Retain through persist:
-        // activation must not start between validation and the final rename.
+        // Also fence standalone saves. A first save may have created a
+        // previously absent parent since the read, so reserve it now.
         #[cfg(target_os = "linux")]
-        let _access = launcher_core::vault::profile::LegacyAccess::reserve(path)
-            .map_err(|_| "Legacy settings are protected, busy or unavailable.")?
-            .ok_or("The settings directory changed. Reopen the launcher.")?;
+        let _access = launcher_core::vault::profile::LegacyAccess::for_save(path)
+            .map_err(|_| "Legacy settings are protected, busy or unavailable.")?;
         #[cfg(target_os = "linux")]
         if target != path && path.canonicalize().ok().as_ref() != Some(&target) {
             return Err("The settings target changed. Reopen the launcher.".into());

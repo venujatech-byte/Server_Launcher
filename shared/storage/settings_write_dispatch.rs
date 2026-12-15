@@ -5,14 +5,25 @@ const PROTECTED_REOPEN: &str = "Protected settings need an authenticated reopen 
 
 #[cfg(target_os = "linux")]
 enum AppSettingsStorage {
-    Legacy,
+    // A fresh install may have no profile inode during startup. Keep the
+    // reservation from its first write through later edits and retries.
+    Legacy(Option<launcher_core::vault::profile::LegacyAccess>),
     Protected(Box<ProtectedStartup>),
 }
 
 #[cfg(target_os = "linux")]
 impl AppSettingsStorage {
     fn is_legacy(&self) -> bool {
-        matches!(self, Self::Legacy)
+        matches!(self, Self::Legacy(_))
+    }
+
+    fn reserve_legacy_write(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let Self::Legacy(lease) = self else { return Err(PROTECTED_REOPEN.into()) };
+        // Acquire the new descriptor first: a failed retry must not
+        // release the existing profile reservation.
+        *lease = Some(launcher_core::vault::profile::LegacyAccess::for_save(path)
+            .map_err(|_| "Legacy settings are protected, busy or unavailable.")?);
+        Ok(())
     }
 }
 

@@ -72,6 +72,8 @@ impl LauncherApp {
         if let Some(error) = &self.config_load_error {
             return Err(format!("{error}. Restore the settings file and restart before saving."));
         }
+        #[cfg(target_os = "linux")]
+        self.settings_storage.reserve_legacy_write(&self.config_path)?;
         let mut staged = Vec::new();
         let mut passwords = Vec::with_capacity(cfg.ssh_hosts.len());
         for host in &mut cfg.ssh_hosts {

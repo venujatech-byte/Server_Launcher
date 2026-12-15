@@ -16,6 +16,7 @@ include!("settings_write_dispatch.rs");
 
 impl LauncherApp {
     fn save_legacy_candidate(&mut self, cfg: &mut ConfigFile) -> Result<(), String> {
+        self.settings_storage.reserve_legacy_write(&self.ordinary_path)?;
         self.legacy_calls += 1;
         cfg.save_to_file(&self.ordinary_path)
     }
@@ -152,7 +153,7 @@ fn actual_dispatch_does_not_retry_or_fall_back_after_unconfirmed_write() {
 fn actual_dispatch_keeps_legacy_route_for_unactivated_state() {
     let fixture = Fixture::new(VALID);
     let mut app = LauncherApp {
-        settings_storage: AppSettingsStorage::Legacy,
+        settings_storage: AppSettingsStorage::Legacy(None),
         ordinary_path: fixture.legacy(),
         legacy_calls: 0,
     };
@@ -169,4 +170,36 @@ fn actual_dispatch_keeps_legacy_route_for_unactivated_state() {
         Some("light")
     );
     assert!(!fixture.stage().exists());
+}
+
+#[test]
+fn first_save_lease_survives_failed_retry_and_closes_with_the_app() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = home.path().join("server-launcher");
+    let path = profile.join("servers.json");
+    let mut app = LauncherApp {
+        settings_storage: AppSettingsStorage::Legacy(None),
+        ordinary_path: path.clone(),
+        legacy_calls: 0,
+    };
+    let mut cfg = ConfigFile::default();
+    assert!(!profile.exists());
+    app.save_candidate(&mut cfg).unwrap();
+    let directory = fs::File::open(&profile).unwrap();
+    assert!(directory.try_lock().is_err());
+    let original = fs::read(&path).unwrap();
+    let busy = profile.join(".launcher-vault");
+    fs::create_dir(&busy).unwrap();
+    assert!(app.save_candidate(&mut cfg).is_err());
+    assert_eq!(app.legacy_calls, 1);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(directory.try_lock().is_err());
+    fs::remove_dir(&busy).unwrap();
+    cfg.theme = Some("gtk4".into());
+    app.save_candidate(&mut cfg).unwrap();
+    assert!(directory.try_lock().is_err());
+    drop(app);
+    directory.try_lock().unwrap();
+    drop(directory);
+    assert_eq!(ConfigFile::try_load_from_file(&path).unwrap().theme, cfg.theme);
 }

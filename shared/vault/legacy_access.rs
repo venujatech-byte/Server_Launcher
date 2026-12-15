@@ -17,6 +17,29 @@ pub struct LegacyAccess {
 }
 
 impl LegacyAccess {
+    /// Only called for an actual save. A new canonical profile must be
+    /// private from creation. Never chmod existing or aliased directories.
+    pub fn for_save(path: &Path) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        if let Some(access) = Self::reserve(path)? {
+            return Ok(access);
+        }
+        let directory = path.parent().ok_or_else(unsafe_layout)?;
+        if path.ends_with("server-launcher/servers.json") {
+            if let Some(parent) = directory.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            match fs::DirBuilder::new().mode(0o700).create(directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        } else {
+            fs::create_dir_all(directory)?;
+        }
+        Self::reserve(path)?.ok_or_else(unsafe_layout)
+    }
+
     /// None means that the parent directory is absent. Do not then try
     /// the same name without a fresh reservation: an activation can race it.
     pub fn reserve(path: &Path) -> io::Result<Option<Self>> {
@@ -92,6 +115,24 @@ mod tests {
         assert!(LegacyAccess::reserve(&alias).is_err());
         assert!(LegacyAccess::reserve(&original).is_err());
         assert_eq!(fs::read(original).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn save_never_relaxes_or_tightens_existing_modes_or_mutates_a_blocking_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let original = home.path().join("server-launcher");
+        fs::create_dir(&original).unwrap();
+        fs::set_permissions(&original, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = original.join("servers.json");
+        fs::write(&path, b"not rewritten").unwrap();
+        drop(LegacyAccess::for_save(&path).unwrap());
+        assert_eq!(fs::metadata(&original).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::read(&path).unwrap(), b"not rewritten");
+        let blocked = home.path().join("blocked");
+        fs::write(&blocked, b"not a directory").unwrap();
+        assert!(LegacyAccess::for_save(&blocked.join("server-launcher/servers.json")).is_err());
+        assert_eq!(fs::read(&blocked).unwrap(), b"not a directory");
     }
 
     #[test]

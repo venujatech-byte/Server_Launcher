@@ -24,19 +24,23 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let temp = tempfile::Builder::new()
-            .prefix(PREFIX)
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap();
-        let config_home = File::open(temp.path()).unwrap();
-        let fixture = Self { temp, config_home };
+        let fixture = Self::empty();
         private_dir(&fixture.profile());
         private_file(
             &fixture.profile().join("servers.json"),
             b"synthetic original",
         );
         fixture
+    }
+
+    fn empty() -> Self {
+        let temp = tempfile::Builder::new()
+            .prefix(PREFIX)
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let config_home = File::open(temp.path()).unwrap();
+        Self { temp, config_home }
     }
 
     fn profile(&self) -> PathBuf {
@@ -149,6 +153,20 @@ fn writer_fixture() {
         .to_string_lossy()
         .starts_with(PREFIX));
     let role = env::var("SL_PROFILE_TRANSITION_FIXTURE_ROLE").unwrap();
+    if matches!(role.as_str(), "first-1" | "first-2") {
+        use crate::vault::profile::LegacyAccess;
+        let path = root.join("server-launcher/servers.json");
+        assert!(LegacyAccess::reserve(&path).unwrap().is_none());
+        private_file(&root.join(format!("{role}-ready")), b"");
+        wait_for(|| root.join("start").is_file().then_some(()));
+        let _held = LegacyAccess::for_save(&path).unwrap();
+        let mut stage = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+        stage.write_all(role.as_bytes()).unwrap();
+        stage.persist(&path).unwrap();
+        private_file(&root.join(format!("{role}-saved")), b"");
+        wait_for(|| root.join(format!("{role}-finish")).is_file().then_some(()));
+        process::exit(0);
+    }
     assert!(matches!(role.as_str(), "writer-1" | "writer-2"));
     let config_home = File::open(&root).unwrap();
     let gate = ProfileTransitionLease::try_acquire(&config_home, Intent::SharedLegacy).unwrap();
@@ -164,6 +182,29 @@ fn writer_fixture() {
     staged.persist(profile.join("servers.json")).unwrap();
     // No Rust destructor or explicit unlock: exercise kernel release on exit.
     process::exit(0);
+}
+
+#[test]
+fn simultaneous_first_run_saves_keep_activation_out_until_both_apps_exit() {
+    let fixture = Fixture::empty();
+    let root = fixture.temp.path();
+    let mut first = Writer::launch(&fixture, "first-1");
+    let mut second = Writer::launch(&fixture, "first-2");
+    let both = |phase: &str| {
+        wait_for(|| (1..=2).all(|n| root.join(format!("first-{n}-{phase}")).is_file()).then_some(()))
+    };
+    both("ready");
+    assert!(!fixture.profile().exists());
+    private_file(&root.join("start"), b"");
+    both("saved");
+    assert_eq!(fs::metadata(fixture.profile()).unwrap().permissions().mode() & 0o777, 0o700);
+    fixture.compete(Intent::ReserveActivation);
+    private_file(&root.join("first-1-finish"), b"");
+    assert!(first.wait().success());
+    fixture.compete(Intent::ReserveActivation);
+    private_file(&root.join("first-2-finish"), b"");
+    assert!(second.wait().success());
+    fixture.admit(Intent::ReserveActivation).unwrap();
 }
 
 #[test]

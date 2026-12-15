@@ -50,6 +50,7 @@ impl Drop for RemoteDownload {
 #[derive(Default)]
 pub(super) struct ClipboardBackend {
     initial_format_list_requested: bool,
+    format_list_rejected: bool,
     pub(super) ready: bool,
     offered: VecDeque<ClipboardFormatId>,
     remote_png: Option<ClipboardFormatId>,

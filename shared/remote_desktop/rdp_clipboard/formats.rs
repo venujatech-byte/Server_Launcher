@@ -30,8 +30,11 @@ impl CliprdrBackend for ClipboardBackend {
         #[cfg(debug_assertions)]
         trace(format_args!("channel ready"));
     }
-    #[cfg(debug_assertions)]
     fn on_format_list_response(&mut self, ok: bool) {
+        // MS-RDPECLIP 3.1.5.2.4 governs subsequent requests in channel order.
+        // Do not erase a newer local offer while its own response is in flight.
+        self.format_list_rejected = !ok;
+        #[cfg(debug_assertions)]
         trace(format_args!("format-list accepted={ok}"));
     }
     fn on_request_format_list(&mut self) {
@@ -80,6 +83,11 @@ impl CliprdrBackend for ClipboardBackend {
         }
     }
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
+        if self.format_list_rejected {
+            self.reply = Some(FormatDataResponse::new_error());
+            self.reply_image_epoch = None;
+            return;
+        }
         let image = self.local_image.as_ref().filter(|(_, epoch)| self.image_send_gate.accepts(*epoch));
         self.reply = Some(match (&self.local_text, image) {
             (_, Some((image, _))) if request.format == PNG_FORMAT => {
@@ -154,6 +162,10 @@ impl CliprdrBackend for ClipboardBackend {
     }
     fn on_file_contents_request(&mut self, request: FileContentsRequest) {
         if self.file_responses.len() < 16 {
+            if self.format_list_rejected {
+                self.file_responses.push_back(FileContentsResponse::new_error(request.stream_id));
+                return;
+            }
             let files = request
                 .data_id
                 .and_then(|id| self.locked_files.get(&id).map(Vec::as_slice))

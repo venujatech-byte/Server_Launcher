@@ -48,6 +48,73 @@ mod tests {
     }
 
     #[test]
+    fn rejected_list_denies_subsequent_requests_until_an_accepted_copy_or_new_session() {
+        use ironrdp::{cliprdr::CliprdrClient, core::encode_vec, svc::SvcProcessor};
+
+        let send = |client: &mut CliprdrClient, pdu: ClipboardPdu<'_>| {
+            client.process(&encode_vec(&pdu).unwrap()).unwrap();
+        };
+        let start = || {
+            let mut client = CliprdrClient::new(Box::new(ClipboardBackend::new(false, true, 1024)));
+            client.initiate_copy(&[]).unwrap();
+            send(&mut client, ClipboardPdu::FormatListResponse(FormatListResponse::Ok));
+            client
+        };
+        let image = ClipboardImage { width: 1, height: 1, rgba: vec![4, 5, 6, 255] };
+        let mut client = start();
+        for accepted in [false, true] {
+            offer_image(client.downcast_backend_mut::<ClipboardBackend>().unwrap(), image.clone());
+            client.initiate_copy(&image_formats()).unwrap();
+            let ack = if accepted { FormatListResponse::Ok } else { FormatListResponse::Fail };
+            send(&mut client, ClipboardPdu::FormatListResponse(ack));
+            send(&mut client, ClipboardPdu::FormatDataRequest(FormatDataRequest { format: PNG_FORMAT }));
+            let backend = client.downcast_backend_mut::<ClipboardBackend>().unwrap();
+            assert!(backend.ready);
+            let (reply, sending) = backend.take_reply().unwrap();
+            assert_eq!(sending, accepted);
+            if accepted {
+                assert_eq!(decode_photo(reply.data(), image::ImageFormat::Png, 1024).unwrap(), image);
+            } else {
+                assert!(reply.is_error() && reply.data().is_empty());
+            }
+        }
+
+        let backend = client.downcast_backend_mut::<ClipboardBackend>().unwrap();
+        backend.set_local_text("rejected".into());
+        backend.on_format_list_response(false);
+        let request = || FormatDataRequest { format: ClipboardFormatId::CF_UNICODETEXT };
+        backend.on_format_data_request(request());
+        assert!(backend.take_reply().unwrap().0.is_error());
+
+        let mut fresh = start();
+        let backend = fresh.downcast_backend_mut::<ClipboardBackend>().unwrap();
+        backend.set_local_text("reconnected".into());
+        backend.on_format_data_request(request());
+        assert_eq!(backend.take_reply().unwrap().0.to_unicode_string().unwrap(), "reconnected");
+    }
+
+    #[test]
+    fn rejected_list_refuses_file_bytes_without_discarding_locked_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shared.txt");
+        fs::write(&file, b"sample").unwrap();
+        let mut backend = ClipboardBackend::new(false, true, 1024);
+        backend.set_local_files(shared_file_descriptors(&[file]).0);
+        backend.on_lock(LockDataId(1));
+        for accepted in [false, true] {
+            backend.on_format_list_response(accepted);
+            backend.on_file_contents_request(FileContentsRequest {
+                stream_id: 3, index: 0, flags: FileContentsFlags::RANGE,
+                position: 0, requested_size: 6, data_id: Some(1),
+            });
+            let reply = backend.take_file_response().unwrap();
+            assert_eq!(reply.stream_id(), 3);
+            assert_eq!(reply.is_error(), !accepted);
+            assert_eq!(reply.data(), if accepted { &b"sample"[..] } else { &[] });
+        }
+    }
+
+    #[test]
     fn disabling_outbound_images_retires_offers_and_prepared_replies() {
         let mut backend = ClipboardBackend::new(true, true, 1024);
         let gate = backend.image_send_gate.clone();

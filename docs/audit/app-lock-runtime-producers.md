@@ -1,12 +1,40 @@
 # Linux App Lock: runtime ownership and admission
 
-This is the production boundary, not a claim that normal App Lock is enabled.
-A receipt certifies only the exact owned process/worker described below.
-“Blocked” means ordinary in-process lock cannot certify the current producer.
-A detached user program or a remote service is not stopped merely to satisfy
-an app lock. Windows-native shutdown/runtime evidence is separate.
+## F980–F985: what works on Linux
 
-| Producer / owning code | What is proved or owned today | What still prevents normal App Lock |
+An **already protected** profile opens at the password gate. A busy, unsafe
+or incomplete protected profile cannot fall back to readable settings.
+This does not turn on protection for every existing profile, implement a
+live lock overlay or inactivity timer, or establish Windows runtime support.
+
+- **Settings → Security → Lock and close** asks for confirmation. Finish
+  tasks and save edits first. An unconfirmed worker or unsaved change can
+  prevent closing. The launcher checks retirement before requesting exit;
+  a timeout is **not** a lock. The process must exit before a fresh session
+  can take ownership. Independent programs and remote services keep running.
+- **Change password** and **Set up recovery key** (or **Replace recovery key**)
+  also require an idle, saved session. Write the 43 characters down in order.
+  Hide the key and re-enter it with your password within five minutes of
+  generation. Switching windows cancels entry. Cancelling a proposal leaves
+  the previous key intact. Existing backups keep their original credentials.
+- At startup, **Use recovery key** resets the password but does not sign you
+  in. Enter the new password separately. Rejected input has a retry delay.
+  If the write itself is uncertain, close and reopen instead of retrying.
+
+On disposable Linux profiles, the normal desktop gate accepted a recovery
+reset, stayed locked, rejected the old password after restart and accepted
+the new password into **Restore backup** review. No restore was applied in
+that check. The development startup lab drove the actual Security panel
+with synthetic input, verified idle-only close and reopened saved settings.
+The separate worker-coordinator lab is not a live in-process lock.
+
+## Earlier producer audit (F923–F931)
+
+The table and owner notes below describe the original in-process lock
+investigation. Some fences then marked dormant are now used on explicit
+idle-only close. Each receipt covers only its named process or worker.
+
+| Producer / owning code | Evidence at that checkpoint | Limits for in-process lock |
 | --- | --- | --- |
 | Protected settings and writes: `shared/storage/{startup,cold_startup,settings_write_dispatch}.rs`, `shared/vault/profile*.rs` | Owned Linux root/profile leases, exact typed generation, acknowledged save, synthetic fresh unlock. | Ordinary startup still does not supply this protected capability to an audited whole runtime. Keep password/credential material out of globals and only drop the real live settings owner after a proven barrier. |
 | Local Scripts: `server_launcher_rust/src/scripts.rs`, `shared/{script_drain,script_run_state}.rs` | F929 binds the actual Linux child at launch, fences new shell admission, and requests graceful shutdown of only that owned child. OS wait, true stdout/stderr EOF and askpass cleanup are separate evidence. | Ordinary lock is not wired. Unsupported or uncertain ownership, live children, remote scripts and detached descendants are not certified. |
@@ -104,14 +132,3 @@ an expired coordinator budget cannot certify lock. Ordinary Ctrl+C and
 normal Cmds behavior are unchanged. The scope excludes SSH, detached
 terminals, surviving descendants, platform GUI behavior, and the rest of
 the application's input and producer gate. Global App Lock remains off.
-
-## Practical release order
-
-For a first real user-facing cold lock, use an explicitly scoped close and
-restart/protected-startup flow, not the current cosmetic lock label. Obtain
-confirmation before destructive stopping, keep detached/remote services
-under the existing keep/stop policy, and ensure the old application's
-authority actually ends before an independently authenticated process can
-start. Missing receipts or contention must leave the launch gate closed,
-not create an alternate path to legacy settings. The current lab does not
-enable that product route.

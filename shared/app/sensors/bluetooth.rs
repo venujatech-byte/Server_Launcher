@@ -158,7 +158,7 @@ impl LauncherApp {
                                 if ui.add_enabled_ui(bt_snap.available, |ui| render_custom_toggle_switch(ui, &mut power_toggle, accent)).inner {
                                     let snap_arc = Arc::clone(&self.bluetooth_snapshot);
                                     let ctx_clone = ui.ctx().clone();
-                                    std::thread::spawn(move || {
+                                    launcher_core::runtime_work::spawn(move || {
                                         let result = crate::bluetooth::set_radio_power(power_toggle);
                                         let mut updated = crate::bluetooth::query_bluetooth_status();
                                         updated.status_msg = Some(match result { Ok(()) => ("Bluetooth radio updated".into(), false, Instant::now()), Err(error) => (format!("Radio update failed: {error}"), true, Instant::now()) });
@@ -223,7 +223,7 @@ impl LauncherApp {
                                 if ui.add_enabled_ui(bt_snap.controller.as_ref().is_some_and(|ctrl| ctrl.discoverable_reported && ctrl.powered), |ui| render_custom_toggle_switch(ui, &mut disc_toggle, accent)).inner {
                                     let snap_arc = Arc::clone(&self.bluetooth_snapshot);
                                     let ctx_clone = ui.ctx().clone();
-                                    std::thread::spawn(move || {
+                                    launcher_core::runtime_work::spawn(move || {
                                         let result = crate::bluetooth::set_discoverable(disc_toggle);
                                         let mut updated = crate::bluetooth::query_bluetooth_status();
                                         updated.status_msg = Some(match result { Ok(()) => ("Bluetooth discoverability updated".into(), false, Instant::now()), Err(error) => (format!("Discoverability update failed: {error}"), true, Instant::now()) });
@@ -375,7 +375,7 @@ impl LauncherApp {
                                                 let name_c = dev.name.clone();
                                                 let snap_arc = Arc::clone(&self.bluetooth_snapshot);
                                                 let ctx_c = ui.ctx().clone();
-                                                std::thread::spawn(move || {
+                                                launcher_core::runtime_work::spawn(move || {
                                                     let res = crate::bluetooth::disconnect_device(&mac_c);
                                                     let updated = crate::bluetooth::query_bluetooth_status();
                                                     if let Ok(mut lock) = snap_arc.lock() {
@@ -402,7 +402,7 @@ impl LauncherApp {
                                                 if let Ok(mut lock) = snap_arc.lock() {
                                                     lock.status_msg = Some((format!("Connecting to {}...", name_c), false, Instant::now()));
                                                 }
-                                                std::thread::spawn(move || {
+                                                launcher_core::runtime_work::spawn(move || {
                                                     let res = crate::bluetooth::connect_device(&mac_c);
                                                     let updated = crate::bluetooth::query_bluetooth_status();
                                                     if let Ok(mut lock) = snap_arc.lock() {
@@ -426,7 +426,7 @@ impl LauncherApp {
                                             let mac_c = dev.mac.clone();
                                             let snap_arc = Arc::clone(&self.bluetooth_snapshot);
                                             let ctx_c = ui.ctx().clone();
-                                            std::thread::spawn(move || {
+                                            launcher_core::runtime_work::spawn(move || {
                                                 let result = crate::bluetooth::remove_device(&mac_c);
                                                 let updated = crate::bluetooth::query_bluetooth_status();
                                                 if let Ok(mut lock) = snap_arc.lock() {
@@ -481,7 +481,7 @@ impl LauncherApp {
                                             let mac_c = disc_dev.mac.clone();
                                             let snap_arc = Arc::clone(&self.bluetooth_snapshot);
                                             let ctx_c = ui.ctx().clone();
-                                            std::thread::spawn(move || {
+                                            launcher_core::runtime_work::spawn(move || {
                                                 let result = crate::bluetooth::pair_and_trust(&mac_c);
                                                 let updated = crate::bluetooth::query_bluetooth_status();
                                                 if let Ok(mut lock) = snap_arc.lock() {

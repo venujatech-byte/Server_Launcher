@@ -690,7 +690,7 @@ impl LauncherApp {
                         let results = self.remote_process_results.clone();
                         let ctx = ctx.clone();
                         self.sensors_top_apps_status_msg = Some((format!("Setting CPU affinity for PID {} on {}…", pid, host_name), false, Instant::now()));
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let result = crate::procmgr::set_remote_affinity(&host, pid, &cores_clone, expected_start);
                             let message = match result {
                                 Ok(()) => (format!("Applied CPU affinity for PID {} on {}", pid, host_name), false),
@@ -730,7 +730,7 @@ impl LauncherApp {
                 let ctx = ctx.clone();
 
                 self.sensors_top_apps_status_msg = Some((format!("Sending signal to PID {} on {}…", pid, host_name), false, Instant::now()));
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let result = crate::procmgr::send_remote_signal(&host, pid, &sig_str, expected_start);
                     let message = match result {
                         Ok(()) => (format!("Sent SIG{} to remote process PID {} on {}", sig_str, pid, host_name), false),

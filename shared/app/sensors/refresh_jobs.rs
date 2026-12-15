@@ -25,7 +25,7 @@ impl LauncherApp {
         let errors_arc = self.remote_sensors_errors.clone();
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result = crate::sensors::query_remote_sensors(&host, include_processes, include_process_network, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals);
             let lifetimes = lifetimes_arc.lock().unwrap();
             if !remote_host_lifetime_matches(&lifetimes, &hid, &lifetime) { return; }
@@ -55,7 +55,7 @@ impl LauncherApp {
         let in_flight = self.remote_bluetooth_in_flight.clone();
         let last_fetch = self.remote_bluetooth_last_fetch.clone();
         let lifetimes = self.remote_host_lifetimes.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result = if windows_host {
                 crate::bluetooth::query_remote_windows_bluetooth_status(&host)
             } else {
@@ -84,7 +84,7 @@ impl LauncherApp {
         let in_flight_arc = Arc::clone(&self.sensors_in_flight);
         let shared_snap_arc = Arc::clone(&self.sensors_shared_snapshot);
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let snap = if let Ok(mut coll) = collector_arc.lock() {
                 let mut snapshot = coll.collect_with_top_apps(include_top, include_process_network);
                 coll.apply_protected_hardware(&mut snapshot);
@@ -111,7 +111,7 @@ impl LauncherApp {
         let snap_arc = Arc::clone(&self.bluetooth_snapshot);
         let in_flight_arc = Arc::clone(&self.bluetooth_in_flight);
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let snap = crate::bluetooth::query_bluetooth_status();
             if let Ok(mut lock) = snap_arc.lock() {
                 let old_msg = lock.status_msg.clone();
@@ -139,7 +139,7 @@ impl LauncherApp {
         let in_flight_arc = Arc::clone(&self.wifi_in_flight);
         let selected = self.wifi_selected_interface.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let snap = crate::wifi::query_wifi_status(selected.as_deref());
             if let Ok(mut lock) = snap_arc.lock() {
                 *lock = snap;
@@ -156,7 +156,7 @@ impl LauncherApp {
         self.wifi_status_msg = Some((if interface.is_some() { "Requesting Wi-Fi scan…" } else { "Flushing DNS cache…" }.into(), false, Instant::now()));
         let in_flight = Arc::clone(&self.wifi_action_in_flight);
         let results = Arc::clone(&self.wifi_action_results);
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let refresh = interface.is_some();
             let result = if let Some(interface) = interface { crate::wifi::scan_wifi(&interface) } else { crate::wifi::flush_dns() };
             let (message, error) = match result { Ok(message) => (message, false), Err(error) => (error, true) };

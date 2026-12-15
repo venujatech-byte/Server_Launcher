@@ -100,7 +100,7 @@ impl LauncherApp {
                     if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
                         let rx = self.proc_details_receiver.clone();
                         let ctx_clone = ui.ctx().clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let res = crate::procmgr::fetch_remote_process_details(&host, pid, &name, cpu, mem);
                             *rx.lock().unwrap() = Some((pid, res));
                             ctx_clone.request_repaint();
@@ -113,7 +113,7 @@ impl LauncherApp {
                     let rx = self.proc_details_receiver.clone();
                     let ctx_clone = ui.ctx().clone();
                     let name_clone = name.clone();
-                    std::thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         let details = crate::procmgr::fetch_local_process_details(pid, &name_clone, cpu, mem);
                         *rx.lock().unwrap() = Some((pid, Ok(details)));
                         ctx_clone.request_repaint();
@@ -133,7 +133,7 @@ impl LauncherApp {
                     if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
                         let rx = self.proc_maps_receiver.clone();
                         let ctx_clone = ui.ctx().clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let res = crate::procmgr::fetch_remote_memory_maps(&host, pid);
                             *rx.lock().unwrap() = Some((pid, res));
                             ctx_clone.request_repaint();
@@ -145,7 +145,7 @@ impl LauncherApp {
                 } else {
                     let rx = self.proc_maps_receiver.clone();
                     let ctx_clone = ui.ctx().clone();
-                    std::thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         let res = crate::procmgr::fetch_local_memory_maps(pid);
                         *rx.lock().unwrap() = Some((pid, res));
                         ctx_clone.request_repaint();
@@ -165,7 +165,7 @@ impl LauncherApp {
                     if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
                         let rx = self.proc_open_files_receiver.clone();
                         let ctx_clone = ui.ctx().clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let res = crate::procmgr::fetch_remote_open_files(&host, pid);
                             *rx.lock().unwrap() = Some((pid, res));
                             ctx_clone.request_repaint();
@@ -177,7 +177,7 @@ impl LauncherApp {
                 } else {
                     let rx = self.proc_open_files_receiver.clone();
                     let ctx_clone = ui.ctx().clone();
-                    std::thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         let res = crate::procmgr::fetch_local_open_files(pid);
                         *rx.lock().unwrap() = Some((pid, res));
                         ctx_clone.request_repaint();
@@ -192,7 +192,7 @@ impl LauncherApp {
                         let results = self.remote_process_results.clone();
                         let ctx = ui.ctx().clone();
                         self.sensors_top_apps_status_msg = Some((format!("Setting priority for PID {} on {}…", pid, host_name), false, Instant::now()));
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let result = crate::procmgr::set_remote_priority(&host, pid, nice, expected_start);
                             let message = match result {
                                 Ok(()) => (format!("Set priority (nice {}) for PID {} on {}", nice, pid, host_name), false),
@@ -229,7 +229,7 @@ impl LauncherApp {
                     if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
                         let rx = self.proc_affinity_receiver.clone();
                         let ctx_clone = ui.ctx().clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let res = crate::procmgr::get_remote_affinity(&host, pid);
                             *rx.lock().unwrap() = Some((pid, res));
                             ctx_clone.request_repaint();

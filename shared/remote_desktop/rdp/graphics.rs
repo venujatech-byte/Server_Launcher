@@ -20,15 +20,10 @@ fn publish_damage(
         converted_pixels,
         merged_regions,
     )?;
-    let mut shared = state.lock().unwrap();
-    for (region, range) in prepared {
-        shared
-            .framebuffer
-            .write_colors(region, &converted_pixels[range])
-            .map_err(error)?;
-    }
+    state.lock().unwrap().framebuffer
+        .publish_colors(prepared, converted_pixels)
+        .map_err(error)?;
     regions.clear();
-    drop(shared);
     ctx.request_repaint();
     Ok(())
 }
@@ -69,18 +64,7 @@ fn prepare_damage(
         if use_full_frame {
             continue;
         }
-        let mut merged = region;
-        let mut index = 0;
-        while index < merged_regions.len() {
-            let other = merged_regions[index];
-            if merged.intersects(other) {
-                merged = merged.union(other);
-                merged_regions.swap_remove(index);
-                index = 0;
-            } else {
-                index += 1;
-            }
-        }
+        let merged = region.merge_into(merged_regions);
         if merged_regions.len() == MAX_RDP_DAMAGE_REGIONS {
             merged_regions.clear();
             use_full_frame = true;

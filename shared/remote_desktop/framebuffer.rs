@@ -33,13 +33,39 @@ impl Region {
         }
     }
 
-    pub(crate) fn intersects(self, other: Self) -> bool {
-        let [right_a, bottom_a] = self.end().unwrap();
-        let [right_b, bottom_b] = other.end().unwrap();
-        self.origin[0] < right_b
-            && other.origin[0] < right_a
-            && self.origin[1] < bottom_b
-            && other.origin[1] < bottom_a
+    fn can_merge(self, other: Self) -> bool {
+        // Only called after both rectangles have been checked against the frame.
+        let [x, y] = self.origin;
+        let [a, b] = other.origin;
+        let [w, h] = self.size;
+        let [u, v] = other.size;
+        let (right, bottom) = (x + w, y + h);
+        let (other_right, other_bottom) = (a + u, b + v);
+        if x > other_right || right < a || y > other_bottom || bottom < b {
+            return false;
+        }
+        // A complete shared edge adds no clean pixels. This joins VNC's 64-row
+        // strips and RDP tiles without combining corners or staggered edges.
+        if x == other_right || right == a {
+            return y == b && h == v;
+        }
+        if y == other_bottom || bottom == b {
+            return x == a && w == u;
+        }
+        true
+    }
+
+    pub(super) fn merge_into(mut self, pending: &mut Vec<Self>) -> Self {
+        let mut index = 0;
+        while index < pending.len() {
+            if self.can_merge(pending[index]) {
+                self = self.union(pending.swap_remove(index));
+                index = 0;
+            } else {
+                index += 1;
+            }
+        }
+        self
     }
 }
 
@@ -134,6 +160,35 @@ impl Framebuffer {
         Ok(())
     }
 
+    pub(super) fn publish_colors(
+        &mut self,
+        regions: Vec<(Region, std::ops::Range<usize>)>,
+        pixels: &mut Vec<Color32>,
+    ) -> Result<(), &'static str> {
+        // A complete converted RDP frame is already in display order. Recycle
+        // the old frame as the next scratch buffer instead of copying it under
+        // the viewer lock. A partial frame must preserve all untouched pixels.
+        if let [(region, range)] = regions.as_slice() {
+            if region.origin == [0, 0]
+                && region.size == self.size
+                && !pixels.is_empty()
+                && pixels.len() == self.pixels.len()
+                && *range == (0..pixels.len())
+            {
+                std::mem::swap(&mut self.pixels, pixels);
+                self.revision = self.revision.wrapping_add(1);
+                self.dirty.clear();
+                self.dirty.push(*region);
+                return Ok(());
+            }
+        }
+        for (region, range) in regions {
+            let colors = pixels.get(range).ok_or("Invalid frame pixel range.")?;
+            self.write_colors(region, colors)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn write_colors(
         &mut self,
         region: Region,
@@ -199,15 +254,7 @@ impl Framebuffer {
     }
 
     fn mark_dirty(&mut self, mut region: Region) {
-        let mut index = 0;
-        while index < self.dirty.len() {
-            if region.intersects(self.dirty[index]) {
-                region = region.union(self.dirty.swap_remove(index));
-                index = 0;
-            } else {
-                index += 1;
-            }
-        }
+        region = region.merge_into(&mut self.dirty);
 
         if self.dirty.len() < MAX_DIRTY_REGIONS {
             self.dirty.push(region);
@@ -235,15 +282,7 @@ impl Framebuffer {
         region = self.dirty[left].union(self.dirty[right]);
         self.dirty.swap_remove(right);
         self.dirty.swap_remove(left);
-        let mut index = 0;
-        while index < self.dirty.len() {
-            if region.intersects(self.dirty[index]) {
-                region = region.union(self.dirty.swap_remove(index));
-                index = 0;
-            } else {
-                index += 1;
-            }
-        }
+        region = region.merge_into(&mut self.dirty);
         self.dirty.push(region);
     }
 
@@ -265,18 +304,23 @@ impl Framebuffer {
     pub(crate) fn take_updates(&mut self) -> Vec<Update> {
         #[cfg(debug_assertions)]
         let _frame = super::stats::frame(|| self.dirty.iter().map(|r| r.size[0] * r.size[1]).sum());
-        let regions = std::mem::take(&mut self.dirty);
-        regions
-            .into_iter()
+        let stride = self.size[0];
+        self.dirty
+            .drain(..)
             .enumerate()
             .map(|(index, region)| {
                 let [x, y] = region.origin;
                 let [w, h] = region.size;
-                let mut pixels = Vec::with_capacity(w * h);
-                for row in y..y + h {
-                    let start = row * self.size[0] + x;
-                    pixels.extend_from_slice(&self.pixels[start..start + w]);
-                }
+                let pixels = if w == stride {
+                    self.pixels[y * stride..(y + h) * stride].to_vec()
+                } else {
+                    let mut pixels = Vec::with_capacity(w * h);
+                    for row in y..y + h {
+                        let start = row * stride + x;
+                        pixels.extend_from_slice(&self.pixels[start..start + w]);
+                    }
+                    pixels
+                };
                 Update {
                     origin: region.origin,
                     image: ColorImage {
@@ -419,6 +463,31 @@ mod tests {
     }
 
     #[test]
+    fn whole_frame_recycles_pixels_and_partial_frames_preserve_the_rest() {
+        let mut fb = Framebuffer::default();
+        let size = [3, 2];
+        fb.resize(size).unwrap();
+        let previous = fb.pixels.as_ptr();
+        let revision = fb.revision;
+        let full = Region { origin: [0, 0], size };
+        let mut scratch = vec![Color32::RED; 6];
+        let converted = scratch.as_ptr();
+        fb.publish_colors(vec![(full, 0..6)], &mut scratch).unwrap();
+        assert_eq!(fb.pixels.as_ptr(), converted);
+        assert_eq!(scratch.as_ptr(), previous);
+        assert_ne!(fb.revision, revision);
+        scratch.fill(Color32::GREEN);
+        let first = fb.take_updates().pop().unwrap();
+        assert!(first.resized);
+        assert_eq!(first.image.pixels, [Color32::RED; 6]);
+        let tile = Region { origin: [1, 1], size: [2, 1] };
+        fb.publish_colors(vec![(tile, 1..3)], &mut scratch).unwrap();
+        assert_eq!(fb.pixels[..4], [Color32::RED; 4]);
+        assert_eq!(fb.pixels[4..], [Color32::GREEN; 2]);
+        assert!(fb.publish_colors(vec![(full, 0..7)], &mut scratch).is_err());
+    }
+
+    #[test]
     fn writes_prepared_color_rows_into_the_framebuffer() {
         let mut fb = Framebuffer::default();
         fb.resize([3, 2]).unwrap();
@@ -496,6 +565,37 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_strips_join_without_uploading_gaps_or_partial_edges() {
+        let mut fb = Framebuffer::default();
+        let size = [8, 140];
+        fb.resize(size).unwrap();
+        let mut rendered = Vec::new();
+        apply_updates(&mut rendered, size, fb.take_updates());
+        for (y, rows) in [(1, 64), (129, 2), (65, 64)] {
+            let region = Region { origin: [0, y], size: [8, rows] };
+            fb.write_rgba(region, &vec![y as u8; 8 * rows * 4]).unwrap();
+        }
+        let updates = fb.take_updates();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].origin, [0, 1]);
+        assert_eq!(updates[0].image.size, [8, 130]);
+        apply_updates(&mut rendered, size, updates);
+        assert_eq!(rendered, fb.snapshot().unwrap().pixels);
+
+        for x in [1, 3] {
+            let region = Region { origin: [x, 0], size: [2, 2] };
+            fb.write_rgba(region, &[9; 16]).unwrap();
+        }
+        let offset = Region { origin: [2, 2], size: [2, 2] };
+        fb.write_rgba(offset, &[8; 16]).unwrap();
+        let updates = fb.take_updates();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates.iter().map(|u| u.image.pixels.len()).sum::<usize>(), 12);
+        apply_updates(&mut rendered, size, updates);
+        assert_eq!(rendered, fb.snapshot().unwrap().pixels);
+    }
+
+    #[test]
     fn caps_damage_region_count_by_merging_the_least_extra_area() {
         let mut fb = Framebuffer::default();
         fb.resize([100, 1]).unwrap();
@@ -503,7 +603,7 @@ mod tests {
         for x in 0..=MAX_DIRTY_REGIONS {
             fb.write_rgba(
                 Region {
-                    origin: [x, 0],
+                    origin: [x * 2, 0],
                     size: [1, 1],
                 },
                 &[0, 0, 0, 255],
@@ -512,13 +612,13 @@ mod tests {
         }
         let updates = fb.take_updates();
         assert_eq!(updates.len(), MAX_DIRTY_REGIONS);
-        assert!(updates.iter().all(|update| update.image.size[0] <= 2));
+        assert!(updates.iter().all(|update| update.image.size[0] <= 3));
         assert_eq!(
             updates
                 .iter()
                 .map(|update| update.image.size[0] * update.image.size[1])
                 .sum::<usize>(),
-            MAX_DIRTY_REGIONS + 1
+            MAX_DIRTY_REGIONS + 2
         );
     }
 

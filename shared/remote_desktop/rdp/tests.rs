@@ -136,6 +136,20 @@ mod tests {
     }
 
     #[test]
+    fn adjoining_tiles_do_not_force_an_entire_frame() {
+        let regions = (0..=MAX_RDP_DAMAGE_REGIONS)
+            .map(|x| Region { origin: [x, 1], size: [1, 1] })
+            .collect::<Vec<_>>();
+        let mut pixels = Vec::new();
+        let mut merged = Vec::new();
+        let data = [42; 64 * 4 * 3];
+        let prepared = prepare_damage(&regions, &data, 64 * 4, 64, 3, &mut pixels, &mut merged).unwrap();
+        let count = regions.len();
+        assert_eq!(prepared, [(Region { origin: [0, 1], size: [count, 1] }, 0..count)]);
+        assert_eq!(pixels, vec![egui::Color32::from_gray(42); count]);
+    }
+
+    #[test]
     fn falls_back_to_one_frame_for_too_many_disjoint_damage_regions() {
         let regions = (0..=MAX_RDP_DAMAGE_REGIONS)
             .map(|index| Region {

@@ -225,6 +225,21 @@ fn main() -> eframe::Result<()> {
         .inspect_err(|error| eprintln!("Could not disable Linux process dumps: {error}"))
         .is_ok();
     #[cfg(target_os = "linux")]
+    let from_setup = {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref().is_some_and(|arg| arg == app::first_protection::MODE) {
+            if !app::first_protection::run(args, dumps_disabled)? {
+                return Ok(());
+            }
+            true
+        } else {
+            if args.any(|arg| arg == app::first_protection::MODE) {
+                return Err(eframe::Error::AppCreation("Invalid protected setup arguments.".into()));
+            }
+            false
+        }
+    };
+    #[cfg(target_os = "linux")]
     if std::env::var_os(remote_desktop::session::protected_direct::AUTH_FD).is_some() {
         if !dumps_disabled {
             return Err(eframe::Error::AppCreation("Protected viewer admission refused.".into()));
@@ -234,7 +249,13 @@ fn main() -> eframe::Result<()> {
     // Classify before any helper or settings reader. Ambiguous storage
     // can only open the blocked window, never an ambient credential helper.
     #[cfg(target_os = "linux")]
-    let probe = launcher_core::vault::profile::LegacyAccess::reserve(&config::ConfigFile::default_path());
+    let probe = if from_setup {
+        // A successful setup can only continue to ordinary authenticated
+        // unlock, never legacy if its protected name changed or disappeared.
+        Err(std::io::Error::other("Continue to the protected password gate."))
+    } else {
+        launcher_core::vault::profile::LegacyAccess::reserve(&config::ConfigFile::default_path())
+    };
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
         #[cfg(target_os = "linux")]
         if probe.is_err() {
@@ -294,8 +315,16 @@ fn main() -> eframe::Result<()> {
     }
 
     #[cfg(target_os = "linux")]
-    let Some(app::protected_entry::Admission { settings, lease: _legacy_access }) =
+    let Some(app::protected_entry::Admission { settings, lease: legacy_access }) =
         app::protected_entry::desktop(probe, dumps_disabled)? else { return Ok(()) };
+    #[cfg(target_os = "linux")]
+    launcher_core::runtime_work::track_desktop_session();
+    #[cfg(target_os = "linux")]
+    let handoff = app::first_protection::Handoff::default();
+    #[cfg(target_os = "linux")]
+    let setup = handoff.clone();
+    #[cfg(target_os = "linux")]
+    let can_restart_for_setup = dumps_disabled && std::env::var_os("WAYLAND_SOCKET").is_none();
     #[cfg(target_os = "linux")]
     ensure_linux_desktop_integration();
 
@@ -324,7 +353,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Server Launcher",
         native_options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             #[cfg(not(target_os = "linux"))]
             let settings = StartupSettings::open_legacy();
             let initial_theme = settings.theme();
@@ -349,10 +378,24 @@ fn main() -> eframe::Result<()> {
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
             cc.egui_ctx.set_style(style);
 
-            Ok(Box::new(LauncherApp::new(cc, settings)))
+            let app = LauncherApp::new(cc, settings);
+            #[cfg(target_os = "linux")]
+            let app = {
+                let mut app = app;
+                app.enable_first_protection(setup, can_restart_for_setup);
+                app
+            };
+            Ok(Box::new(app))
         }),
     )?;
     launcher_logs::flush();
+    #[cfg(target_os = "linux")]
+    {
+        drop(legacy_access);
+        // If a setup receipt exists this replaces the retired process,
+        // before the ordinary update installer path can run.
+        handoff.restart_if_ready()?;
+    }
     updater::install_pending();
     Ok(())
 }

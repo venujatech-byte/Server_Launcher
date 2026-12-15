@@ -19,6 +19,9 @@ mod systemd;
 #[cfg(target_os = "linux")]
 mod cold_close;
 #[cfg(target_os = "linux")]
+#[cfg_attr(all(feature = "protected-startup-lab", debug_assertions), allow(dead_code))]
+pub(crate) mod first_protection;
+#[cfg(target_os = "linux")]
 #[path = "../../shared/ui_kit/secret_field.rs"]
 mod vault_input;
 mod settings;

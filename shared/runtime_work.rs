@@ -1,5 +1,5 @@
 //! Cold-close accounting for launcher-owned, formerly detached desktop tasks.
-//! Only an authenticated protected app installs the registry. Other processes
+//! An admitted Linux desktop installs the registry. Other processes
 //! (including viewer/helper processes) keep their ordinary spawn semantics.
 //! This proves thread completion, not that a detached program or remote
 //! operation the thread launched has stopped.
@@ -74,9 +74,9 @@ pub fn unconfirmed() {
     }
 }
 
-/// Called before the protected LauncherApp constructor starts any workers.
+/// Called before the LauncherApp constructor starts any workers.
 /// A sealed generation cannot be reopened in this process.
-pub fn track_protected_session() {
+pub fn track_desktop_session() {
     PROTECTED.get_or_init(Mutex::default);
 }
 

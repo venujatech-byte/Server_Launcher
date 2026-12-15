@@ -81,7 +81,7 @@ impl ConfigRoot {
             .and_then(|_| self.recheck())
             .map_err(|_| CHANGED)?;
         require_free_staging_entry(&profile.profile)?;
-        stamp(&home, &pinned).map_err(|_| CHANGED)
+        stamp(&home, &pinned).map_err(|_| CHANGED.to_owned())
     }
 
     /// Capture the exact private canonical source. The caller must produce

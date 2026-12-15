@@ -16,7 +16,7 @@ fn only_the_matching_private_run_may_release_its_child() {
     let status = child.wait().unwrap();
     let ordinary = new_run();
     ordinary.started(pid);
-    runtime_work::track_protected_session();
+    runtime_work::track_desktop_session();
     ordinary.finish(Some(status), false);
     assert!(runtime_work::idle());
 

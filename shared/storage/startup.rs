@@ -32,7 +32,7 @@ impl StartupSettings {
         protected: Box<ProtectedStartup>,
     ) -> Result<Self, String> {
         let config = protected.config().ok_or(PROTECTED_REOPEN)?.clone();
-        launcher_core::runtime_work::track_protected_session();
+        launcher_core::runtime_work::track_desktop_session();
         Ok(Self {
             path: sidecar_path,
             config,

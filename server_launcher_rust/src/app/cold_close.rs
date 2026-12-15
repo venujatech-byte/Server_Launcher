@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 mod factors;
 #[cfg(any(test, all(feature = "protected-startup-lab", debug_assertions)))]
 pub(super) mod input_fixture;
-#[cfg(not(all(feature = "protected-startup-lab", debug_assertions)))]
 pub(super) use factors::NewPassword;
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) dockerize_used: bool,
+    pub(super) first_use: super::first_protection::Controls,
     edit: factors::Edit,
     retry: super::settings::BackupRetry,
     confirm_until: Option<Instant>,
@@ -107,13 +107,7 @@ impl LauncherApp {
 
     /// All checks before the seal are passive. No automatic save, worker
     /// cancellation, speculative credential erase, or irreversible fencing.
-    fn idle_profile(
-        &mut self,
-        ctx: &Context,
-    ) -> Result<(&std::path::Path, &super::ProtectedStartup), &'static str> {
-        let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
-            return Err("This profile is not encrypted.");
-        };
+    pub(super) fn idle_desktop(&mut self, ctx: &Context) -> Result<(), &'static str> {
         if self.close_confirm_open
             || self.close_confirmed
             || self.close_waiting_for_ssh_commands
@@ -128,10 +122,10 @@ impl LauncherApp {
             .any(|service| !service.idle_for_close())
             || !self.commands_idle()
         {
-            return Err("Stop running servers, scripts and commands before locking.");
+            return Err("Stop running servers, scripts and commands before closing.");
         }
         if !self.desktop_sessions.idle_for_close() || !FILE_TRANSFERS.idle() {
-            return Err("Close desktop viewers and finish file transfers before locking.");
+            return Err("Close desktop viewers and finish file transfers before closing.");
         }
         if self.adb_mirror_active
             || !self.adb_scrcpy_children.is_empty()
@@ -157,6 +151,17 @@ impl LauncherApp {
         if !runtime_work::idle() {
             return Err(BUSY);
         }
+        Ok(())
+    }
+
+    fn idle_profile(
+        &mut self,
+        ctx: &Context,
+    ) -> Result<(&std::path::Path, &super::ProtectedStartup), &'static str> {
+        self.idle_desktop(ctx)?;
+        let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
+            return Err("This profile is not encrypted.");
+        };
         let home = self
             .config_path
             .parent()
@@ -170,8 +175,12 @@ impl LauncherApp {
 
     pub(super) fn begin_cold_close(&mut self, ctx: &Context) -> Result<(), &'static str> {
         self.idle_profile(ctx)?;
+        self.seal_desktop(ctx)
+    }
+
+    pub(super) fn seal_desktop(&mut self, ctx: &Context) -> Result<(), &'static str> {
         // No ordinary frame dispatch after this point. A last-minute new
-        // protected worker rejects the seal without changing admission.
+        // desktop worker rejects the seal without changing admission.
         if !runtime_work::seal_if_idle() {
             return Err(BUSY);
         }
@@ -220,6 +229,10 @@ impl LauncherApp {
         {
             self.cold_close.complete = done;
         }
+        let first_use = self.cold_close.first_use.pending();
+        if done {
+            self.cold_close.first_use.certify_exit();
+        }
         let overdue = start.elapsed() >= Duration::from_secs(4);
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -227,7 +240,11 @@ impl LauncherApp {
                     ui.label("Closing Server Launcher…");
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 } else if overdue {
-                    ui.label("Could not confirm shutdown. The session is not locked.");
+                    ui.label(if first_use {
+                        "Could not confirm shutdown. Protection was not started."
+                    } else {
+                        "Could not confirm shutdown. The session is not locked."
+                    });
                     ui.label("Check your tasks before using the desktop’s normal close action.");
                 } else {
                     ui.label("Waiting for background tasks to finish…");

@@ -19,15 +19,14 @@ pub(in crate::docker) fn unused_name(
 }
 
 impl JobEngine<'_> {
-    fn prepare_submission(&self, queue: &mut JobQueue, direct: bool) -> io::Result<(JobTarget, bool)> {
-        let destination = self.destination();
+    fn prepare_submission(&self, queue: &mut JobQueue, direct: bool) -> io::Result<(JobTarget, Machine)> {
+        let machine = match self {
+            Self::Local(_) => Machine::Local,
+            Self::Ssh(engine) => Machine::Remote(engine.host.id.clone()),
+        };
         let audited = direct && matches!(self, Self::Local(target) if target.access == crate::docker::sudo::Access::Direct);
-        queue.check_submission(destination.1, audited)?;
-        Ok(destination)
-    }
-
-    fn destination(&self) -> (JobTarget, bool) {
-        (self.job_target(), matches!(self, Self::Ssh(_)))
+        queue.check_submission(matches!(machine, Machine::Remote(_)), audited)?;
+        Ok((self.job_target(), machine))
     }
 }
 

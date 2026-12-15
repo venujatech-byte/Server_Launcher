@@ -37,3 +37,17 @@ For the same full 60,000 synthetic rows across five JSONL files, four warmups an
 process RSS was 97,988 → 29,440 KiB. Time varies with host load. This compares full
 history reads, not a capped preview. Large ranges still need memory proportional to
 matching saved rows; this is not a paging or unlimited-retention guarantee.
+
+**F-1002 · medium · shared/docker/jobs, shared/docker/page/mod.rs.**
+Accepted jobs and engine restart results were absent from main Logs. Emit one System
+notice on admission and on each actual state change, routed by local machine or stable
+SSH profile ID. A notice contains only the numeric job ID, a fixed operation (or
+"operation") and typed state. Do not copy labels, command lines, paths, endpoints,
+credentials, diagnostics or output into these events. Existing persistence controls
+apply. Loading old Jobs history does not replay notices.
+
+An isolated Linux queue/worker/history/logger run used disposable command substitutes,
+not Docker or a network. It observed 3 local and 9 remote notices, including queued
+cancellation, preflight failure, simulated SSH status 255 (Unknown) and an engine
+restart. Distinct private fixture values did not appear in notices. Reopening saved
+Jobs history emitted no duplicates. This does not test a real engine or SSH server.

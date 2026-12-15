@@ -21,6 +21,7 @@ pub(super) use output::{capture_job, redact, sensitive, Tail};
 use output::OUTPUT_LIMIT;
 
 use super::{DockerCommand, EngineTarget, SshEngine};
+use crate::launcher_logs::{self, Level, Machine, Source};
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, Read},
@@ -155,10 +156,34 @@ pub struct JobSnapshot {
     pub output: Arc<str>,
 }
 
+impl JobSnapshot {
+    // Labels, arguments, endpoints and output may all contain secrets. Only
+    // allow fixed operation names, a numeric job ID and the typed state.
+    fn log_notice(&self) -> (Level, String) {
+        let action = match self.operation.as_str() {
+            op @ ("build" | "check Dockerfile" | "restart engine" | "login" | "logout"
+                | "create" | "start" | "stop" | "restart" | "pause" | "unpause" | "rename"
+                | "rm" | "pull" | "push" | "tag" | "connect" | "disconnect" | "import" | "export"
+                | "Compose Build" | "Compose Pull" | "Compose Up" | "Compose Down"
+                | "Compose Stop" | "Compose Restart") => op,
+            "buildx" => "build cache",
+            _ => "operation",
+        };
+        let level = match self.state {
+            JobState::Failed => Level::Error,
+            JobState::Canceled | JobState::Unknown => Level::Warn,
+            _ => Level::Info,
+        };
+        (level, format!("Docker job #{} ({action}): {}", self.id, self.state.label("Unknown")))
+    }
+}
+
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Job {
+    // Runtime routing only. Restoring history must not replay notifications.
+    log_machine: Option<Machine>,
     wake: Option<Wake>,
     history_key: Option<u64>,
     revision: Arc<AtomicU64>,
@@ -209,8 +234,18 @@ impl Job {
         (&data.target == target).then_some(data.state)
     }
 
+    fn record_state(&self, data: &JobSnapshot) {
+        let Some(machine) = &self.log_machine else { return };
+        let (level, notice) = data.log_notice();
+        match machine {
+            Machine::Local => launcher_logs::record(level, Source::System, None, notice),
+            Machine::Remote(id) => launcher_logs::record_remote(level, Source::System, id, None, notice),
+        }
+    }
+
     fn change_state(&self, data: &mut JobSnapshot, state: JobState) {
         data.state = state;
+        self.record_state(data);
         self.revision.fetch_add(1, Ordering::Release);
     }
 

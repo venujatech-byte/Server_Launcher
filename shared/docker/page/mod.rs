@@ -267,7 +267,12 @@ impl DockerPage {
         started: std::time::SystemTime,
         result: Result<&str, &str>,
     ) {
-        self.jobs.record_engine_restart(super::jobs::JobTarget::machine_name(host), started, result);
+        self.jobs.record_engine_restart(
+            super::jobs::JobTarget::machine_name(host),
+            host.map(|host| host.id.as_str()),
+            started,
+            result,
+        );
     }
 
     pub fn take_lifecycle_notification(&mut self) -> Option<(String, bool)> {

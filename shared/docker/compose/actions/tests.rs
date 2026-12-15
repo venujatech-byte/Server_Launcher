@@ -22,7 +22,7 @@ fn project() -> (Engine, Project) {
 fn compose_completion_is_consumed_once_on_the_correct_engine() {
     let (engine, project) = project();
     let mut queue = JobQueue::default();
-    queue.record_engine_restart("fixture".into(), std::time::SystemTime::now(), Ok("done"));
+    queue.record_engine_restart("fixture".into(), None, std::time::SystemTime::now(), Ok("done"));
     let job = queue.records().back().unwrap().clone();
     let target = job.snapshot().target;
     let mut actions = Actions::default();

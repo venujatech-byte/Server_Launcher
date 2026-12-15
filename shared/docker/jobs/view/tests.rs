@@ -120,8 +120,8 @@ fn outcome_requires_an_unambiguous_container_identity() {
 #[test]
 fn job_rows_follow_machine_and_history_changes() {
     let mut queue = JobQueue::default();
-    queue.record_engine_restart("first".into(), SystemTime::now(), Ok("ready"));
-    queue.record_engine_restart("second".into(), SystemTime::now(), Err("failed"));
+    queue.record_engine_restart("first".into(), Some("first-id"), SystemTime::now(), Ok("ready"));
+    queue.record_engine_restart("second".into(), Some("second-id"), SystemTime::now(), Err("failed"));
     let mut history = list::History::default();
     history.refresh(&queue, "first");
     assert_eq!(history.rows[Filter::Done as usize], [0]);
@@ -130,7 +130,7 @@ fn job_rows_follow_machine_and_history_changes() {
     assert_eq!(history.rows[Filter::Failed as usize], [0]);
     assert_eq!(history.entries[0].0, 1);
     history.selected = Some(0);
-    queue.record_engine_restart("second".into(), SystemTime::now(), Ok("newer"));
+    queue.record_engine_restart("second".into(), Some("second-id"), SystemTime::now(), Ok("newer"));
     history.refresh(&queue, "second");
     assert_eq!(history.selected, Some(1));
     queue.clear_finished("first");

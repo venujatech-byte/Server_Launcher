@@ -8,6 +8,7 @@ impl Job {
             data: Arc::new(Mutex::new(Arc::new(data))),
             revision,
             history_key,
+            log_machine: None,
             wake: None,
             cancel: Arc::default(),
             live: Arc::default(),
@@ -123,6 +124,7 @@ impl JobQueue {
     pub(in crate::docker) fn record_engine_restart(
         &mut self,
         machine: String,
+        host_id: Option<&str>,
         started: SystemTime,
         result: Result<&str, &str>,
     ) {
@@ -145,6 +147,7 @@ impl JobQueue {
             output: redact(output.as_bytes(), &[]).into(),
         }, Arc::clone(&self.revision), getrandom::u64().ok());
         job.wake = self.wake.clone();
+        job.log_machine = Some(host_id.map_or(Machine::Local, |id| Machine::Remote(id.to_owned())));
         self.track(job);
     }
 
@@ -171,7 +174,7 @@ impl JobQueue {
 
     pub(super) fn enqueue_prepared(
         &mut self,
-        (target, remote): (JobTarget, bool),
+        (target, machine): (JobTarget, Machine),
         operation: &str,
         details: JobDetails,
         timeout: Duration,
@@ -179,6 +182,7 @@ impl JobQueue {
         preflight: Option<Preflight>,
         task: Task,
     ) -> io::Result<Job> {
+        let remote = matches!(machine, Machine::Remote(_));
         if !remote {
             self.local.ensure_admission()?;
         }
@@ -212,6 +216,7 @@ impl JobQueue {
         }, Arc::clone(&self.revision), getrandom::u64().ok());
         job.wake = self.wake.clone();
         job.build = build;
+        job.log_machine = Some(machine);
         job.queue = Arc::downgrade(&worker.pending);
         job.history = self.history.as_ref().map_or_else(Weak::new, Arc::downgrade);
         if !remote {
@@ -271,6 +276,7 @@ impl JobQueue {
     }
 
     fn track(&mut self, job: Job) {
+        job.record_state(&job.shared_snapshot());
         while self.records.len() >= history::LIMIT {
             let Some(index) = self.records.iter().position(|job| !job.state().active()) else {
                 break;

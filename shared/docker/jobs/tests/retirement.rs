@@ -13,7 +13,7 @@ fn local(
                 machine: "This PC".into(),
                 endpoint: "synthetic-local".into(),
             },
-            false,
+            Machine::Local,
         ),
         "synthetic local fixture",
         JobDetails::new("Owned fixture".into(), Probe::Engine),

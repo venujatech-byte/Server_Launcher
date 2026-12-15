@@ -21,6 +21,30 @@ fn fixture_job(state: JobState) -> Job {
 }
 
 #[test]
+fn lifecycle_notices_never_include_user_values() {
+    let mut snapshot = fixture_job(JobState::Queued).snapshot();
+    snapshot.operation = "private-command".into();
+    snapshot.details.label = "private-label".into();
+    snapshot.target.endpoint = "private-endpoint".into();
+    snapshot.output = "private-output".into();
+    for (state, expected) in [
+        (JobState::Queued, Level::Info),
+        (JobState::Running, Level::Info),
+        (JobState::Succeeded, Level::Info),
+        (JobState::Failed, Level::Error),
+        (JobState::Canceled, Level::Warn),
+        (JobState::Unknown, Level::Warn),
+    ] {
+        snapshot.state = state;
+        let (level, text) = snapshot.log_notice();
+        assert_eq!(level, expected);
+        assert_eq!(text, format!("Docker job #0 (operation): {}", state.label("Unknown")));
+    }
+    snapshot.operation = "build".into();
+    assert_eq!(snapshot.log_notice().1, "Docker job #0 (build): Unknown");
+}
+
+#[test]
 fn cancel_queued_job_records_a_terminal_state() {
     let job = fixture_job(JobState::Queued);
     let mut target = job.snapshot().target;
@@ -58,6 +82,7 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
             entered.send(cancel.load(Ordering::Acquire)).unwrap();
             Err("Fixture stopped before dispatch".into())
         }))).unwrap();
+    assert_eq!(running.log_machine, Some(Machine::Local));
     busy.recv_timeout(Duration::from_secs(2)).unwrap();
     let local = crate::docker::Engine::Local(engine.clone());
     let create = queue.submit_create(
@@ -198,13 +223,16 @@ fn completed_engine_restarts_are_saved_with_their_machine() {
     let path = directory.path().join("docker-jobs.json");
     let mut queue = JobQueue::with_history(&path);
     let machine = "fixture@host:22";
-    queue.record_engine_restart(machine.into(), SystemTime::now(), Ok("Service restarted."));
-    queue.record_engine_restart(machine.into(), SystemTime::now(), Err("Service unavailable."));
+    queue.record_engine_restart(machine.into(), Some("host-id"), SystemTime::now(), Ok("Service restarted."));
+    queue.record_engine_restart(machine.into(), Some("host-id"), SystemTime::now(), Err("Service unavailable."));
     assert!(queue.history_error().is_none());
+    assert!(queue.records().iter().all(|job| job.log_machine == Some(Machine::Remote("host-id".into()))));
     drop(queue);
 
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("host-id"));
     let queue = JobQueue::with_history(&path);
     let records = queue.records();
+    assert!(records.iter().all(|job| job.log_machine.is_none()));
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].snapshot().target.machine, machine);
     assert_eq!(records[0].snapshot().state, JobState::Succeeded);

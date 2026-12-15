@@ -1,3 +1,5 @@
+use crate::config::{RemoteDesktopSettings, SshRemoteHost};
+
 pub(crate) fn run(
     host_id: &str,
     protocol: DesktopProtocol,
@@ -6,19 +8,32 @@ pub(crate) fn run(
     test_pattern: bool,
     inherited: bool,
 ) -> eframe::Result<()> {
-    let (selected, settings) = super::session::bootstrap::select_startup(
+    let selected = super::session::bootstrap::select_startup(
         host_id,
         inherited,
         || super::session::bootstrap::read(&mut std::io::stdin().lock(), host_id, protocol),
         || ConfigFile::load_from_file(path),
     )
     .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+    run_selected(selected, host_id, protocol, path, theme, test_pattern)
+}
+
+// Decoding is separate, but the current runtime still uses legacy paths for
+// transport and window preferences. This is not an admission entry point.
+fn run_selected(
+    (selected, settings): (Option<SshRemoteHost>, RemoteDesktopSettings),
+    host_id: &str,
+    protocol: DesktopProtocol,
+    path: &Path,
+    theme: &str,
+    test_pattern: bool,
+) -> eframe::Result<()> {
     let show_update_rate = settings.show_live_fps;
     #[cfg(target_os = "linux")]
     let host_key_enabled = settings.host_key_enabled;
-    let screenshot_folder = settings.screenshot_folder.clone();
-    let recording_folder = settings.recording_folder.clone();
-    let ffmpeg_path = settings.ffmpeg_path.clone();
+    let screenshot_folder = settings.screenshot_folder;
+    let recording_folder = settings.recording_folder;
+    let ffmpeg_path = settings.ffmpeg_path;
     let recording_fps = settings.recording_fps;
     let recording_format = settings.recording_format;
     let copy_screenshots_to_clipboard = settings.copy_screenshots_to_clipboard;
@@ -29,7 +44,7 @@ pub(crate) fn run(
     let rdp_options = super::rdp::RuntimeOptions {
         clipboard_image_limit_bytes,
         image_send_gate: Default::default(),
-        h264_library_path: settings.h264_library_path.clone(),
+        h264_library_path: settings.h264_library_path,
     };
     let profile = selected.as_ref();
     let name = profile.map_or("Remote Desktop", |host| host.name.as_str());
@@ -40,63 +55,34 @@ pub(crate) fn run(
     } else {
         "The viewer window is ready. The protocol connection is still being implemented."
     };
-    let scaling = profile
-        .and_then(|host| match protocol {
-            DesktopProtocol::Rdp => host.rdp.as_ref().map(|profile| profile.scaling),
-            DesktopProtocol::Vnc => host.vnc.as_ref().map(|profile| profile.scaling),
-        })
+    let rdp = profile
+        .filter(|_| protocol == DesktopProtocol::Rdp)
+        .and_then(|host| host.rdp.as_ref());
+    let vnc = profile
+        .filter(|_| protocol == DesktopProtocol::Vnc)
+        .and_then(|host| host.vnc.as_ref());
+    let scaling = rdp
+        .map(|rdp| rdp.scaling)
+        .or_else(|| vnc.map(|vnc| vnc.scaling))
         .unwrap_or(default_scaling);
-    let show_vnc_cursor = profile
-        .and_then(|host| host.vnc.as_ref())
-        .filter(|_| protocol == DesktopProtocol::Vnc)
-        .is_none_or(|profile| profile.show_remote_cursor);
-    let rdp_painting = profile
-        .and_then(|host| host.rdp.as_ref())
-        .filter(|_| protocol == DesktopProtocol::Rdp)
-        .map_or(RdpPainting::Smooth, |profile| profile.painting);
-    let rdp_frame_painting = profile
-        .and_then(|host| host.rdp.as_ref())
-        .filter(|_| protocol == DesktopProtocol::Rdp)
-        .map_or(RdpFramePainting::Incremental, |profile| {
-            profile.frame_painting
-        });
-    let (left_handed_mouse, disable_smooth_scrolling) = match protocol {
-        DesktopProtocol::Rdp => profile
-            .and_then(|host| host.rdp.as_ref())
-            .map_or((false, false), |profile| {
-                (profile.left_handed_mouse, profile.disable_smooth_scrolling)
-            }),
-        DesktopProtocol::Vnc => profile
-            .and_then(|host| host.vnc.as_ref())
-            .map_or((false, false), |profile| {
-                (false, profile.disable_smooth_scrolling)
-            }),
-    };
-    let viewer_host = profile.filter(|_| !test_pattern).cloned();
-    let confirm_unencrypted_vnc = viewer_host
-        .as_ref()
-        .filter(|_| protocol == DesktopProtocol::Vnc)
-        .is_some_and(|host| {
-            warn_unencrypted_vnc
-                && host.vnc.as_ref().is_some_and(|profile| {
-                    !profile.tunnel_via_ssh && super::vnc::needs_unencrypted_warning(&host.host)
-                })
-        });
-    let view_only = viewer_host.as_ref().is_some_and(|host| match protocol {
-        DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.view_only),
-        DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.view_only),
+    let show_vnc_cursor = vnc.is_none_or(|vnc| vnc.show_remote_cursor);
+    let rdp_painting = rdp.map_or(RdpPainting::Smooth, |rdp| rdp.painting);
+    let rdp_frame_painting = rdp.map_or(RdpFramePainting::Incremental, |rdp| rdp.frame_painting);
+    let (left_handed_mouse, disable_smooth_scrolling) = rdp
+        .map(|rdp| (rdp.left_handed_mouse, rdp.disable_smooth_scrolling))
+        .or_else(|| vnc.map(|vnc| (false, vnc.disable_smooth_scrolling)))
+        .unwrap_or_default();
+    let confirm_unencrypted_vnc = !test_pattern
+        && warn_unencrypted_vnc
+        && vnc.is_some_and(|vnc| !vnc.tunnel_via_ssh)
+        && profile.is_some_and(|host| super::vnc::needs_unencrypted_warning(&host.host));
+    let view_only = !test_pattern
+        && (rdp.is_some_and(|rdp| rdp.view_only) || vnc.is_some_and(|vnc| vnc.view_only));
+    let close_on_failure = !test_pattern && vnc.is_some_and(|vnc| vnc.close_on_failure);
+    let dynamic_resize = !test_pattern && rdp.is_some_and(|rdp| {
+        rdp.resolution == Resolution::FitWindow && !rdp.multi_monitor
     });
-    let close_on_failure = viewer_host
-        .as_ref()
-        .and_then(|host| host.vnc.as_ref())
-        .is_some_and(|profile| protocol == DesktopProtocol::Vnc && profile.close_on_failure);
-    let dynamic_resize = protocol == DesktopProtocol::Rdp
-        && viewer_host
-            .as_ref()
-            .and_then(|host| host.rdp.as_ref())
-            .is_some_and(|profile| {
-                profile.resolution == Resolution::FitWindow && !profile.multi_monitor
-            });
+    let viewer_host = selected.filter(|_| !test_pattern);
     let (send_clipboard, receive_clipboard, default_images) = clipboard_policy(
         viewer_host.as_ref(), protocol, settings.clipboard_images,
     );

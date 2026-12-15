@@ -9,7 +9,7 @@ use super::{
 };
 use crate::app::storage_backup::protected_restore::RestoreOperation;
 use eframe::egui;
-use launcher_core::vault::Vault;
+use launcher_core::vault::{profile::ProtectedSnapshotOutcome, Vault};
 use panel::{ColdRestorePanel, RestoreOutcome};
 use std::{
     cell::RefCell,
@@ -23,7 +23,7 @@ const SOURCE_FACTOR: &str = "synthetic backup only";
 const ARCHIVE: &[u8] =
     br#"{"servers":[{"key":"restored","name":"Restored fixture","command":"unused"}],"ssh_hosts":[]}"#;
 
-pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn run(automatic: bool) -> Result<(), Box<dyn std::error::Error>> {
     let home = tempfile::Builder::new()
         .prefix("server-launcher-restore-lab.")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -33,26 +33,45 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
     private_dir(&config_home)?;
     private_dir(&profile)?;
     let legacy = profile.join("servers.json");
+    let initial = if automatic { ARCHIVE } else { FIXTURE };
     OpenOptions::new()
         .create_new(true)
         .write(true)
         .mode(0o600)
         .open(&legacy)?
-        .write_all(FIXTURE)?;
+        .write_all(initial)?;
     publish_fixture(&config_home)?;
 
     let vault = profile.join(".launcher-vault");
     let encrypted = vault.join("settings.slvault");
     let marker = vault.join("active.v1");
     let marker_identity = fs::metadata(&marker)?.ino();
-    let before = fs::read(&encrypted)?;
     let old_payload = prepare_credential_free_settings(FIXTURE).map_err(io::Error::other)?;
-    let archive = home.path().join("fixed-synthetic-backup.slbackup");
-    let payload = prepare_credential_free_settings(ARCHIVE).map_err(io::Error::other)?;
-    Vault::create(&archive, SOURCE_FACTOR, &payload).map_err(io::Error::other)?;
-    let source = fs::read(&archive)?;
     let destination = admit(&config_home, FACTOR).map_err(blocked)?;
-    let panel = ColdRestorePanel::new(destination, File::open(&archive)?);
+    let (panel, archive) = if automatic {
+        let mut destination = destination;
+        let original = serde_json::from_slice(FIXTURE)?;
+        destination
+            .save(&original)
+            .map_err(|_| io::Error::other("Cannot write synthetic restored destination."))?;
+        require(
+            destination.last_snapshot_outcome() == ProtectedSnapshotOutcome::Written,
+            "Synthetic automatic backup was not acknowledged.",
+        )?;
+        // This disposable history was empty before the preceding save.
+        let mut entries = fs::read_dir(vault.join("automatic-backups"))?;
+        let archived = entries.next().transpose()?
+            .ok_or_else(|| io::Error::other("Synthetic automatic backup is missing."))?;
+        require(entries.next().is_none(), "Expected one synthetic automatic backup.")?;
+        (ColdRestorePanel::new_automatic(destination, archived.file_name()), archived.path())
+    } else {
+        let archive = home.path().join("fixed-synthetic-backup.slbackup");
+        let payload = prepare_credential_free_settings(ARCHIVE).map_err(io::Error::other)?;
+        Vault::create(&archive, SOURCE_FACTOR, &payload).map_err(io::Error::other)?;
+        (ColdRestorePanel::new(destination, File::open(&archive)?), archive)
+    };
+    let before = fs::read(&encrypted)?;
+    let source = fs::read(&archive)?;
     let outcome = Rc::new(RefCell::new(None));
     let report = outcome.clone();
     eframe::run_native(
@@ -65,14 +84,14 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            Ok(Box::new(ColdRestoreFrame { panel, report }))
+            Ok(Box::new(ColdRestoreFrame { panel, report, automatic }))
         }),
     )?;
 
     // The cold view dropped all old settings and both vault leases. Require
     // a fresh authenticated admission after window exit (never old memory).
     require(
-        fs::read(&legacy)? == FIXTURE
+        fs::read(&legacy)? == initial
             && fs::read(&archive)? == source
             && fs::metadata(&marker)?.ino() == marker_identity,
         "Restore lab changed input, legacy settings or marker.",
@@ -124,13 +143,16 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
 struct ColdRestoreFrame {
     panel: ColdRestorePanel,
     report: Rc<RefCell<Option<RestoreOutcome>>>,
+    automatic: bool,
 }
 
 impl eframe::App for ColdRestoreFrame {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.label("Disposable fixture only. No real settings or file picker.");
-            ui.label(format!("Synthetic backup passphrase: {SOURCE_FACTOR}"));
+            if !self.automatic {
+                ui.label(format!("Synthetic backup passphrase: {SOURCE_FACTOR}"));
+            }
             egui::ScrollArea::vertical().show(ui, |ui| self.panel.show(ui));
         });
         self.report.replace(self.panel.outcome().cloned());

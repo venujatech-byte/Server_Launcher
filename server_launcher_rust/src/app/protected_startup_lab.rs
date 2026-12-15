@@ -39,7 +39,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     launcher_core::disable_process_dumps()?;
     match mode {
         args::Mode::Lock => return lock::run(),
-        args::Mode::Restore => return restore::run(),
+        args::Mode::Restore => return restore::run(false),
+        args::Mode::RestoreAutomatic => return restore::run(true),
         args::Mode::Startup => {}
     }
     let home = tempfile::Builder::new()

@@ -110,7 +110,7 @@ fn scan(directory: &File, owner: [u8; 16], key: &Key, limits: Limits) -> Result<
         let Some(id) = managed_id(OsStr::from_bytes(name.to_bytes()), &prefix) else {
             continue;
         };
-        let (envelope, stamp) = read_candidate(directory, name, &mut remaining)?;
+        let (_, envelope, stamp) = read_candidate(directory, name, &mut remaining)?;
         if envelope.header.managed_v1 != Some(ManagedSnapshot { owner, id }) {
             continue;
         }
@@ -127,7 +127,11 @@ fn scan(directory: &File, owner: [u8; 16], key: &Key, limits: Limits) -> Result<
     Ok(eligible)
 }
 
-fn read_candidate(directory: &File, name: &CStr, remaining: &mut u64) -> Result<(Envelope, Stamp)> {
+pub(super) fn read_candidate(
+    directory: &File,
+    name: &CStr,
+    remaining: &mut u64,
+) -> Result<(File, Envelope, Stamp)> {
     let stamp = |file: &File| file_stamp(&file.metadata().map_err(|_| REOPEN)?).map_err(|_| REOPEN);
     let before = open_at(directory, name, libc::O_PATH).map_err(|_| REOPEN)?;
     let expected = stamp(&before)?;
@@ -145,7 +149,7 @@ fn read_candidate(directory: &File, name: &CStr, remaining: &mut u64) -> Result<
     if bounded.limit() != 0 || stamp(&file)? != expected || stamp(&named)? != expected {
         return Err(REOPEN.into());
     }
-    Ok((envelope, expected))
+    Ok((file, envelope, expected))
 }
 
 struct Entries(*mut libc::DIR);

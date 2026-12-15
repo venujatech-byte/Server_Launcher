@@ -1,5 +1,5 @@
-//! Cold password-authenticated restore only. No file picker, live App, or
-//! alternate startup route. The review owns both authenticated generations.
+//! Cold authenticated restore only. No file picker, live App, or alternate
+//! startup route. The review owns both authenticated generations.
 
 use super::{
     admission,
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::config::ConfigFile;
 use launcher_core::vault::profile::{ProtectedRestoreSource, ProtectedRollback};
-use std::fs::File;
+use std::{ffi::OsStr, fs::File};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +49,28 @@ impl ProtectedRestoreReview {
         source_passphrase: &str,
         operation: RestoreOperation,
     ) -> Result<Self, (Box<ProtectedStartup>, String)> {
+        Self::stage_source(destination, operation, |_| {
+            ProtectedRestoreSource::authenticate(selected, source_passphrase)
+        })
+    }
+
+    pub(crate) fn stage_automatic_recoverable(
+        destination: Box<ProtectedStartup>,
+        selected: &OsStr,
+        operation: RestoreOperation,
+    ) -> Result<Self, (Box<ProtectedStartup>, String)> {
+        Self::stage_source(destination, operation, |destination| {
+            destination.authenticate_automatic_snapshot(selected)
+        })
+    }
+
+    fn stage_source(
+        destination: Box<ProtectedStartup>,
+        operation: RestoreOperation,
+        open: impl FnOnce(&ProtectedStartup) -> Result<ProtectedRestoreSource, String>,
+    ) -> Result<Self, (Box<ProtectedStartup>, String)> {
         let (source, preview, candidate) = match (|| {
-            let source = ProtectedRestoreSource::authenticate(selected, source_passphrase)?;
+            let source = open(&destination)?;
             let (preview, _, candidate) = plan(&destination, &source, operation)?;
             Ok::<_, String>((source, preview, candidate))
         })() {

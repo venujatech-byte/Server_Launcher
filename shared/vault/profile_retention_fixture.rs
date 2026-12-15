@@ -184,3 +184,63 @@ fn corrupted_authenticated_role_reports_incomplete_without_undoing_acknowledged_
     drop(session);
     assert_eq!(reopen(root.path()).1.as_slice(), &[100]);
 }
+
+#[test]
+fn automatic_restore_source_checks_identity_authentication_and_destination() {
+    let (root, session) = fixture();
+    let (session, published) = publish(session, 10);
+    let name = OsStr::from_bytes(published.component.to_bytes());
+    let history = history(root.path());
+    let selected = history.join(name);
+    let original = fs::read(&selected).unwrap();
+    let verified = session.authenticate_automatic_snapshot(name).unwrap();
+    assert_eq!(verified.recheck().unwrap(), &[0]);
+    assert!(session
+        .authenticate_automatic_snapshot(OsStr::new("../settings.slvault"))
+        .is_err());
+
+    let (other, other_session) = fixture();
+    assert!(other_session.prepare_restore_rollback(&verified, [0; 16]).is_err());
+    assert!(!other.path().join("server-launcher/.launcher-vault")
+        .join("pre-restore-AAAAAAAAAAAAAAAAAAAAAA.slvault").exists());
+
+    let mut wrong_id = published.managed;
+    wrong_id.id[0] ^= 1;
+    let renamed = history.join(wrong_id.filename());
+    fs::copy(&selected, &renamed).unwrap();
+    assert!(session
+        .authenticate_automatic_snapshot(renamed.file_name().unwrap())
+        .is_err());
+
+    let mut manual_id = published.managed;
+    manual_id.id[0] ^= 2;
+    let manual = history.join(manual_id.filename());
+    let primary = history.parent().unwrap().join("settings.slvault");
+    fs::copy(&primary, &manual).unwrap();
+    assert!(session
+        .authenticate_automatic_snapshot(manual.file_name().unwrap())
+        .is_err());
+
+    let stage = relative(&history, STAGE);
+    fs::write(&stage, b"synthetic interrupted history save").unwrap();
+    assert!(verified.recheck().is_err());
+    assert!(session.authenticate_automatic_snapshot(name).is_err());
+    assert_eq!(fs::read(&stage).unwrap(), b"synthetic interrupted history save");
+    fs::remove_file(stage).unwrap();
+
+    let current = fs::read(&primary).unwrap();
+    let rollback = session.prepare_restore_rollback(&verified, [9; 16]).unwrap();
+    let rollback_path = relative(history.parent().unwrap(), rollback.file_name());
+    assert_eq!(fs::read(&rollback_path).unwrap(), current);
+
+    let mut damaged = original.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&selected, &damaged).unwrap();
+    assert!(verified.recheck().is_err());
+    assert!(session.authenticate_automatic_snapshot(name).is_err());
+    assert_eq!(fs::read(&selected).unwrap(), damaged);
+    assert_eq!(fs::read(renamed).unwrap(), original);
+    assert!(session.restore_with_rollback(&[99], &verified, &rollback).is_err());
+    assert_eq!(fs::read(primary).unwrap(), current);
+    assert_eq!(fs::read(rollback_path).unwrap(), current);
+}

@@ -5,7 +5,10 @@ use super::super::{
     protected_restore::{ProtectedRestoreReview, RestoreOperation},
 };
 use super::{active_for_save, Fixture, PHRASE, VALID, WRONG};
-use launcher_core::vault::{profile::ProtectedRestoreSource, Vault};
+use launcher_core::vault::{
+    profile::{ProtectedRestoreSource, ProtectedSnapshotOutcome},
+    KeyChangeOutcome, Vault,
+};
 use std::{
     fs::{self, File, FileTimes},
     path::{Path, PathBuf},
@@ -16,6 +19,7 @@ const SOURCE_PHRASE: &str = "synthetic selected backup factor";
 const INCOMING: &[u8] =
     br#"{"servers":[{"key":"new","name":"New","command":"unused"}],"ssh_hosts":[]}"#;
 const COLLISION: &str = "pre-restore-AAAAAAAAAAAAAAAAAAAAAA.slvault";
+const NEW_FACTOR: &str = "rotated disposable profile factor";
 
 fn backup(fixture: &Fixture, name: &str, data: &[u8]) -> PathBuf {
     let path = fixture.profile().join(name);
@@ -216,6 +220,64 @@ fn a_verified_rollback_survives_a_later_failed_exchange_preflight() {
         fs::read(pending).unwrap(),
         b"independently observed preserved evidence"
     );
+}
+
+fn automatic_fixture() -> (Fixture, PathBuf, Vec<u8>) {
+    let f = Fixture::new(INCOMING);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut startup = active_for_save(&f, PHRASE);
+    let destination = super::super::cold_startup::admitted_config(
+        &prepare_credential_free_settings(VALID).unwrap(),
+    ).unwrap();
+    startup.save(&destination).unwrap();
+    assert_eq!(startup.last_snapshot_outcome(), ProtectedSnapshotOutcome::Written);
+    drop(startup);
+    let mut files = fs::read_dir(f.stage().join("automatic-backups")).unwrap();
+    let source = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+
+    // Only test setup, no app key-change route. The old copy is kept intact;
+    // prove independent password auth cannot open it using the updated factor.
+    let exact_source = fs::read(&source).unwrap();
+    let changed = Vault::open(&f.active()).unwrap().unlock(PHRASE).unwrap()
+        .change_password(PHRASE, NEW_FACTOR);
+    assert!(matches!(&changed, KeyChangeOutcome::Changed(_)));
+    drop(changed);
+    assert!(Vault::open(&source).unwrap().unlock(NEW_FACTOR).is_err());
+    assert_eq!(load(&source, PHRASE), prepare_credential_free_settings(INCOMING).unwrap());
+    assert_eq!(fs::read(&source).unwrap(), exact_source);
+    let before = fs::read(f.active()).unwrap();
+    (f, source, before)
+}
+
+#[test]
+fn managed_review_rejects_rebound_source_or_stale_destination_before_rollback() {
+    let (f, source, before) = automatic_fixture();
+    let start = || {
+        ProtectedRestoreReview::stage_automatic_recoverable(
+            active_for_save(&f, NEW_FACTOR),
+            source.file_name().unwrap(),
+            RestoreOperation::MergeServers,
+        ).unwrap_or_else(|(_, error)| panic!("missing automatic backup review: {error}"))
+    };
+    let reviewed = start();
+    let renamed = source.with_file_name("displaced-synthetic.slvault");
+    fs::rename(&source, &renamed).unwrap();
+    fs::copy(&renamed, &source).unwrap();
+    assert!(matches!(reviewed.confirm(RestoreOperation::MergeServers, [0; 16]),
+        Err(RestoreWriteFailure::Refused(_))));
+    assert!(!f.stage().join(COLLISION).exists());
+
+    let reviewed = start();
+    File::open(f.active()).unwrap()
+        .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(2))).unwrap();
+    assert!(matches!(reviewed.confirm(RestoreOperation::MergeServers, [0; 16]),
+        Err(RestoreWriteFailure::Refused(_))));
+    assert_eq!(fs::read(f.active()).unwrap(), before);
+    assert_eq!(fs::read(f.legacy()).unwrap(), INCOMING);
+    assert_eq!(fs::read(&source).unwrap(), fs::read(&renamed).unwrap());
+    assert!(!f.stage().join(COLLISION).exists());
+    assert!(!f.stage().join(".settings-save-pending").exists());
 }
 
 #[path = "../ui_kit/settings/protected_restore.rs"]

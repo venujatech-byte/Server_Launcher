@@ -1,10 +1,17 @@
 //! Descriptor-owned automatic snapshots and bounded retention.
 use super::*;
 use crate::vault::{
-    history::{scan::Limits, EVERY},
+    history::{
+        scan::{file_stamp, managed_id, Limits},
+        EVERY,
+    },
     ManagedSnapshot,
 };
-use std::{os::unix::fs::MetadataExt, time::Instant};
+use std::{
+    ffi::OsStr,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    time::Instant,
+};
 
 #[path = "profile_history_rotation.rs"]
 mod rotation;
@@ -19,6 +26,33 @@ pub enum ProtectedSnapshotOutcome {
     Written,
     WrittenRotationIncomplete,
     Unconfirmed,
+}
+
+/// An already authenticated managed source keeps the original directory
+/// descriptors alive. Rechecks require that its canonical name still resolves
+/// to exactly the authenticated inode and generation under those descriptors.
+pub(super) struct ManagedRestoreName {
+    vault: File,
+    directory: File,
+    component: CString,
+}
+
+impl ManagedRestoreName {
+    pub(super) fn check(&self, generation: &Metadata) -> Result<()> {
+        let directory = private_directory(&self.directory).map_err(|_| REOPEN)?;
+        check_history(&self.vault, &directory)?;
+        check_no_snapshot_stage(&self.directory)?;
+        let file = open_at(&self.directory, &self.component, libc::O_PATH).map_err(|_| REOPEN)?;
+        check_generation(generation, &file).map_err(|_| REOPEN.into())
+    }
+
+    pub(super) fn require_vault(&self, directory: &File) -> Result<()> {
+        same_inode(
+            &private_directory(&self.vault).map_err(|_| REOPEN)?,
+            &private_directory(directory).map_err(|_| REOPEN)?,
+        )
+        .map_err(|_| REOPEN.into())
+    }
 }
 
 impl ProtectedProfileSession {
@@ -45,6 +79,45 @@ impl ProtectedProfileSession {
         Ok((saved, outcome))
     }
 
+    /// Authenticate an explicit managed component using the current session's
+    /// data key, not an older password. The returned capability can only be
+    /// restored into this vault and must be rechecked at confirmation.
+    pub fn authenticate_automatic_snapshot(&self, name: &OsStr) -> Result<ProtectedRestoreSource> {
+        let unavailable = "Selected automatic backup is unavailable or failed verification.";
+        self.verify_current()?;
+        let vault = self.vault_directory()?;
+        let owner = history_owner(&vault)?;
+        let id = managed_id(name, &ManagedSnapshot::prefix(&owner)).ok_or(unavailable)?;
+        let component = CString::new(name.as_bytes()).map_err(|_| unavailable)?;
+        let directory = read_history(&vault).map_err(|_| unavailable)?;
+        check_no_snapshot_stage(&directory).map_err(|_| unavailable)?;
+
+        let mut remaining = MAX_ENVELOPE_LEN;
+        let (file, envelope, stamp) = rotation::read_candidate(&directory, &component, &mut remaining)
+            .map_err(|_| unavailable)?;
+        if envelope.header.managed_v1 != Some(ManagedSnapshot { owner, id }) {
+            return Err(unavailable.into());
+        }
+        let generation = private_file(&file).map_err(|_| unavailable)?;
+        if file_stamp(&generation).map_err(|_| unavailable)? != stamp {
+            return Err(unavailable.into());
+        }
+        let proof = Proof::of(&envelope)?;
+        let payload = authenticate_payload(&envelope.header, &envelope.tag, &envelope.body, &self.key)
+            .map_err(|_| unavailable)?;
+        let managed_name = ManagedRestoreName { vault, directory, component };
+        self.verify_current()?;
+        managed_name.check(&generation).map_err(|_| unavailable)?;
+        check_generation(&generation, &file).map_err(|_| unavailable)?;
+        Ok(ProtectedRestoreSource {
+            file,
+            generation,
+            proof,
+            payload,
+            managed_name: Some(managed_name),
+        })
+    }
+
     fn write_snapshot(&self, mut previous: Envelope) -> Result<Published> {
         if previous.header.managed_v1.is_some() {
             return Err(REOPEN.into());
@@ -52,15 +125,8 @@ impl ProtectedProfileSession {
         authenticate_payload(&previous.header, &previous.tag, &previous.body, &self.key)?;
         self.verify_current()?;
         let vault = self.vault_directory()?;
-        let meta = private_directory(&vault).map_err(|_| REOPEN)?;
-        let mut scope = Sha256::new();
-        scope.update(b"SLV1:managed-v1:linux-vault-directory\0");
-        scope.update(meta.dev().to_le_bytes());
-        scope.update(meta.ino().to_le_bytes());
         let managed = ManagedSnapshot {
-            // Namespace hint only. Authentication with this active lineage's
-            // data key, not an inode or filename, proves ownership.
-            owner: scope.finalize()[..16].try_into().expect("128-bit owner"),
+            owner: history_owner(&vault)?,
             id: random()?,
         };
         let component = CString::new(managed.filename()).map_err(|_| REOPEN)?;
@@ -107,6 +173,23 @@ impl ProtectedProfileSession {
             managed,
             proof,
         })
+    }
+}
+
+fn history_owner(vault: &File) -> Result<[u8; 16]> {
+    let meta = private_directory(vault).map_err(|_| REOPEN)?;
+    let mut scope = Sha256::new();
+    scope.update(b"SLV1:managed-v1:linux-vault-directory\0");
+    scope.update(meta.dev().to_le_bytes());
+    scope.update(meta.ino().to_le_bytes());
+    // Namespace hint only: authenticated ownership comes from the data key.
+    scope.finalize()[..16].try_into().map_err(|_| REOPEN.into())
+}
+
+fn check_no_snapshot_stage(directory: &File) -> Result<()> {
+    match open_at(directory, STAGE, libc::O_PATH) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        _ => Err(REOPEN.into()),
     }
 }
 

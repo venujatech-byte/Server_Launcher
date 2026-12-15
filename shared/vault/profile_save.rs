@@ -59,13 +59,15 @@ pub struct ProtectedProfileSession {
     last_snapshot: Option<std::time::Instant>,
 }
 
-/// One authenticated encrypted input, bound to the selected regular-file
-/// descriptor. No path is reopened and no credential provider is consulted.
+/// One authenticated encrypted input bound to the selected descriptor.
+/// Managed inputs are also pinned to their original profile, directory and
+/// component. No ambient path or credential provider is consulted.
 pub struct ProtectedRestoreSource {
     file: File,
     generation: Metadata,
     proof: Proof,
     payload: Zeroizing<Vec<u8>>,
+    managed_name: Option<snapshots::ManagedRestoreName>,
 }
 
 impl ProtectedRestoreSource {
@@ -87,20 +89,35 @@ impl ProtectedRestoreSource {
             generation,
             proof: Proof::of(&envelope)?,
             payload,
+            managed_name: None,
         })
     }
 
     pub fn recheck(&self) -> Result<&[u8]> {
         let changed = "The selected encrypted backup changed. Review it again.";
-        check_generation(&self.generation, &self.file).map_err(|_| changed)?;
+        let check = || {
+            check_generation(&self.generation, &self.file).map_err(|_| changed)?;
+            if let Some(name) = &self.managed_name {
+                name.check(&self.generation).map_err(|_| changed)?;
+            }
+            Ok::<_, &str>(())
+        };
+        check()?;
         let mut file = &self.file;
         file.rewind().map_err(|_| changed)?;
         let envelope = read_envelope(file).map_err(|_| changed)?;
         if Proof::of(&envelope)? != self.proof {
             return Err(changed.into());
         }
-        check_generation(&self.generation, &self.file).map_err(|_| changed)?;
+        check()?;
         Ok(&self.payload)
+    }
+
+    fn recheck_in_vault(&self, directory: &File) -> Result<()> {
+        if let Some(name) = &self.managed_name {
+            name.require_vault(directory)?;
+        }
+        self.recheck().map(|_| ())
     }
 }
 
@@ -170,12 +187,12 @@ impl ProtectedProfileSession {
         source: &ProtectedRestoreSource,
         id: [u8; 16],
     ) -> Result<ProtectedRollback> {
-        source.recheck()?;
+        let directory = self.vault_directory()?;
+        source.recheck_in_vault(&directory)?;
         let current = self.current_envelope()?;
         if same_inode(&self.generation, &source.generation).is_ok() {
             return Err("Select a separate encrypted backup, not the active settings.".into());
         }
-        let directory = self.vault_directory()?;
         if !matches!(open_at(&directory, PENDING, libc::O_PATH), Err(error) if error.kind() == io::ErrorKind::NotFound)
         {
             return Err(REOPEN.into());
@@ -213,7 +230,7 @@ impl ProtectedProfileSession {
         rollback: &ProtectedRollback,
     ) -> Result<Self> {
         let verify = |directory: &File| -> Result<()> {
-            source.recheck()?;
+            source.recheck_in_vault(directory)?;
             check_generation(&rollback.source_generation, &source.file).map_err(|_| REOPEN)?;
             if rollback.proof != self.proof {
                 return Err(REOPEN.into());
@@ -225,7 +242,7 @@ impl ProtectedProfileSession {
         let staged = self.stage(data)?;
         self.publish(staged, |directory| {
             // The checked rollback proof is tied to the old generation.
-            source.recheck()?;
+            source.recheck_in_vault(directory)?;
             read_named(
                 directory,
                 &rollback.component,

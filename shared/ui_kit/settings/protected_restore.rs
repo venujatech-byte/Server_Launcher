@@ -5,7 +5,7 @@ use crate::app::storage_backup::{
     cold_startup::{ProtectedStartup, RestoreWriteFailure},
     protected_restore::{ProtectedRestoreReview, RestoreOperation},
 };
-use std::fs::File;
+use std::{ffi::OsString, fs::File};
 
 #[path = "../secret_field.rs"]
 mod secret_field;
@@ -28,8 +28,13 @@ enum Step {
     Finished(RestoreOutcome),
 }
 
+enum SelectedBackup {
+    Portable(File),
+    Automatic(OsString),
+}
+
 pub(crate) struct ColdRestorePanel {
-    selected: File,
+    selected: SelectedBackup,
     step: Step,
     factor: SecretField,
     operation: Option<RestoreOperation>,
@@ -38,6 +43,14 @@ pub(crate) struct ColdRestorePanel {
 
 impl ColdRestorePanel {
     pub(crate) fn new(destination: Box<ProtectedStartup>, selected: File) -> Self {
+        Self::with_selection(destination, SelectedBackup::Portable(selected))
+    }
+
+    pub(crate) fn new_automatic(destination: Box<ProtectedStartup>, selected: OsString) -> Self {
+        Self::with_selection(destination, SelectedBackup::Automatic(selected))
+    }
+
+    fn with_selection(destination: Box<ProtectedStartup>, selected: SelectedBackup) -> Self {
         Self {
             selected,
             step: Step::Choose(destination),
@@ -81,12 +94,20 @@ impl ColdRestorePanel {
                     Some(RestoreOperation::Replace),
                     "Replace all settings",
                 );
-                self.factor
-                    .show(ui, "cold_restore_factor", "Backup passphrase");
+                let source_ready = match &self.selected {
+                    SelectedBackup::Portable(_) => {
+                        self.factor.show(ui, "cold_restore_factor", "Backup passphrase");
+                        !self.factor.secret().is_empty()
+                    }
+                    SelectedBackup::Automatic(_) => {
+                        ui.label("Selected automatic backup from this protected profile.");
+                        true
+                    }
+                };
                 if let Some(notice) = self.notice.as_ref() {
                     ui.label(notice);
                 }
-                let ready = self.operation.is_some() && !self.factor.secret().is_empty();
+                let ready = self.operation.is_some() && source_ready;
                 let (review, cancel) = ui
                     .horizontal_wrapped(|ui| {
                         (
@@ -163,19 +184,30 @@ impl ColdRestorePanel {
         let Some(operation) = self.operation else {
             return;
         };
-        let Ok(selected) = self.selected.try_clone() else {
-            self.finish(RestoreOutcome::Refused(
-                "Cannot read the selected backup.".into(),
-            ));
-            return;
-        };
         if let Step::Choose(destination) = self.take_step() {
-            let result = ProtectedRestoreReview::stage_recoverable(
-                destination,
-                selected,
-                self.factor.secret(),
-                operation,
-            );
+            let result = match &self.selected {
+                SelectedBackup::Portable(selected) => {
+                    let Ok(selected) = selected.try_clone() else {
+                        self.finish(RestoreOutcome::Refused(
+                            "Cannot read the selected backup.".into(),
+                        ));
+                        return;
+                    };
+                    ProtectedRestoreReview::stage_recoverable(
+                        destination,
+                        selected,
+                        self.factor.secret(),
+                        operation,
+                    )
+                }
+                SelectedBackup::Automatic(selected) => {
+                    ProtectedRestoreReview::stage_automatic_recoverable(
+                        destination,
+                        selected,
+                        operation,
+                    )
+                }
+            };
             self.factor.clear();
             self.notice = None;
             self.step = match result {

@@ -4,6 +4,7 @@ use launcher_core::vault::profile::{
     ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
     ProtectedRollback, ProtectedSnapshotOutcome,
 };
+use std::ffi::OsStr;
 use zeroize::Zeroizing;
 
 /// Only the explicitly inactive outcome authorizes the ordinary legacy
@@ -93,6 +94,16 @@ impl ProtectedStartup {
         self.snapshot = outcome;
         self.config = admitted;
         Ok(())
+    }
+
+    pub(super) fn authenticate_automatic_snapshot(
+        &self,
+        name: &OsStr,
+    ) -> Result<ProtectedRestoreSource, String> {
+        self.storage
+            .as_ref()
+            .ok_or("Reopen the protected vault before restoring.")?
+            .authenticate_automatic_snapshot(name)
     }
 
     pub(super) fn apply_reviewed_restore(

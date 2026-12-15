@@ -4,6 +4,7 @@ use std::ffi::OsString;
 pub(super) enum Mode {
     Startup,
     Restore,
+    RestoreAutomatic,
     Lock,
 }
 
@@ -15,6 +16,7 @@ pub(super) fn mode(mut args: impl Iterator<Item = OsString>, askpass: bool) -> O
     match flag.to_str()? {
         "--protected-startup-lab" => Some(Mode::Startup),
         "--protected-startup-restore-lab" => Some(Mode::Restore),
+        "--protected-startup-restore-automatic-lab" => Some(Mode::RestoreAutomatic),
         "--protected-app-lock-lab" => Some(Mode::Lock),
         _ => None,
     }
@@ -32,10 +34,15 @@ fn only_each_exact_lab_sole_flag_can_start_a_fixture() {
         mode(&["--protected-startup-restore-lab"], false),
         Some(Mode::Restore)
     );
+    assert_eq!(
+        mode(&["--protected-startup-restore-automatic-lab"], false),
+        Some(Mode::RestoreAutomatic)
+    );
     assert_eq!(mode(&["--protected-app-lock-lab"], false), Some(Mode::Lock));
     for flag in [
         "--protected-startup-lab",
         "--protected-startup-restore-lab",
+        "--protected-startup-restore-automatic-lab",
         "--protected-app-lock-lab",
     ] {
         assert_eq!(mode(&[flag], true), None);

@@ -1,9 +1,9 @@
 //! Headless interaction with the exact cold Data & Backup panel and F916.
 use super::{
-    active_for_save, backup, load,
+    active_for_save, automatic_fixture, backup, load,
     panel::{ColdRestorePanel, RestoreOutcome},
     prepare_credential_free_settings, pristine, Fixture, RestoreOperation, INCOMING, PHRASE,
-    SOURCE_PHRASE, VALID, WRONG,
+    NEW_FACTOR, SOURCE_PHRASE, VALID, WRONG,
 };
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
 use std::fs::{self, File};
@@ -207,4 +207,46 @@ fn wrong_factor_focus_loss_back_and_escape_never_publish() {
     pristine(&f, &before);
     assert_eq!(fs::read(input).unwrap(), source);
     assert!(active_for_save(&f, PHRASE).config().is_some());
+}
+
+#[test]
+fn reviewed_automatic_source_restores_after_password_change_without_older_factor() {
+    let (f, selected, before) = automatic_fixture();
+    let source = fs::read(&selected).unwrap();
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new_automatic(
+        active_for_save(&f, NEW_FACTOR),
+        selected.file_name().unwrap().to_owned(),
+    );
+
+    let choose = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&choose, "Backup passphrase").is_none());
+    assert!(text_rect(&choose, "Confirm merge").is_none());
+    click(&ctx, &mut panel, "Review backup");
+    assert!(text_rect(&draw(&ctx, &mut panel, true, vec![]), "Confirm merge").is_none());
+    click(&ctx, &mut panel, "Merge new servers");
+    click(&ctx, &mut panel, "Review backup");
+
+    let reviewed = draw(&ctx, &mut panel, true, key(Key::Enter));
+    assert!(text_rect(&reviewed, "Confirm merge").is_some());
+    assert!(text_rect(&reviewed, "Confirm replacement").is_none());
+    assert_eq!(rollback_count(&f), 0);
+    assert_eq!(fs::read(f.active()).unwrap(), before);
+    assert_eq!(panel.outcome(), None);
+
+    click(&ctx, &mut panel, "Confirm merge");
+    let Some(RestoreOutcome::Restored { operation, rollback_name }) = panel.outcome() else {
+        panic!("managed review was not confirmed: {:?}", panel.outcome());
+    };
+    assert_eq!(*operation, RestoreOperation::MergeServers);
+    let rollback = f.stage().join(rollback_name);
+    assert_eq!(fs::read(&rollback).unwrap(), before);
+    assert_eq!(load(&rollback, NEW_FACTOR), prepare_credential_free_settings(VALID).unwrap());
+    assert_eq!(fs::read(&selected).unwrap(), source);
+    assert_eq!(fs::read(f.legacy()).unwrap(), INCOMING);
+    assert!(!f.stage().join(".settings-save-pending").exists());
+    let reopened = active_for_save(&f, NEW_FACTOR);
+    let config = reopened.config().unwrap();
+    assert_eq!(config.servers[0].key, "new");
+    assert_eq!(config.ssh_hosts.len(), 1);
 }

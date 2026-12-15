@@ -33,6 +33,13 @@ pub(crate) struct Tunnel {
 }
 
 #[cfg(unix)]
+struct PreparedTunnel {
+    stream: UnixStream,
+    command: Command,
+    password_reader: Option<UnixStream>,
+}
+
+#[cfg(unix)]
 impl Tunnel {
     pub(crate) fn open(
         host: &SshRemoteHost,
@@ -50,8 +57,37 @@ impl Tunnel {
             .transpose()
             .map_err(io::Error::other)?
             .map(zeroize::Zeroizing::new);
-        let password_reader = if let Some(password) = &password {
-            if !crate::remote::is_sshpass_available() {
+        let PreparedTunnel {
+            stream,
+            mut command,
+            password_reader,
+        } = Self::prepare(
+            host,
+            target_address,
+            port,
+            timeout,
+            password.as_ref().map(|password| password.as_str()),
+            crate::remote::is_sshpass_available,
+        )?;
+        let child = command.spawn().map_err(|error| {
+            io::Error::other(format!("Could not start the SSH tunnel: {error}"))
+        })?;
+        drop(password_reader);
+        Ok(Self { stream, child })
+    }
+
+    // Prepare one child after its caller resolves this route's credential.
+    // An explicit absence is key/agent mode, not a provider lookup.
+    fn prepare(
+        host: &SshRemoteHost,
+        target_address: IpAddr,
+        port: u16,
+        timeout: Duration,
+        password: Option<&str>,
+        sshpass_available: impl FnOnce() -> bool,
+    ) -> io::Result<PreparedTunnel> {
+        let password_reader = if let Some(password) = password {
+            if !sshpass_available() {
                 return Err(io::Error::other(
                     "Install sshpass to use the saved SSH password for this tunnel.",
                 ));
@@ -137,13 +173,17 @@ impl Tunnel {
                 Ok(())
             });
         }
-        let child = command.spawn().map_err(|error| {
-            io::Error::other(format!("Could not start the SSH tunnel: {error}"))
-        })?;
-        drop(password_reader);
-        Ok(Self { stream, child })
+        Ok(PreparedTunnel {
+            stream,
+            command,
+            password_reader,
+        })
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "tunnel_prepare_fixture.rs"]
+mod prepare_fixture;
 
 #[cfg(unix)]
 impl Read for Tunnel {

@@ -10,7 +10,7 @@ an app lock. Windows-native shutdown/runtime evidence is separate.
 | --- | --- | --- |
 | Protected settings and writes: `shared/storage/{startup,cold_startup,settings_write_dispatch}.rs`, `shared/vault/profile*.rs` | Owned Linux root/profile leases, exact typed generation, acknowledged save, synthetic fresh unlock. | Ordinary startup still does not supply this protected capability to an audited whole runtime. Keep password/credential material out of globals and only drop the real live settings owner after a proven barrier. |
 | Local Scripts: `server_launcher_rust/src/scripts.rs`, `shared/{script_drain,script_run_state}.rs` | F929 binds the actual Linux child at launch, fences new shell admission, and requests graceful shutdown of only that owned child. OS wait, true stdout/stderr EOF and askpass cleanup are separate evidence. | Ordinary lock is not wired. Unsupported or uncertain ownership, live children, remote scripts and detached descendants are not certified. |
-| Local embedded Cmds: `server_launcher_rust/src/commands.rs`, `shared/script_drain.rs` | Direct OS status and both EOF reader joins; local fenced admission API. | Existing Ctrl+C is not a lock coordinator; an independently surviving command, detached terminal or SSH command is not certified. |
+| Local embedded Cmds: `server_launcher_rust/src/commands.rs`, `shared/script_drain.rs` | F931 closes the local entry before prompt/history or spawn, requests graceful stop only for its actual embedded shell, and needs OS exit plus both EOF reader joins. | Ordinary lock is dormant. Live/missing receipts, residual descendants, detached terminals, unrelated input/worker producers, and SSH are not certified. |
 | SSH file data transfer: `shared/remote/ssh_transfer_drain.rs`, `shared/app/ssh/files/{backend,transfers}.rs` | Registry joins explicit transfer workers and observes their direct local captures. | File pickers and other actions (browsing, mutation, editor, clipboard/subprocess handoffs outside this registry) lack an app-wide fence and bounded stop proof; no claim about remote descendants. |
 | RDP/VNC parent: `shared/remote_desktop/session.rs`, `session/owned.rs` | F923 fences the actual viewer launch/focus entry and requests close of owned local viewers. Separate supervisor records survive removed/replaced rows and report success only after a native child exit and joined parent pipe workers. | No ordinary lock caller. No certification of remote connections or remote services, native tunnel/proxy children, viewer-owned FFmpeg/recordings, detached tools, or full child-tree exit. |
 | RDP/VNC viewer internals, setup and probes: `shared/remote_desktop/{viewer,setup,probe,tunnel,recording}.rs` | Viewer has private parent stdin and some direct child supervisors. Existing close/screen state is not a receipt for every tunnel, clipboard or recorder. | Prove ownership of all detached descendants and cleanup/output. Host-side setup/install scripts are separately authorized remote work, not kill targets. |
@@ -86,6 +86,24 @@ from an I/O failure. A dropped script row, sent signal or a live child that
 ignores graceful shutdown cannot certify retirement. Reaching the caller's
 wait deadline must leave App Lock unconfirmed. This does not certify remote
 scripts/services, independent descendants, or native Windows shutdown.
+
+## F931: actual Linux embedded Cmds ownership
+
+The dormant gate now closes the actual local command path before changing
+input/history or accepting a built-in. A synchronous built-in has no child
+to wait for; a panicked or incomplete launch is not a retirement receipt.
+The real embedded shell binds its pidfd before its waiter begins. Lock
+requests graceful stop through the same owned-child registry as Local
+Scripts, never through a PID fallback or a new forced-kill path. Already
+admitted launches still observe the closed registry's stop request.
+
+The direct child actually exiting and both output readers reaching EOF
+and joining are required, even after the terminal row closes or says
+success. Missing ownership, a failed reader, an unresponsive shell, or
+an expired coordinator budget cannot certify lock. Ordinary Ctrl+C and
+normal Cmds behavior are unchanged. The scope excludes SSH, detached
+terminals, surviving descendants, platform GUI behavior, and the rest of
+the application's input and producer gate. Global App Lock remains off.
 
 ## Practical release order
 

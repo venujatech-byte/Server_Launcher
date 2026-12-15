@@ -125,3 +125,40 @@ fn actual_logged_read_failure_does_not_certify_retirement() {
     assert!(drain.fence());
     assert!(!drain.wait(Duration::ZERO));
 }
+
+#[test]
+fn dormant_stop_retires_only_the_owned_embedded_child_after_row_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let drain = local_child_drain::ScriptDrain::new();
+    let mut term = shell(dir.path());
+    term.execute_local_on("exec /bin/sleep 5", "", &drain);
+    assert!(term.is_running());
+    assert!(term.running_child.is_some());
+    drop(term);
+
+    assert!(drain.fence_and_request_owned_stop());
+    assert!(drain.reserve().is_none());
+    assert!(drain.wait(Duration::from_secs(2)));
+}
+
+#[test]
+fn completed_builtin_has_no_child_and_a_closed_gate_preserves_terminal_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let drain = local_child_drain::ScriptDrain::new();
+    let mut term = shell(dir.path());
+    term.execute_local_on("pwd", "", &drain);
+    assert_eq!(term.history, ["pwd"]);
+    assert!(term.running_child.is_none());
+    assert!(drain.fence_and_request_owned_stop());
+    assert!(drain.wait(Duration::ZERO));
+
+    let previous_log_count = term.logs.lock().unwrap().len();
+    term.input_text = "unsubmitted fixture input".into();
+    term.execute_local_on("history", "", &drain);
+    term.execute_local_on("printf 'must not launch'", "", &drain);
+    assert_eq!(term.history, ["pwd"]);
+    assert_eq!(term.logs.lock().unwrap().len(), previous_log_count);
+    assert_eq!(term.input_text, "unsubmitted fixture input");
+    assert!(term.running_child.is_none());
+    assert!(!term.is_running());
+}

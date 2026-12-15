@@ -238,7 +238,8 @@ struct MachineView {
     live: VecDeque<Arc<Entry>>,
     running: HashMap<u64, Arc<Entry>>,
     history: Arc<Vec<Arc<Entry>>>,
-    saved_since_read: usize,
+    published_since_read: usize,
+    saved_since_read: bool,
 }
 
 enum Operation {
@@ -385,14 +386,14 @@ pub fn release_history(machine: &Machine) {
     send(Operation::ReleaseHistory(machine.clone()));
 }
 
-// Renew long-lived windows before the next ring of saved records is lost.
-// Never re-read disk every frame or for a machine with saving disabled.
+// A live-only row can evict a saved row. Count all publications, but only
+// request a new snapshot when this machine has actually written something.
 pub fn history_due(machine: &Machine) -> bool {
     LOGGER.get().is_some_and(|logger| {
         logger.view.try_read().is_ok_and(|view| {
             view.machines
                 .get(machine)
-                .is_some_and(|v| v.saved_since_read >= LIVE_LIMIT)
+                .is_some_and(|v| v.saved_since_read && v.published_since_read >= LIVE_LIMIT)
         })
     })
 }
@@ -754,8 +755,22 @@ fn worker(
                 generation = generation.wrapping_add(1);
                 let current = generation;
                 history_reads.insert(machine.clone(), current);
+                // A disk read can race the next save. Keep counting from the
+                // first queued row already published, even if it was evicted.
+                let pending = unsaved
+                    .iter()
+                    .find(|row| row.machine.as_ref() == Some(&machine))
+                    .filter(|row| !visible.iter().any(|item| Arc::ptr_eq(row, item)));
                 if let Some(scope) = view.write().unwrap().machines.get_mut(&machine) {
-                    scope.saved_since_read = 0;
+                    scope.saved_since_read = false;
+                    scope.published_since_read = pending.map_or(0, |row| {
+                        scope
+                            .live
+                            .iter()
+                            .rev()
+                            .position(|item| Arc::ptr_eq(row, item))
+                            .map_or(LIVE_LIMIT, |index| index + 1)
+                    });
                 }
                 let since = since.max(settings.retention_cutoff());
                 let path = machine.folder(&folder);
@@ -827,7 +842,8 @@ fn worker(
                 for (key, scoped) in &mut guard.machines {
                     if machine.as_ref().is_none_or(|machine| machine == key) {
                         scoped.history = Arc::default();
-                        scoped.saved_since_read = 0;
+                        scoped.saved_since_read = false;
+                        scoped.published_since_read = 0;
                         if !saved_only {
                             scoped.live.clear();
                             scoped.running.clear();
@@ -860,6 +876,7 @@ fn publish(view: &RwLock<View>, visible: &mut Vec<Arc<Entry>>) {
         };
         let view = view.machines.entry(machine.clone()).or_default();
         view.revision = view.revision.wrapping_add(1);
+        view.published_since_read = view.published_since_read.saturating_add(1);
         if let Some(command) = &entry.command {
             if command.status == Status::Running {
                 view.running.insert(entry.id, entry.clone());
@@ -916,7 +933,7 @@ fn save(
         } else {
             let mut guard = view.write().unwrap();
             let scope = guard.machines.entry(machine).or_default();
-            scope.saved_since_read = scope.saved_since_read.saturating_add(batch.len());
+            scope.saved_since_read = true;
         }
     }
     match result {

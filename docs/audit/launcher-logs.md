@@ -20,7 +20,7 @@ prerequisite for loading older matches, impossible when the search returned no r
 Refresh only filtered memory. Opening, widening a range and Refresh now request selected
 history asynchronously, separately from the 5,000-row live ring. Today stays the
 default. All retained includes older surviving files for that machine. Refresh works
-once while paused, without enabling live mode. A full ring of new saves triggers a
+once while paused, without enabling live mode. A full live ring with new saves triggers a
 background refresh in live mode. On close/switch the old history cache is released.
 Retention, source/level controls, redaction and machine boundaries still apply; absent,
 expired, corrupt and never-persisted rows cannot be recovered.
@@ -64,3 +64,11 @@ A synthetic remote fixture exercised the real logger without connecting or execu
 a command. Live and persisted entries passed. A separate isolated test checked
 multiline detail, lazy grouped output/copy, JSON, CSV and text exports. No system
 clipboard was written. Regression: `cargo test --locked -p launcher-core --test logs_redaction`.
+
+**F-1004 · medium · shared/launcher_logs.rs, history_due.**
+With only errors saved, one saved error followed by 5,000 live-only rows vanished from
+an open Today window until Refresh. A disposable mounted egui case now shows 5,003
+instead of 5,002 rows, counting two older rows. The logger counts every publication
+but requires a successful write before requesting an automatic read. The same
+integration regression checks that a second ring of live-only rows does not trigger
+another read or persist messages excluded by settings.

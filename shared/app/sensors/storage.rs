@@ -845,7 +845,7 @@ impl LauncherApp {
                             if let Some(disk) = d1_phys {
                                 disk_owns_mount(&disk.name, &disk.partitions, &mount.name)
                             } else {
-                                drives_list.get(self.selected_disk_idx).is_some_and(|disk| disk_owns_mount(&disk.0, &[], &mount.name))
+                                drives_list.get(self.selected_disk_idx).is_some_and(|disk| disk_owns_mount(&disk.name, &[], &mount.name))
                             }
                         }).collect();
                         if mounts.is_empty() {

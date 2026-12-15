@@ -165,3 +165,26 @@ Locked offline isolated fixtures passed 35 cases, including the shipped egui
 popup and image protocol/property fixtures, sending and receiving, direction
 permission, expiry and stale-session suppression. This is not a live RDP,
 VNC image, OS clipboard, pointer pass-through or native Windows result.
+
+## F-927 · clipboard progress · native Linux boundary fixture
+
+At `8e92dfec` both clipboard menus call the same popup renderer; the existing
+isolated popup and protocol fixtures do not exercise an OS clipboard. Add an
+ignored Linux test for the actual clipboard worker and an independent X11 client.
+It compares distinct 2×2 RGBA PNGs in each direction and checks that the local
+clipboard write supplies exactly one success receipt, without sending the image
+back. This is a local, test-only boundary fixture, not RDP/VNC or Windows testing.
+
+Run only on a disposable Linux system with `xvfb-run`, `xauth`, `xclip` and
+`timeout`. This starts a fresh authenticated display with TCP disabled:
+
+```sh
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET xvfb-run -a -s '-nolisten tcp' sh -c '
+  SL_RD_DISPOSABLE_X11="$DISPLAY" cargo test --locked -p server_launcher \
+    transfers_synthetic_image_between_native_worker -- --ignored --test-threads=1'
+```
+
+**Native status: not run.** This cloud environment refused both filesystem and
+abstract Unix-domain server binds (EPERM); private Xvfb could not start. The
+fixture must not be run against a real desktop. Actual RDP/X11-SSH/VNC image
+progress and native Windows keyboard or clipboard behavior remain unverified.

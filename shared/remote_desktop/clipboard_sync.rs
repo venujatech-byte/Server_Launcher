@@ -34,6 +34,7 @@ impl RemoteQueue {
 }
 
 pub(crate) struct ClipboardSync {
+    rdp_session: Option<Instant>,
     send_images: Arc<ImageSendGate>,
     resend_image: Arc<AtomicBool>,
     focused: Arc<AtomicBool>,
@@ -280,6 +281,7 @@ impl ClipboardSync {
         });
 
         Self {
+            rdp_session: None,
             send_images,
             resend_image,
             focused,
@@ -290,6 +292,21 @@ impl ClipboardSync {
             pending_local,
             pending_files,
             notice,
+        }
+    }
+
+    pub(crate) fn observe_rdp_session(&mut self, since: Instant) {
+        if self.rdp_session.replace(since).is_some_and(|old| old != since) {
+            // Re-sample on the next focused poll. Never force a resend here:
+            // a bitmap originally written by the peer must still not echo.
+            self.resend_image.store(false, Ordering::Release);
+            self.send_images.new_session();
+            let mut remote = self.remote.lock().unwrap();
+            if remote.image_started.is_some_and(|at| at < since) {
+                remote.pending = None;
+                remote.image_started = None;
+            }
+            self.worker.unpark();
         }
     }
 

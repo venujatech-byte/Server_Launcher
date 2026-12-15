@@ -27,6 +27,11 @@ impl Viewer {
         if !connected || self.view_only {
             self.clipboard_upload_offer.clear();
         }
+        if connected && self.protocol == DesktopProtocol::Rdp {
+            if let (Some(sync), Some(since)) = (&mut self.clipboard_sync, connected_since) {
+                sync.observe_rdp_session(since);
+            }
+        }
         let incoming_gate = self.sync_incoming_images();
         let x11_display = self.session_host.as_ref().and_then(|host| match self.protocol {
             DesktopProtocol::Vnc => host.vnc.as_ref()?.clipboard_display(),

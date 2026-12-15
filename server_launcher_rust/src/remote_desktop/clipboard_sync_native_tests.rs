@@ -99,26 +99,41 @@ fn transfers_synthetic_image_between_native_worker_and_independent_x11_client() 
     owner.0.stdin.take().unwrap().write_all(&png).unwrap();
     assert_eq!(wait_for(selection_image), host_image);
 
-    let sync = ClipboardSync::start(egui::Context::default(), true, LIMIT, Default::default());
+    let mut sync = ClipboardSync::start(egui::Context::default(), true, LIMIT, Default::default());
+    sync.observe_rdp_session(Instant::now());
     sync.set_send_images(true);
     // The peer updated its clipboard while we were out of focus. An unseen
     // local copy must be offered first, not overwritten on the first poll.
     sync.set_remote_image(remote_image.clone());
     sync.set_focused(true);
-    let outbound = wait_for(|| match sync.take_pending() {
-        Some(PendingClipboard::Image(image, Some(_))) => Some(image),
-        _ => None,
-    });
+    let next_offer = |sync: &ClipboardSync| {
+        wait_for(|| match sync.take_pending() {
+            Some(PendingClipboard::Image(image, Some(epoch))) => Some((image, epoch)),
+            _ => None,
+        })
+    };
+    let (outbound, old_epoch) = next_offer(&sync);
     assert_eq!(outbound, host_image);
     assert!(sync.take_image_written().is_none());
     assert_eq!(wait_for(selection_image), host_image);
 
+    // The local image hasn't changed, but the new CLIPRDR endpoint has never
+    // seen the old offer. A stale queued write must not replace that image.
+    sync.set_focused(false);
+    sync.set_remote_image(remote_image.clone());
+    let reconnected = Instant::now();
+    sync.observe_rdp_session(reconnected);
+    sync.set_focused(true);
+    let (fresh, epoch) = next_offer(&sync);
+    assert_eq!(fresh, host_image);
+    assert_ne!(epoch, old_epoch);
+    sync.observe_rdp_session(reconnected);
+    thread::sleep(Duration::from_millis(420));
+    assert!(sync.take_pending().is_none());
+    assert!(sync.take_image_written().is_none());
+    assert_eq!(wait_for(selection_image), host_image);
     sync.resend_local_image();
-    let resent = wait_for(|| match sync.take_pending() {
-        Some(PendingClipboard::Image(image, Some(_))) => Some(image),
-        _ => None,
-    });
-    assert_eq!(resent, host_image);
+    assert_eq!(next_offer(&sync), (host_image, epoch));
 
     let offered = Instant::now();
     sync.set_remote_image(remote_image.clone());
@@ -126,6 +141,7 @@ fn transfers_synthetic_image_between_native_worker_and_independent_x11_client() 
     assert!(offered <= queued && queued <= written && written <= Instant::now());
     assert_eq!(wait_for(selection_image), remote_image);
     assert!(sync.take_image_written().is_none());
+    sync.observe_rdp_session(Instant::now());
     thread::sleep(Duration::from_millis(420)); // Two complete worker polls.
     assert!(
         sync.take_pending().is_none(),

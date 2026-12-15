@@ -15,6 +15,11 @@ impl ImageSendGate {
         }).is_ok()
     }
 
+    pub(crate) fn new_session(&self) {
+        // Retire outstanding offers without changing the low permission bit.
+        self.0.fetch_add(2, Ordering::AcqRel);
+    }
+
     pub(crate) fn enabled_epoch(&self) -> Option<ImageSendEpoch> {
         let value = self.0.load(Ordering::Acquire);
         (value % 2 == 1).then_some(ImageSendEpoch(value))
@@ -59,7 +64,15 @@ fn local_samples_retire_across_toggle_but_remote_writes_stay_suppressed() {
     assert!(local.duplicates(11, before));
     assert!(remote.duplicates(11, before));
 
+    gate.new_session();
+    let next = gate.enabled_epoch().unwrap();
+    assert!(!gate.accepts(before));
+    assert!(!local.duplicates(11, next));
+    assert!(remote.duplicates(11, next));
+
     gate.set_enabled(false);
+    gate.new_session();
+    assert!(gate.enabled_epoch().is_none());
     gate.set_enabled(true);
     let after = gate.enabled_epoch().unwrap();
     assert_ne!(before, after);

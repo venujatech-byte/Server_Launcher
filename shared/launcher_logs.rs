@@ -537,13 +537,18 @@ impl Run {
         }))
     }
 
+    fn log_label(&self, known: &[String]) -> Option<String> {
+        self.0.server.as_deref().map(|name| redact_known(name, known))
+    }
+
     pub fn event(&self, level: Level, message: impl AsRef<str>) {
-        let message = redact_known(message.as_ref(), &self.0.secrets.read().unwrap());
+        let known = self.0.secrets.read().unwrap();
+        let message = redact_known(message.as_ref(), &known);
         record_for(
             self.0.machine.clone(),
             level,
             self.0.source,
-            self.0.server.as_deref(),
+            self.log_label(&known).as_deref(),
             message,
         );
     }
@@ -553,7 +558,7 @@ impl Run {
         if metadata.ended_at.is_none() {
             self.0.child.get_or_init(crate::runtime_work::ChildReceipt::start);
             metadata.pid = Some(pid);
-            self.publish(&metadata);
+            self.publish(&mut metadata);
         }
     }
 
@@ -577,15 +582,16 @@ impl Run {
         if LOGGER.get().is_none() {
             return;
         }
-        let text = redact_known(line, &self.0.secrets.read().unwrap());
         let ts = Utc::now();
         let run_id = self.0.metadata.lock().unwrap().run_id;
+        let known = self.0.secrets.read().unwrap();
+        let text = redact_known(line, &known);
         send(Operation::Record(Entry {
             id: next_id(),
             machine: Some(self.0.machine.clone()),
             ts,
             source: self.0.source,
-            server: self.0.server.clone(),
+            server: self.log_label(&known),
             level: if stream == Stream::Stderr {
                 Level::Error
             } else if text
@@ -624,10 +630,21 @@ impl Run {
         } else {
             Status::Failed
         };
-        self.publish(&metadata);
+        self.publish(&mut metadata);
     }
 
-    fn publish(&self, metadata: &CommandRun) {
+    fn publish(&self, metadata: &mut CommandRun) {
+        // Callers may register secrets after constructing the Run. Scrub
+        // before formatting argv or cloning structured data for any sink.
+        let known = self.0.secrets.read().unwrap();
+        if !known.is_empty() {
+            for field in [&mut metadata.cmd, &mut metadata.cwd]
+                .into_iter()
+                .chain(&mut metadata.args)
+            {
+                redact_in_place(field, &known);
+            }
+        }
         let message = std::iter::once(metadata.cmd.clone())
             .chain(metadata.args.iter().map(|arg| {
                 if arg.is_empty() || arg.chars().any(char::is_whitespace) {
@@ -648,7 +665,7 @@ impl Run {
                 _ => Level::Info,
             },
             source: self.0.source,
-            server: self.0.server.clone(),
+            server: self.log_label(&known),
             kind: Kind::Command,
             message,
             command: Some(metadata.clone()),
@@ -1222,16 +1239,20 @@ fn redact_args(executable: &str, args: &[String]) -> (Vec<String>, Vec<String>) 
 }
 
 fn redact_known(text: &str, secrets: &[String]) -> String {
-    if secrets.is_empty() {
-        return text.to_owned();
-    }
     let mut text = text.to_owned();
+    redact_in_place(&mut text, secrets);
+    text
+}
+
+fn redact_in_place(text: &mut String, secrets: &[String]) {
+    use zeroize::Zeroize;
     for secret in secrets {
         if !secret.is_empty() && secret != REDACTED && text.contains(secret) {
-            text = text.replace(secret, REDACTED);
+            let masked = text.replace(secret, REDACTED);
+            text.zeroize();
+            *text = masked;
         }
     }
-    text
 }
 
 fn secret_assignment_pattern() -> &'static Regex {

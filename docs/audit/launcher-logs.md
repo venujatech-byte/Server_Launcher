@@ -51,3 +51,16 @@ not Docker or a network. It observed 3 local and 9 remote notices, including que
 cancellation, preflight failure, simulated SSH status 255 (Unknown) and an engine
 restart. Distinct private fixture values did not appear in notices. Reopening saved
 Jobs history emitted no duplicates. This does not test a real engine or SSH server.
+
+**F-1003 · high · shared/launcher_logs.rs, Run.**
+A disposable marker registered after Run construction but before publication was
+hidden in event/output bodies, yet still appeared in labels, structured command
+fields, the formatted command and JSONL. Mask registered values before formatting
+the command or publishing entries. Keep the stable machine ID, source and useful
+unmatched text. This is prospective: newly registered values cannot clean records
+already sent, and unknown values or transformed encodings are not covered.
+
+A synthetic remote fixture exercised the real logger without connecting or executing
+a command. Live and persisted entries passed. A separate isolated test checked
+multiline detail, lazy grouped output/copy, JSON, CSV and text exports. No system
+clipboard was written. Regression: `cargo test --locked -p launcher-core --test logs_redaction`.

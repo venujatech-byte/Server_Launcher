@@ -972,7 +972,7 @@ include!("../../shared/app/layout/process_sampling.rs");
 include!("app/runtime.rs");
 include!("../../shared/app/popups/process_context_menu.rs");
 
-include!("app/sensors/display_formats.rs");
+include!("../../shared/app/sensors/display_formats.rs");
 
 include!("../../shared/app/sensors/charts/line.rs");
 include!("app/sensors/charts/memory.rs");
@@ -982,9 +982,9 @@ include!("../../shared/app/sensors/charts/power.rs");
 
 include!("app/sensors/battery_summary.rs");
 
-include!("app/sensors/metric_history.rs");
+include!("../../shared/app/sensors/metric_history.rs");
 
-include!("app/sensors/metric_values.rs");
+include!("../../shared/app/sensors/metric_values.rs");
 
 include!("../../shared/app/sensors/card_sparkline.rs");
 

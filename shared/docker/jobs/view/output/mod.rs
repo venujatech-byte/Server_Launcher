@@ -52,19 +52,40 @@ impl JobsView {
         text
     }
 
-    pub(super) fn output(&mut self, ui: &mut Ui, text: &str, job: &JobSnapshot) {
+    pub(super) fn output(
+        &mut self,
+        ui: &mut Ui,
+        text: &str,
+        job: &JobSnapshot,
+        scroll: egui::ScrollArea,
+    ) {
         let build = job.operation == "build";
         let p = page::theme(ui);
         let has_output = !text.trim().is_empty();
         ui.horizontal(|ui| {
-            ui.strong("Output");
+            let compact = ui.available_width() < 280.0;
+            if ui.available_width() < 365.0 {
+                ui.spacing_mut().button_padding.x = if compact { 2.0 } else { 4.0 };
+                ui.spacing_mut().item_spacing.x = 3.0;
+            }
+            let action = |icon: &str, label: &str| {
+                if compact {
+                    label.to_owned()
+                } else {
+                    format!("{icon}  {label}")
+                }
+            };
+            if build {
+                segments(ui, &mut self.raw_output, "Steps", "Raw", p.text_muted);
+            }
+            segments(ui, &mut self.errors_only, "All", "Errors", p.danger);
             ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     if page::action_clicked(
                         ui,
                         has_output,
-                        page::focus_button(egui::Button::new(format!("{}  Save log", lucide::DOWNLOAD))),
+                        page::focus_button(egui::Button::new(action(lucide::DOWNLOAD, "Save log"))),
                         "No job output is available to save.",
                     ) {
                         if let Some(path) = rfd::FileDialog::new()
@@ -78,7 +99,7 @@ impl JobsView {
                                 .map(|error| (job.id, format!("Could not save log: {error}")));
                         }
                     }
-                    let copy = egui::Button::new(format!("{}  Copy", lucide::COPY))
+                    let copy = egui::Button::new(action(lucide::COPY, "Copy"))
                         .fill(p.bg_button)
                         .stroke(egui::Stroke::NONE)
                         .rounding(100.0);
@@ -96,12 +117,6 @@ impl JobsView {
         if let Some((_, error)) = self.save_error.as_ref().filter(|(id, _)| *id == job.id) {
             ui.colored_label(p.danger, error);
         }
-        ui.horizontal_wrapped(|ui| {
-            if build {
-                segments(ui, &mut self.raw_output, "Steps", "Raw", p.text_muted);
-            }
-            segments(ui, &mut self.errors_only, "All", "Errors", p.danger);
-        });
         ui.add_space(3.0);
 
         if let Some(report) = &mut self.output_report {
@@ -109,11 +124,12 @@ impl JobsView {
                 let steps = report.steps(job.state == JobState::Running);
                 if !steps.is_empty() {
                     summary(ui, steps, job.state);
-                    details(ui, steps, self.errors_only);
+                    scroll.show(ui, |ui| details(ui, job.id, steps, self.errors_only));
                     return;
                 }
             }
-            raw(ui, if self.errors_only { report.errors() } else { text }, self.errors_only);
+            let visible = if self.errors_only { report.errors() } else { text };
+            scroll.show(ui, |ui| raw(ui, visible, self.errors_only));
         }
     }
 }

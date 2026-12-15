@@ -123,11 +123,12 @@ impl JobsView {
         };
         let report = self.output_report(job.build_output(), stored);
         let mut rebuild = None;
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .id_salt(("docker-job-details", snapshot.id, tab))
-            .max_height(ui.available_height())
-            .show(ui, |ui| match tab {
-                DetailTab::Overview => {
+            .max_height(ui.available_height());
+        match tab {
+            DetailTab::Overview => {
+                scroll.show(ui, |ui| {
                     if !active && snapshot.operation == "build" && snapshot.state != JobState::Unknown {
                         let available = connected.is_some_and(|engine| {
                             engine.job_target() == snapshot.target
@@ -146,9 +147,10 @@ impl JobsView {
                         }
                     }
                     self.overview(ui, job, &snapshot, connected, operation, !report.trim().is_empty());
-                }
-                DetailTab::Logs => self.output(ui, &report, &snapshot),
-            });
+                });
+            }
+            DetailTab::Logs => self.output(ui, &report, &snapshot, scroll),
+        }
         rebuild
     }
 }

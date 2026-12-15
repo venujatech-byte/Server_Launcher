@@ -64,7 +64,7 @@ pub(super) fn summary(ui: &mut Ui, steps: &[Step], state: JobState) {
     });
 }
 
-pub(super) fn details(ui: &mut Ui, steps: &[Step], errors_only: bool) {
+pub(super) fn details(ui: &mut Ui, job_id: u64, steps: &[Step], errors_only: bool) {
     let p = page::theme(ui);
     egui::Frame::none()
         .fill(p.terminal_bg)
@@ -108,7 +108,7 @@ pub(super) fn details(ui: &mut Ui, steps: &[Step], errors_only: bool) {
                     });
                 });
                 for step in visible {
-                    row(ui, step);
+                    row(ui, job_id, step);
                 }
             }
             if !shown {
@@ -120,7 +120,9 @@ pub(super) fn details(ui: &mut Ui, steps: &[Step], errors_only: bool) {
         });
 }
 
-fn row(ui: &mut Ui, step: &Step) {
+fn row(ui: &mut Ui, job_id: u64, step: &Step) {
+    let id = ui.make_persistent_id(("docker-job-step", job_id, &step.plain_id, &step.name));
+    let mut open = ui.data(|data| data.get_temp(id).unwrap_or(false));
     let p = page::theme(ui);
     let (icon, color, fill) = match step.state {
         "Done" => (lucide::CHECK, p.success, p.terminal_bg),
@@ -139,10 +141,13 @@ fn row(ui: &mut Ui, step: &Step) {
         .inner_margin(6.0)
         .show(ui, |ui| {
             let height = ui.spacing().interact_size.y;
-            ui.allocate_ui_with_layout(
+            let header = ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), height),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
+                    ui.style_mut().interaction.selectable_labels = false;
+                    let arrow = if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT };
+                    ui.colored_label(p.text_muted, arrow);
                     if step.state == "Running" {
                         ui.add(egui::Spinner::new().size(15.0).color(color));
                     } else {
@@ -206,8 +211,34 @@ fn row(ui: &mut Ui, step: &Step) {
                     });
                 },
             );
-            if let Some(error) = &step.error {
-                ui.colored_label(p.danger, RichText::new(error).monospace());
+            let response = ui
+                .interact(header.response.rect, id, egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                open = !open;
+                ui.data_mut(|data| data.insert_temp(id, open));
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::CollapsingHeader,
+                    ui.is_enabled(),
+                    open,
+                    &step.name,
+                )
+            });
+            if response.has_focus() {
+                ui.painter()
+                    .rect_stroke(response.rect.expand(1.0), 6.0, (1.5, p.text_primary));
+            }
+            if open {
+                let line = |text: RichText| egui::Label::new(text.monospace()).wrap().selectable(true);
+                ui.add(line(RichText::new(&step.name).strong()));
+                if step.output.is_empty() {
+                    ui.colored_label(p.text_muted, "No separate output captured. See Raw → All for the full log.");
+                } else {
+                    let tint = if step.state == "Failed" { p.danger } else { p.log_stdout };
+                    ui.add(line(RichText::new(&step.output).color(tint)));
+                }
             }
         })
         .response

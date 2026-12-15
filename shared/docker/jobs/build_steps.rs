@@ -9,15 +9,24 @@ pub(super) enum Group {
     Other,
 }
 
+#[derive(Default)]
 pub(super) struct Step {
     pub(super) name: String,
     pub(super) state: &'static str,
-    pub(super) error: Option<String>,
+    pub(super) plain_id: Option<String>,
+    pub(super) output: String,
     pub(super) time: Option<String>,
     pub(super) started: Option<String>,
 }
 
 impl Step {
+    fn append(&mut self, line: &str) {
+        if !self.output.is_empty() {
+            self.output.push('\n');
+        }
+        self.output.push_str(line);
+    }
+
     fn prefix(&self) -> Option<(&str, &str)> {
         self.name.strip_prefix('[')?.split_once("] ")
     }
@@ -86,6 +95,9 @@ pub(super) fn build_steps(text: &str) -> Vec<Step> {
     let mut names: HashMap<&str, usize> = HashMap::new();
     let mut last_failed = None;
     for line in text.lines() {
+        // The structured progress formatter puts a failure immediately after its vertex.
+        // Other unnumbered lines may be from parallel steps; leave them in Raw.
+        let failed = last_failed.take();
         if let Some((state, name)) = line.split_once(" · ").and_then(|(state, name)| {
             STATES.into_iter().find(|known| *known == state).map(|state| (state, name))
         }) {
@@ -106,9 +118,9 @@ pub(super) fn build_steps(text: &str) -> Vec<Step> {
                 steps.push(Step {
                     name: name.into(),
                     state,
-                    error: None,
                     time: time.map(str::to_owned),
                     started: started.map(str::to_owned),
+                    ..Step::default()
                 });
                 index
             };
@@ -126,9 +138,11 @@ pub(super) fn build_steps(text: &str) -> Vec<Step> {
                 } else if rest == "DONE" || rest.starts_with("DONE ") {
                     step.state = "Done";
                     step.time = rest.strip_prefix("DONE ").filter(|time| !time.is_empty()).map(str::to_owned);
-                } else if rest.starts_with("ERROR:") {
-                    step.state = "Failed";
-                    step.error = Some(rest.into());
+                } else {
+                    if rest.starts_with("ERROR:") {
+                        step.state = "Failed";
+                    }
+                    step.append(rest);
                 }
             } else if rest.starts_with('[') {
                 ids.insert(id, steps.len());
@@ -136,13 +150,12 @@ pub(super) fn build_steps(text: &str) -> Vec<Step> {
                 steps.push(Step {
                     name: rest.into(),
                     state: "Running",
-                    error: None,
-                    time: None,
-                    started: None,
+                    plain_id: Some(id.to_owned()),
+                    ..Step::default()
                 });
             }
-        } else if let Some(index) = last_failed.take() {
-            steps[index].error = Some(line.into());
+        } else if let Some(index) = failed {
+            steps[index].append(line);
         }
     }
     steps
@@ -160,7 +173,7 @@ fn build_steps_group_plain_and_structured_output_with_elapsed_times() {
     assert_eq!(steps[1].caption(), "RUN npm ci");
     assert_eq!(steps[1].state, "Failed");
     assert_eq!(steps[1].time.as_deref(), Some("2.0s"));
-    assert_eq!(steps[1].error.as_deref(), Some("error from compiler"));
+    assert_eq!(steps[1].output, "error from compiler");
 }
 
 #[cfg(test)]
@@ -170,4 +183,14 @@ fn structured_update_keeps_distinct_plain_steps_with_the_same_caption() {
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0].state, "Done");
     assert_eq!(steps[1].state, "Running");
+}
+
+#[cfg(test)]
+#[test]
+fn interleaved_build_log_lines_follow_step_numbers_not_captions() {
+    let steps = build_steps("#1 [internal] load config\n#2 [internal] load config\n#1 first\n#2 other\n#1 second\nunattributed\n#2 ERROR: failed\n#1 DONE 0.3s");
+    assert_eq!(steps[0].output, "first\nsecond");
+    assert_eq!(steps[1].output, "other\nERROR: failed");
+    assert_eq!(steps[0].state, "Done");
+    assert_eq!(steps[1].state, "Failed");
 }

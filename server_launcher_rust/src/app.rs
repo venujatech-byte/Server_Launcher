@@ -974,7 +974,7 @@ include!("../../shared/app/popups/process_context_menu.rs");
 
 include!("app/sensors/display_formats.rs");
 
-include!("app/sensors/charts/line.rs");
+include!("../../shared/app/sensors/charts/line.rs");
 include!("app/sensors/charts/memory.rs");
 include!("../../shared/app/sensors/charts/storage.rs");
 include!("../../shared/app/sensors/charts/axes.rs");
@@ -1000,7 +1000,7 @@ include!("app/layout/listener_console.rs");
 
 include!("app/layout/server_card_controls.rs");
 
-include!("app/sensors/network_thermal_charts.rs");
+include!("../../shared/app/sensors/network_thermal_charts.rs");
 
 impl LauncherApp {
     pub fn refresh_server_list(&mut self) {

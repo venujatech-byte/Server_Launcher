@@ -361,6 +361,7 @@ impl SetupWindow {
                     counts.servers, counts.scripts, counts.saved_commands, counts.downloads
                 ));
                 ui.label("This encrypts the active settings and creates a separate encrypted copy of the original. Your existing servers.json stays on disk unchanged and readable. Logs and other files are not encrypted.");
+                ui.label("Protected profiles use encrypted backups instead of JSON import or export and cannot save remote login credentials.");
                 ui.label("Both encrypted files start with this password. Changing the vault password later does not change the original archive password.");
                 if paused {
                     ui.label("Focus this window to continue.");

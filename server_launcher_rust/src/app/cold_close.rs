@@ -10,6 +10,10 @@ use launcher_core::runtime_work;
 use std::time::{Duration, Instant};
 
 mod factors;
+#[cfg(any(test, all(feature = "protected-startup-lab", debug_assertions)))]
+pub(super) mod input_fixture;
+#[cfg(not(all(feature = "protected-startup-lab", debug_assertions)))]
+pub(super) use factors::NewPassword;
 
 #[derive(Default)]
 pub(super) struct State {

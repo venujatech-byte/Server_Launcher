@@ -1,20 +1,24 @@
 //! Linux desktop gate. A protected profile never enters the legacy
 //! constructor or starts logging, scanning, services or scripts before login.
 use super::{
+    cold_close::NewPassword,
     protected_restore::ColdRestorePanel,
     storage_backup::cold_startup::{ColdStartup, ColdStartupBlock, ProtectedStartup},
+    vault_input::SecretField,
     ConfigFile, StartupSettings,
 };
-use launcher_core::vault::profile::{ConfigRoot, ConfigRootResolution, LegacyAccess};
+use launcher_core::vault::{
+    profile::{ConfigRoot, ConfigRootResolution, LegacyAccess},
+    KeyChangeError,
+};
 use std::{
     cell::RefCell,
     io,
     rc::Rc,
-    sync::{mpsc, Arc},
+    sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
-
-use crate::app::vault_input::SecretField;
 
 pub(crate) struct Admission {
     pub(crate) settings: StartupSettings,
@@ -67,7 +71,7 @@ pub(crate) fn desktop(
     let scratch = tempfile::tempdir().map_err(error)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([430.0, 260.0])
+            .with_inner_size([430.0, 300.0])
             .with_min_inner_size([310.0, 200.0]),
         persist_window: false,
         persistence_path: Some(scratch.path().join("gate.ron")),
@@ -77,17 +81,7 @@ pub(crate) fn desktop(
     eframe::run_native(
         "Unlock Server Launcher",
         options,
-        Box::new(move |_| {
-            Ok(Box::new(LockWindow {
-                root: authority,
-                output,
-                factor: Default::default(),
-                waiting: None,
-                restore: None,
-                failures: 0,
-                retry_at: Instant::now(),
-            }))
-        }),
+        Box::new(move |_| Ok(Box::new(LockWindow::new(authority, output)))),
     )?;
     let Some(active) = accepted.take() else {
         return Ok(None);
@@ -107,115 +101,213 @@ fn error(e: impl std::fmt::Display) -> eframe::Error {
     eframe::Error::AppCreation(Box::new(io::Error::other(e.to_string())))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Unlock,
     Restore,
+    Reset,
+}
+
+enum Outcome {
+    Unlock(Box<ProtectedStartup>),
+    Restore(Box<ProtectedStartup>),
+    Reset,
+    Rejected,
+    Blocked,
 }
 
 struct LockWindow {
     root: Option<Arc<ConfigRoot>>,
     output: Rc<RefCell<Option<Box<ProtectedStartup>>>>,
     factor: SecretField,
-    waiting: Option<(Action, mpsc::Receiver<ColdStartup>)>,
+    waiting: Option<thread::JoinHandle<Outcome>>,
+    recovery: Option<NewPassword>,
     restore: Option<ColdRestorePanel>,
     failures: u32,
     retry_at: Instant,
+    reset_done: bool,
 }
 
 impl LockWindow {
-    fn submit(&mut self, ctx: &egui::Context, action: Action) {
+    fn new(
+        root: Option<Arc<ConfigRoot>>,
+        output: Rc<RefCell<Option<Box<ProtectedStartup>>>>,
+    ) -> Self {
+        Self {
+            root,
+            output,
+            factor: Default::default(),
+            waiting: None,
+            recovery: None,
+            restore: None,
+            failures: 0,
+            retry_at: Instant::now(),
+            reset_done: false,
+        }
+    }
+
+    fn submit(&mut self, action: Action) {
         let Some(root) = self.root.clone() else {
             return;
         };
         if self.waiting.is_some()
+            || self.restore.is_some()
+            || self.output.borrow().is_some()
             || Instant::now() < self.retry_at
             || self.factor.secret().is_empty()
+            || (action == Action::Reset) != self.recovery.is_some()
+            || self
+                .recovery
+                .as_ref()
+                .is_some_and(|new| new.value().is_none() || self.factor.secret().len() != 43)
         {
             return;
         }
         let factor = std::mem::take(&mut self.factor);
-        let (tx, rx) = mpsc::sync_channel(1);
-        let repaint = ctx.clone();
-        if std::thread::Builder::new()
+        let replacement = self.recovery.as_mut().map(std::mem::take);
+        self.reset_done = false;
+        // The reset worker can return a receipt, never a signed-in session.
+        let worker = thread::Builder::new()
             .name("Vault login".into())
             .spawn(move || {
-                let result = ColdStartup::admit(&root, Some(factor.secret()));
-                drop(factor);
-                let _ = tx.send(result);
-                repaint.request_repaint();
-            })
-            .is_ok()
-        {
-            self.waiting = Some((action, rx));
-        } else {
-            self.root = None;
+                if let Some(new) = replacement {
+                    let Some(password) = new.value() else {
+                        return Outcome::Rejected;
+                    };
+                    return match ColdStartup::reset_password_with_recovery(
+                        &root,
+                        factor.secret(),
+                        password,
+                    ) {
+                        Ok(()) => Outcome::Reset,
+                        Err(KeyChangeError::Rejected) => Outcome::Rejected,
+                        Err(KeyChangeError::ReopenRequired) => Outcome::Blocked,
+                    };
+                }
+                match ColdStartup::admit(&root, Some(factor.secret())) {
+                    ColdStartup::Active(active) => match action {
+                        Action::Unlock => Outcome::Unlock(active),
+                        Action::Restore => Outcome::Restore(active),
+                        Action::Reset => Outcome::Blocked,
+                    },
+                    ColdStartup::Blocked(ColdStartupBlock::Authentication) => Outcome::Rejected,
+                    _ => Outcome::Blocked,
+                }
+            });
+        match worker {
+            Ok(worker) => self.waiting = Some(worker),
+            Err(_) => self.root = None,
         }
     }
 
+    fn poll(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(worker) = self.waiting.take() else {
+            return false;
+        };
+        let ctx = ui.ctx();
+        if !worker.is_finished() {
+            self.waiting = Some(worker);
+            ui.label(if self.recovery.is_some() {
+                "Resetting password…"
+            } else {
+                "Unlocking…"
+            });
+            ui.spinner();
+            return true;
+        }
+        match worker.join().unwrap_or(Outcome::Blocked) {
+            Outcome::Unlock(active) => {
+                self.output.replace(Some(active));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Outcome::Restore(active) => {
+                // Transfer the sole session to cold review, never LauncherApp.
+                self.restore = Some(ColdRestorePanel::select(active));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(570.0, 490.0)));
+            }
+            Outcome::Reset => {
+                self.recovery = None;
+                self.reset_done = true;
+                self.failures = 0;
+            }
+            Outcome::Rejected => {
+                self.failures = (self.failures + 1).min(6);
+                self.retry_at = Instant::now() + Duration::from_secs(1 << (self.failures - 1));
+            }
+            Outcome::Blocked => self.root = None,
+        }
+        ctx.request_repaint();
+        true
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         if let Some(panel) = &mut self.restore {
             panel.show(ui);
             return;
         }
         ui.heading("Server Launcher");
-        if let Some((action, rx)) = &self.waiting {
-            match rx.try_recv() {
-                Ok(ColdStartup::Active(active)) => {
-                    let action = *action;
-                    self.waiting = None;
-                    match action {
-                        Action::Unlock => {
-                            self.output.replace(Some(active));
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        Action::Restore => {
-                            // Transfer the sole session to cold review. No
-                            // LauncherApp or autostart worker ever sees it.
-                            self.restore = Some(ColdRestorePanel::select(active));
-                            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                                570.0, 490.0,
-                            )));
-                            ctx.request_repaint();
-                        }
-                    }
-                    return;
-                }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ui.label("Unlocking…");
-                    ui.spinner();
-                    return;
-                }
-                Ok(ColdStartup::Blocked(ColdStartupBlock::Authentication)) => {
-                    self.waiting = None;
-                    self.failures = (self.failures + 1).min(6);
-                    self.retry_at = Instant::now() + Duration::from_secs(1 << (self.failures - 1));
-                }
-                _ => {
-                    self.waiting = None;
-                    self.root = None;
-                }
+        // A focus-loss event can share its batch with paste and restored focus.
+        // Drop the entire input batch; never let it repopulate cleared fields.
+        let blurred =
+            ui.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false)));
+        if blurred {
+            self.factor.clear();
+            if self.waiting.is_none() {
+                self.recovery = None;
             }
+            if ui.input(|i| i.focused) {
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.poll(ui) {
+            return;
         }
         if self.root.is_none() {
             ui.label("The protected profile is busy, incomplete or unavailable. Close other launchers and check the profile before reopening. No legacy settings were loaded.");
             if ui.button("Close").clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
             return;
         }
-        ui.label("Unlock your encrypted settings to continue.");
-        let field = self.factor.show(ui, "login", "Vault password");
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if blurred {
+            ui.label("Focus this window to unlock your encrypted settings.");
+            return;
+        }
         let wait = self.retry_at.saturating_duration_since(Instant::now());
         if self.failures > 0 {
-            ui.label("Could not unlock this vault.");
+            ui.label("Could not verify the credentials.");
         }
         if !wait.is_zero() {
             ui.label(format!("Try again in {} seconds.", wait.as_secs() + 1));
-            ctx.request_repaint_after(wait.min(Duration::from_secs(1)));
+            ui.ctx()
+                .request_repaint_after(wait.min(Duration::from_secs(1)));
         }
+        if let Some(new) = &mut self.recovery {
+            ui.label("Reset this vault’s password with its saved recovery key. Older backups keep their original credentials.");
+            self.factor
+                .show(ui, "recovery", "43-character recovery key");
+            new.show(ui);
+            let ready = wait.is_zero() && self.factor.secret().len() == 43 && new.value().is_some();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Back to unlock").clicked() {
+                    self.factor.clear();
+                    self.recovery = None;
+                } else if ui
+                    .add_enabled(ready, egui::Button::new("Reset password"))
+                    .clicked()
+                {
+                    self.submit(Action::Reset);
+                }
+            });
+            return;
+        }
+        if self.reset_done {
+            ui.label("Password reset. Sign in with the new password.");
+        } else {
+            ui.label("Unlock your encrypted settings to continue.");
+        }
+        let field = self.factor.show(ui, "login", "Vault password");
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = wait.is_zero() && !self.factor.secret().is_empty();
         ui.horizontal_wrapped(|ui| {
             let unlock = ui.add_enabled(ready, egui::Button::new("Unlock")).clicked();
@@ -223,28 +315,40 @@ impl LockWindow {
                 .add_enabled(ready, egui::Button::new("Restore backup"))
                 .clicked()
             {
-                self.submit(&ctx, Action::Restore);
+                self.submit(Action::Restore);
+            } else if ui.button("Use recovery key").clicked() {
+                self.factor.clear();
+                self.recovery = Some(Default::default());
             } else if unlock || enter {
-                self.submit(&ctx, Action::Unlock);
+                self.submit(Action::Unlock);
             }
         });
+    }
+
+    fn frame(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
+            self.factor.clear();
+            if self.recovery.is_some() && self.waiting.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else {
+                self.recovery = None;
+                self.waiting = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| self.draw(ui));
+        });
+        if self.waiting.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(75));
+        }
     }
 }
 
 impl eframe::App for LockWindow {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
-            self.factor.clear();
-            self.waiting = None;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-        if !ctx.input(|i| i.focused) {
-            self.factor.clear();
-        }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.draw(ui));
-        });
+        self.frame(ctx);
     }
 
     fn persist_egui_memory(&self) -> bool {
@@ -267,8 +371,9 @@ mod tests {
         });
     }
 
-    #[test]
-    fn startup_waits_for_authenticated_settings_and_never_uses_legacy_on_retry() {
+    const GOOD: &str = "disposable login fixture";
+
+    fn profile() -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         let selected = || selected_root(Some(home.path().as_os_str()), None);
         let profile = home.path().join("server-launcher");
@@ -283,8 +388,7 @@ mod tests {
             br#"{"servers":[],"ssh_hosts":[],"theme":"dracula"}"#,
         )
         .unwrap();
-        let good = "disposable login fixture";
-        launcher_core::vault::Vault::create(&vault.join("settings.slvault"), good, &payload)
+        launcher_core::vault::Vault::create(&vault.join("settings.slvault"), GOOD, &payload)
             .unwrap();
         assert!(selected().is_none());
         fs::OpenOptions::new()
@@ -294,31 +398,35 @@ mod tests {
             .open(vault.join("active.v1"))
             .unwrap();
 
-        let mut prompt = LockWindow {
-            root: Some(selected().unwrap()),
-            output: Default::default(),
-            factor: Default::default(),
-            waiting: None,
-            restore: None,
-            failures: 0,
-            retry_at: Instant::now(),
-        };
+        home
+    }
+
+    fn finish(ctx: &egui::Context, prompt: &mut LockWindow) {
+        let limit = Instant::now() + Duration::from_secs(60);
+        while prompt.waiting.is_some() {
+            assert!(Instant::now() < limit);
+            render(ctx, prompt);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn startup_waits_for_authenticated_settings_and_never_uses_legacy_on_retry() {
+        let home = profile();
+        let plain = home.path().join("server-launcher/servers.json");
+        let selected = || selected_root(Some(home.path().as_os_str()), None);
+        let mut prompt = LockWindow::new(Some(selected().unwrap()), Default::default());
         let ctx = egui::Context::default();
-        for (attempt, valid) in [("incorrect disposable input", false), (good, true)] {
+        for (attempt, valid) in [("incorrect disposable input", false), (GOOD, true)] {
             prompt.factor.insert_text(attempt, 0);
-            prompt.submit(&ctx, Action::Unlock);
+            prompt.submit(Action::Unlock);
             assert!(prompt.factor.secret().is_empty());
-            let limit = Instant::now() + Duration::from_secs(60);
-            while prompt.waiting.is_some() {
-                assert!(Instant::now() < limit);
-                render(&ctx, &mut prompt);
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            finish(&ctx, &mut prompt);
             assert_eq!(prompt.output.borrow().is_some(), valid);
             if !valid {
                 assert_eq!(prompt.failures, 1);
-                prompt.factor.insert_text(good, 0);
-                prompt.submit(&ctx, Action::Unlock);
+                prompt.factor.insert_text(GOOD, 0);
+                prompt.submit(Action::Unlock);
                 assert!(
                     prompt.waiting.is_none(),
                     "backoff must prevent resubmission"
@@ -336,19 +444,113 @@ mod tests {
         assert_eq!(fs::read(plain).unwrap(), b"this is not settings");
         drop(active);
         assert!(selected().is_some());
-        prompt.factor.insert_text(good, 0);
-        prompt.submit(&ctx, Action::Restore);
-        let limit = Instant::now() + Duration::from_secs(60);
-        while prompt.waiting.is_some() {
-            assert!(Instant::now() < limit);
-            render(&ctx, &mut prompt);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        prompt.factor.insert_text(GOOD, 0);
+        prompt.submit(Action::Restore);
+        finish(&ctx, &mut prompt);
         assert!(prompt.restore.is_some());
         assert!(prompt.output.borrow().is_none());
         assert!(selected().is_none());
         drop(prompt);
         assert!(selected().is_some());
+    }
+
+    #[test]
+    fn recovery_does_not_admit_until_a_fresh_password_login() {
+        use crate::app::cold_close::input_fixture::{click, fill};
+        use egui::{Event, RawInput, ViewportCommand, ViewportEvent, ViewportId};
+
+        const NEW: &str = "different synthetic login password";
+        let home = profile();
+        let root = selected_root(Some(home.path().as_os_str()), None).unwrap();
+        let ColdStartup::Active(mut owner) = ColdStartup::admit(&root, Some(GOOD)) else {
+            panic!()
+        };
+        let proposal = owner.propose_recovery_key(home.path()).unwrap();
+        let key = zeroize::Zeroizing::new(proposal.visible_key().unwrap().to_owned());
+        owner
+            .confirm_recovery_key(home.path(), proposal.hide(), &key, GOOD)
+            .unwrap();
+        drop(owner);
+
+        let ctx = egui::Context::default();
+        let mut prompt = LockWindow::new(Some(root.clone()), Default::default());
+        let draw = |prompt: &mut LockWindow, events| {
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(430.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| prompt.frame(ctx),
+            );
+            assert!(output.platform_output.copied_text.is_empty());
+            output
+        };
+        fill(|e| draw(&mut prompt, e), "Vault password", GOOD);
+        draw(
+            &mut prompt,
+            vec![
+                Event::WindowFocused(false),
+                Event::Paste(GOOD.into()),
+                Event::WindowFocused(true),
+            ],
+        );
+        assert!(prompt.factor.secret().is_empty());
+        click(|e| draw(&mut prompt, e), "Use recovery key");
+        fill(|e| draw(&mut prompt, e), "43-character recovery key", &key);
+        click(|e| draw(&mut prompt, e), "Back to unlock");
+        assert!(prompt.recovery.is_none() && prompt.factor.secret().is_empty());
+        click(|e| draw(&mut prompt, e), "Use recovery key");
+        for candidate in ["ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg", key.as_str()] {
+            fill(
+                |e| draw(&mut prompt, e),
+                "43-character recovery key",
+                candidate,
+            );
+            fill(
+                |e| draw(&mut prompt, e),
+                "New password (at least 12 characters)",
+                NEW,
+            );
+            fill(|e| draw(&mut prompt, e), "Repeat new password", NEW);
+            click(|e| draw(&mut prompt, e), "Reset password");
+            assert!(prompt.waiting.is_some() && prompt.factor.secret().is_empty());
+            let mut close = RawInput::default();
+            close
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(ViewportEvent::Close);
+            let out = ctx.run(close, |ctx| prompt.frame(ctx));
+            assert!(out.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::CancelClose));
+            finish(&ctx, &mut prompt);
+            assert!(prompt.output.borrow().is_none() && prompt.restore.is_none());
+            if candidate != key.as_str() {
+                assert!(
+                    prompt.failures > 0 && prompt.retry_at > Instant::now() && !prompt.reset_done
+                );
+                prompt.retry_at = Instant::now();
+            }
+        }
+        assert!(prompt.recovery.is_none() && prompt.reset_done);
+        assert!(matches!(
+            ColdStartup::admit(&root, Some(GOOD)),
+            ColdStartup::Blocked(ColdStartupBlock::Authentication)
+        ));
+        fill(|e| draw(&mut prompt, e), "Vault password", NEW);
+        click(|e| draw(&mut prompt, e), "Unlock");
+        finish(&ctx, &mut prompt);
+        assert!(prompt.output.take().unwrap().has_recovery_key());
+        assert_eq!(
+            fs::read(home.path().join("server-launcher/servers.json")).unwrap(),
+            b"this is not settings"
+        );
     }
 
     #[test]

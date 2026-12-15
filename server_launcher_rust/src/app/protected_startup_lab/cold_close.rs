@@ -1,8 +1,8 @@
 //! Drive the real Security panel while the disposable eframe process owns
 //! the actual LauncherApp and vault. Never export the synthetic key.
 use super::{LauncherApp, FACTOR};
-use crate::app::{AppSettingsStorage, SettingsTab};
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
+use crate::app::{cold_close::input_fixture, AppSettingsStorage, SettingsTab};
+use eframe::egui::{self, Event, Key, Modifiers, Pos2, Rect, Shape};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -34,35 +34,10 @@ pub(super) fn exercise(app: &mut LauncherApp) {
         output
     };
     let click = |app: &mut LauncherApp, label: &str| {
-        draw(app, true, vec![]);
-        let output = draw(app, true, vec![]);
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|entry| match &entry.shape {
-                Shape::Text(text) if text.galley.text() == label => {
-                    let point = text.galley.rect.center() + text.pos.to_vec2();
-                    entry.clip_rect.contains(point).then_some(point)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("Missing enabled Security control: {label}"));
-        let button = |pressed| Event::PointerButton {
-            pos,
-            pressed,
-            button: PointerButton::Primary,
-            modifiers: Modifiers::NONE,
-        };
-        draw(app, true, vec![Event::PointerMoved(pos), button(true)]);
-        draw(app, true, vec![button(false)]);
+        input_fixture::click(|events| draw(app, true, events), label);
     };
     let fill = |app: &mut LauncherApp, label: &str, text: &str| {
-        click(app, label);
-        let out = draw(app, true, vec![Event::Text(text.into())]);
-        assert!(!out
-            .shapes
-            .iter()
-            .any(|entry| matches!(&entry.shape, Shape::Text(t) if t.galley.text().contains(text))));
+        input_fixture::fill(|events| draw(app, true, events), label, text);
     };
     let finish = |app: &mut LauncherApp| {
         let limit = Instant::now() + Duration::from_secs(90);

@@ -19,10 +19,11 @@ use std::{
 };
 use x509_cert::der::Decode;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Choice {
     Once,
     Always,
+    Replace,
     Cancel,
 }
 
@@ -30,7 +31,13 @@ pub(crate) struct Prompt {
     pub subject: String,
     pub fingerprint: String,
     pub answer: mpsc::Sender<Choice>,
-    pub vault_endpoint: Option<String>,
+    pub vault_review: Option<VaultPrompt>,
+}
+
+#[derive(Clone)]
+pub(crate) struct VaultPrompt {
+    pub endpoint: String,
+    pub current_fingerprint: Option<String>,
 }
 
 pub(crate) struct SavedPin {
@@ -142,7 +149,12 @@ pub(crate) struct Verifier {
     permanent: Mutex<Option<String>>,
     failure: Mutex<Option<&'static str>>,
     ask: Box<dyn Fn(String, String) -> Choice + Send + Sync>,
-    vault_candidate: Option<Mutex<Option<(String, String)>>>,
+    vault_candidate: Option<VaultCandidate>,
+}
+
+struct VaultCandidate {
+    pending: Mutex<Option<(String, String)>>,
+    consent: Choice,
 }
 
 impl std::fmt::Debug for Verifier {
@@ -173,17 +185,18 @@ impl Verifier {
         provider: Arc<CryptoProvider>,
         state: Arc<Mutex<Connection>>,
         ctx: egui::Context,
-        endpoint: String,
+        review: VaultPrompt,
     ) -> Self {
-        let mut verifier = Self::with_policy(pins, None, provider, Self::viewer_prompt(state, ctx, Some(endpoint)));
-        verifier.vault_candidate = Some(Mutex::new(None));
+        let consent = if review.current_fingerprint.is_some() { Choice::Replace } else { Choice::Always };
+        let mut verifier = Self::with_policy(pins, None, provider, Self::viewer_prompt(state, ctx, Some(review)));
+        verifier.vault_candidate = Some(VaultCandidate { pending: Mutex::new(None), consent });
         verifier
     }
 
-    fn viewer_prompt(state: Arc<Mutex<Connection>>, ctx: egui::Context, vault_endpoint: Option<String>) -> impl Fn(String, String) -> Choice + Send + Sync {
+    fn viewer_prompt(state: Arc<Mutex<Connection>>, ctx: egui::Context, vault_review: Option<VaultPrompt>) -> impl Fn(String, String) -> Choice + Send + Sync {
         move |subject, fingerprint| {
             let (answer, reply) = mpsc::channel();
-            state.lock().unwrap().trust_prompt = Some(Prompt { subject, fingerprint, answer, vault_endpoint: vault_endpoint.clone() });
+            state.lock().unwrap().trust_prompt = Some(Prompt { subject, fingerprint, answer, vault_review: vault_review.clone() });
             ctx.request_repaint();
             let choice = reply.recv_timeout(Duration::from_secs(90)).unwrap_or(Choice::Cancel);
             state.lock().unwrap().trust_prompt = None;
@@ -218,7 +231,7 @@ impl Verifier {
     }
 
     pub(crate) fn finish(&self) -> io::Result<()> {
-        if self.vault_candidate.is_some() {
+        if self.needs_vault_review() {
             return Err(io::Error::other("A protected certificate review needs a completed TLS proof."));
         }
         let fingerprint = self.permanent.lock().unwrap().take();
@@ -228,17 +241,21 @@ impl Verifier {
         Ok(())
     }
 
-    pub(super) fn needs_vault_review(&self) -> bool { self.vault_candidate.is_some() }
+    pub(super) fn needs_vault_review(&self) -> bool {
+        self.vault_candidate.as_ref().is_some_and(|review| review.pending.lock().unwrap().is_some())
+    }
 
     // Called only for the leaf of the completed, signature-verified TLS handshake.
     pub(super) fn finish_vault_review(&self, verified_peer_der: &[u8]) -> io::Result<()> {
-        let (subject, fingerprint) = self.vault_candidate.as_ref().and_then(|slot| slot.lock().ok()?.take())
-            .ok_or_else(|| io::Error::other("The protected RDP certificate review is not available."))?;
+        let unavailable = || io::Error::other("The protected RDP certificate review is not available.");
+        let review = self.vault_candidate.as_ref().ok_or_else(unavailable)?;
+        let (subject, fingerprint) = review.pending.lock().map_err(|_| unavailable())?.take()
+            .ok_or_else(unavailable)?;
         if fingerprint != format!("{:x}", Sha256::digest(verified_peer_der)) {
             return Err(io::Error::other("The protected RDP certificate changed during verification."));
         }
         self.pins.stage_review(&fingerprint)?;
-        if !matches!((self.ask)(subject, fingerprint.clone()), Choice::Always) {
+        if (self.ask)(subject, fingerprint.clone()) != review.consent {
             self.pins.cancel_review();
             return Err(io::Error::other("The protected RDP certificate was not saved."));
         }
@@ -355,14 +372,15 @@ impl ServerCertVerifier for Verifier {
         if let Some(saved) = self.pins.lookup()
             .map_err(|_| self.reject("Could not read the saved RDP certificate fingerprint."))?
         {
-            return if saved == fingerprint {
-                Ok(ServerCertVerified::assertion())
-            } else {
-                Err(self.reject("The RDP certificate changed. Verify the new fingerprint with the server administrator before changing trust."))
-            };
+            if saved == fingerprint {
+                return Ok(ServerCertVerified::assertion());
+            }
+            if self.vault_candidate.is_none() {
+                return Err(self.reject("The RDP certificate changed. Verify the new fingerprint with the server administrator before changing trust."));
+            }
         }
         if let Some(candidate) = &self.vault_candidate {
-            let mut saved = candidate.lock().unwrap();
+            let mut saved = candidate.pending.lock().unwrap();
             if saved.as_ref().is_some_and(|(_, pin)| pin != &fingerprint) {
                 return Err(self.reject("The protected RDP certificate changed during verification."));
             }
@@ -385,7 +403,7 @@ impl ServerCertVerifier for Verifier {
             cert.tbs_certificate.subject.to_string(),
             fingerprint.clone(),
         ) {
-            Choice::Cancel => return Err(self.reject("The RDP certificate was not trusted.")),
+            Choice::Cancel | Choice::Replace => return Err(self.reject("The RDP certificate was not trusted.")),
             Choice::Always => *self.permanent.lock().unwrap() = Some(fingerprint.clone()),
             Choice::Once => {}
         }

@@ -134,7 +134,7 @@ impl ProtectedStartup {
                 let write = |storage: ProtectedProfileSession, data: &[u8]| {
                     #[cfg(all(feature = "protected-startup-lab", debug_assertions))]
                     if crate::remote_desktop::rdp::launch_fixture::active()
-                        && std::env::var_os("SL_DIRECT_FIXTURE_CASE").is_some_and(|case| case == "save-failed") {
+                        && std::env::var("SL_DIRECT_FIXTURE_CASE").is_ok_and(|case| matches!(case.as_str(), "save-failed" | "replace-save-failed")) {
                         return Err("Disposable encrypted write was refused.".into());
                     }
                     storage.save(data)

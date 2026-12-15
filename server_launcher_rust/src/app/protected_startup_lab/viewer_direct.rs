@@ -34,6 +34,9 @@ enum Case {
     Stale,
     StaleReview,
     SaveFailed,
+    Replace,
+    ReplaceStale,
+    ReplaceSaveFailed,
     WrongHost,
 }
 
@@ -41,11 +44,17 @@ impl Case {
     fn starts_pinned(self) -> bool {
         matches!(
             self,
-            Self::Approve | Self::Mismatch | Self::Stale | Self::WrongHost
-        )
+            Self::Approve | Self::Stale | Self::WrongHost
+        ) || self.changed_certificate()
+    }
+    fn changed_certificate(self) -> bool {
+        matches!(self, Self::Mismatch | Self::Replace | Self::ReplaceStale | Self::ReplaceSaveFailed)
+    }
+    fn updates_pin(self) -> bool {
+        matches!(self, Self::Enroll | Self::Replace)
     }
     fn changes_revision(self) -> bool {
-        matches!(self, Self::Enroll | Self::Stale | Self::StaleReview)
+        self.updates_pin() || matches!(self, Self::Stale | Self::StaleReview | Self::ReplaceStale)
     }
 }
 
@@ -60,6 +69,9 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok("stale") => Case::Stale,
         Ok("stale-review") => Case::StaleReview,
         Ok("save-failed") => Case::SaveFailed,
+        Ok("replace") => Case::Replace,
+        Ok("replace-stale") => Case::ReplaceStale,
+        Ok("replace-save-failed") => Case::ReplaceSaveFailed,
         Ok("wrong-host") => Case::WrongHost,
         _ => return Err(io::Error::other("Unknown disposable direct-RDP case.").into()),
     };
@@ -85,10 +97,8 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|config| config.ssh_hosts.first())
         .cloned()
         .ok_or_else(|| io::Error::other("The direct specimen is missing."))?;
-    let pin = match case {
-        Case::Mismatch => "a".repeat(64),
-        _ => fixture::fingerprint(),
-    };
+    let pin = if case.changed_certificate() { fixture::previous_fingerprint() }
+        else { fixture::fingerprint() };
     if case == Case::LegacyOnly {
         LegacyPinStore::new(&legacy, &host).persist(&pin)?;
     } else if case.starts_pinned() {
@@ -165,9 +175,10 @@ pub(super) fn run() -> Result<(), Box<dyn std::error::Error>> {
         "The synthetic protected generation changed unexpectedly.",
     )?;
     let reopened = admit(&config, FACTOR).map_err(blocked)?;
+    let expected_pin = if case.updates_pin() { Some(fixture::fingerprint()) }
+        else { case.starts_pinned().then_some(pin) };
     require(
-        reopened.lab_saved_rdp_pin(&host).as_deref()
-            == (case.starts_pinned() || case == Case::Enroll).then_some(pin.as_str()),
+        reopened.lab_saved_rdp_pin(&host) == expected_pin,
         "The synthetic encrypted pin changed unexpectedly.",
     )?;
     println!("Protected direct viewer ({case:?}): normal launcher and owned child outcome verified. No TCP or login bytes.");
@@ -200,7 +211,7 @@ impl eframe::App for Frame {
                 .serve_protected_direct(|binding, request, admission| {
                     self.requests += 1;
                     if (self.case == Case::Stale && self.requests == 3)
-                        || (self.case == Case::StaleReview
+                        || (matches!(self.case, Case::StaleReview | Case::ReplaceStale)
                             && matches!(&request, PinRequest::Confirm(_)))
                     {
                         let Some(config) = owner.config().cloned() else {
@@ -223,8 +234,8 @@ impl eframe::App for Frame {
             self.app
                 .open_remote_desktop(ctx, &self.host, DesktopProtocol::Rdp);
         }
-        if self.case == Case::Enroll && count("gate") > 0 && self.saved != 1 {
-            eprintln!("An enrollment login gate was reached before the owner's durable save.");
+        if self.case.updates_pin() && count("gate") > 0 && self.saved != 1 {
+            eprintln!("A trust review login gate was reached before the owner's durable save.");
             self.app.desktop_sessions.close_host(fixture::ID);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -264,12 +275,37 @@ impl eframe::App for Frame {
                     && self.saved == 0
             }
             Case::Mismatch => {
-                count("mismatch") == 1
+                count("declined") == 1
                     && count("gate") == 0
                     && count("dial") == 1
                     && count("peer-closed") == 1
-                    && self.requests == 2
-                    && count("vault-review") == 0
+                    && count("vault-review") == 1
+                    && count("retry") == 1
+                    && self.requests == 4
+                    && self.saved == 0
+            }
+            Case::Replace => {
+                count("done") == 1
+                    && count("gate") == 2
+                    && count("dial") == 2
+                    && count("peer-closed") == 2
+                    && count("reconnect") == 1
+                    && count("vault-review") == 1
+                    && count("focus") == 1
+                    && count("retry") == 1
+                    && self.requests == 7
+                    && self.saved == 1
+            }
+            Case::ReplaceStale | Case::ReplaceSaveFailed => {
+                count("stale") == 1
+                    && count("gate") == 0
+                    && count("dial") == 1
+                    && count("peer-closed") == 1
+                    && count("vault-review") == 1
+                    && count("retry") == 1
+                    && self.requests == 4
+                    && self.saved == 0
+                    && self.drifted == (self.case == Case::ReplaceStale)
             }
             Case::Stale => {
                 count("stale") == 1

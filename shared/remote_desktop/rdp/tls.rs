@@ -61,13 +61,16 @@ pub(in crate::remote_desktop) fn connect<S: Read + Write>(
             .complete_io(&mut tls_stream.sock)
             .map_err(|_| error(verifier.failure()))?;
     }
-    if !verifier.needs_vault_review() { verifier.finish()?; }
     let cert = tls_stream
         .conn
         .peer_certificates()
         .and_then(|chain| chain.first())
         .ok_or_else(|| error("The RDP host did not send a certificate."))?;
-    if verifier.needs_vault_review() { verifier.finish_vault_review(cert.as_ref())?; }
+    if verifier.needs_vault_review() {
+        verifier.finish_vault_review(cert.as_ref())?;
+    } else {
+        verifier.finish()?;
+    }
     let cert = x509_cert::Certificate::from_der(cert.as_ref())
         .map_err(|_| error("The RDP host sent an invalid certificate."))?;
     let binding = cert

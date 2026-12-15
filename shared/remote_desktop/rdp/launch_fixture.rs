@@ -117,6 +117,10 @@ pub(crate) fn release_unused_child_display() {
 pub(crate) fn event(tag: &str) {
     println!("{MARKER}{tag}");
 }
+pub(crate) fn previous_fingerprint() -> String {
+    "a".repeat(64)
+}
+
 pub(crate) fn fingerprint() -> String {
     format!(
         "{:x}",

@@ -113,7 +113,7 @@ fn run(
     let claim = login.claim_attempt()?;
     let config_path = login.legacy_path();
     let pin = login.pin_for_negotiation(host)?;
-    let enrolled: Option<Arc<std::sync::OnceLock<String>>> = (config_path.is_none() && pin.is_none()).then(Arc::default);
+    let review: Option<Arc<ConnectReview>> = config_path.is_none().then(Arc::default);
     let password = login.legacy_password(host)?;
     let hostname = host.host.trim().trim_matches(['[', ']']);
     let server_name = rustls::pki_types::ServerName::try_from(hostname.to_owned())
@@ -261,24 +261,37 @@ fn run(
     drop(password);
     let secure = tls::negotiate(
         framed, &mut connector, server_name,
-        |provider| Ok(Arc::new(match (config_path, pin.as_ref()) {
-            (Some(path), None) => Verifier::new(LegacyPinStore::new(path, host), provider, state.clone(), ctx.clone()),
+        |provider| Ok(Arc::new(match config_path {
+            Some(path) => Verifier::new(LegacyPinStore::new(path, host), provider, state.clone(), ctx.clone()),
             #[cfg(target_os = "linux")]
-            (None, Some(pin)) => Verifier::with_policy(ExactPin(pin.clone()), None, provider, |_, _| super::trust::Choice::Cancel),
-            #[cfg(target_os = "linux")]
-            (None, None) => {
+            None => {
                 let ConnectionLogin::Protected { authority, .. } = &login else { return Err(error("Missing protected RDP owner.")); };
                 let host_label = if hostname.contains(':') { format!("[{hostname}]") } else { hostname.to_owned() };
-                let endpoint = format!("{host_label}:{}", profile.port);
-                let saved = enrolled.as_ref().ok_or_else(|| error("Missing protected RDP enrollment state."))?;
-                Verifier::with_vault_review(VaultPins { authority: Arc::clone(authority), approved: saved.clone(), ticket: Mutex::new(None) }, provider, state.clone(), ctx.clone(), endpoint)
+                let prompt = super::trust::VaultPrompt {
+                    endpoint: format!("{host_label}:{}", profile.port),
+                    current_fingerprint: pin.clone(),
+                };
+                let result = review.as_ref().ok_or_else(|| error("Missing protected RDP review state."))?;
+                Verifier::with_vault_review(VaultPins {
+                    authority: Arc::clone(authority), previous: pin.clone(),
+                    result: result.clone(), ticket: Mutex::new(None),
+                }, provider, state.clone(), ctx.clone(), prompt)
             }
-            _ => return Err(error("RDP certificate trust is not available for this connection.")),
+            #[cfg(not(target_os = "linux"))]
+            None => return Err(error("RDP certificate trust is not available for this connection.")),
         })),
-        |config| login.release_after_tls(config, host, profile,
-            pin.as_deref().or_else(|| enrolled.as_ref()?.get().map(String::as_str))),
+        |config| {
+            // A freshly saved digest takes precedence over the remembered
+            // digest, which was intentionally changed by this exact review.
+            let authorized = review.as_ref().and_then(|result| result.approved.get())
+                .map(String::as_str).or(pin.as_deref());
+            login.release_after_tls(config, host, profile, authorized)
+        },
     );
-    if secure.is_err() && enrolled.as_ref().is_some_and(|result| result.get().is_none()) {
+    if secure.is_err() && review.as_ref().is_some_and(|result| {
+        result.approved.get().is_none()
+            && (pin.is_none() || result.requested.load(Ordering::Acquire))
+    }) {
         // A cancelled or failed review is terminal for this attempt. Automatic
         // reconnect must not keep reopening a trust request the user did not accept.
         state.lock().unwrap().stop();
@@ -936,21 +949,34 @@ impl<'a> ConnectionLogin<'a> {
     }
 }
 
+#[derive(Default)]
+struct ConnectReview {
+    requested: AtomicBool,
+    approved: std::sync::OnceLock<String>,
+}
+
 #[cfg(target_os = "linux")]
 struct VaultPins {
     authority: Arc<super::session::protected_direct::Client>,
-    approved: Arc<std::sync::OnceLock<String>>,
+    previous: Option<String>,
+    result: Arc<ConnectReview>,
     ticket: Mutex<Option<(super::session::protected_direct::Approval, String)>>,
 }
 
 #[cfg(target_os = "linux")]
 impl super::trust::PinStore for VaultPins {
-    fn lookup(&self) -> io::Result<Option<String>> { Ok(None) }
+    fn lookup(&self) -> io::Result<Option<String>> { Ok(self.previous.clone()) }
 
     fn stage_review(&self, fingerprint: &str) -> io::Result<()> {
+        self.result.requested.store(true, Ordering::Release);
         let mut ticket = self.ticket.lock().unwrap();
         if ticket.is_some() { return Err(error("The protected certificate review is already pending.")); }
-        *ticket = Some((self.authority.stage(fingerprint)?, fingerprint.to_owned()));
+        let token = if let Some(previous) = &self.previous {
+            self.authority.stage_replacement(previous, fingerprint)?
+        } else {
+            self.authority.stage(fingerprint)?
+        };
+        *ticket = Some((token, fingerprint.to_owned()));
         Ok(())
     }
 
@@ -967,14 +993,14 @@ impl super::trust::PinStore for VaultPins {
             return Err(error("The protected certificate no longer matches its review."));
         }
         self.authority.answer(ticket, true)?;
-        self.approved.set(staged).map_err(|_| error("The protected RDP certificate approval was reused."))
+        self.result.approved.set(staged).map_err(|_| error("The protected RDP certificate approval was reused."))
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 struct ExactPin(String);
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 impl super::trust::PinStore for ExactPin {
     fn lookup(&self) -> io::Result<Option<String>> { Ok(Some(self.0.clone())) }
     fn persist(&self, _: &str) -> io::Result<()> { Err(error("The protected pin must be enrolled by the launcher.")) }

@@ -3,7 +3,7 @@
 
 use crate::app::storage_backup::{
     cold_startup::{ProtectedStartup, RestoreWriteFailure},
-    protected_restore::{ProtectedRestoreReview, RestoreOperation},
+    protected_restore::{ProtectedRestoreReview, RestoreFormat, RestoreOperation},
 };
 use launcher_core::vault::profile::{AutomaticSnapshot, ProtectedRestoreSource};
 use std::fs::File;
@@ -31,7 +31,7 @@ enum Step {
 
 enum SelectedBackup {
     Picker(Option<Vec<AutomaticSnapshot>>),
-    Portable(File),
+    File(File, RestoreFormat),
     Automatic(AutomaticSnapshot),
 }
 
@@ -51,7 +51,15 @@ impl ColdRestorePanel {
     }
 
     pub(crate) fn new(destination: Box<ProtectedStartup>, selected: File) -> Self {
-        Self::with_selection(destination, SelectedBackup::Portable(selected))
+        Self::from_file(destination, selected, RestoreFormat::Portable)
+    }
+
+    pub(crate) fn from_file(
+        destination: Box<ProtectedStartup>,
+        selected: File,
+        format: RestoreFormat,
+    ) -> Self {
+        Self::with_selection(destination, SelectedBackup::File(selected, format))
     }
 
     pub(crate) fn new_automatic(
@@ -110,7 +118,10 @@ impl ColdRestorePanel {
                 );
                 let source_ready = match &self.selected {
                     SelectedBackup::Picker(_) => return,
-                    SelectedBackup::Portable(_) => {
+                    SelectedBackup::File(_, format) => {
+                        if *format == RestoreFormat::MigrationArchive {
+                            ui.label("Encrypted migration archive. Enter the password used when protection was enabled.");
+                        }
                         self.factor
                             .show(ui, "cold_restore_factor", "Backup passphrase");
                         !self.factor.secret().is_empty()
@@ -146,6 +157,9 @@ impl ColdRestorePanel {
             }
             Step::Review(review) => {
                 let preview = review.preview();
+                if preview.format == RestoreFormat::MigrationArchive {
+                    ui.label("Source: original settings from before vault protection.");
+                }
                 let (label, help) = match preview.operation {
                     RestoreOperation::MergeServers => {
                         let incoming = &preview.incoming;
@@ -238,22 +252,32 @@ impl ColdRestorePanel {
         else {
             return;
         };
-        ui.label("Choose a private .slbackup or .slvault file, or a verified automatic copy. Backups containing saved login credentials are not supported.");
-        if ui.button("Open encrypted file").clicked() {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    "Encrypted Server Launcher backups",
-                    &["slbackup", "slvault"],
-                )
-                .pick_file()
-            {
-                match ProtectedRestoreSource::open_selected(&path) {
-                    Ok(file) => {
-                        self.selected = SelectedBackup::Portable(file);
-                        self.notice = None;
-                        return;
+        ui.label("Choose a private file (mode 0600) or a verified automatic copy. Backups containing saved login credentials are not supported.");
+        for (label, extensions, format) in [
+            (
+                "Open encrypted file",
+                &["slbackup", "slvault"][..],
+                RestoreFormat::Portable,
+            ),
+            (
+                "Open migration archive",
+                &["slarchive"][..],
+                RestoreFormat::MigrationArchive,
+            ),
+        ] {
+            if ui.button(label).clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter(label, extensions)
+                    .pick_file()
+                {
+                    match ProtectedRestoreSource::open_selected(&path) {
+                        Ok(file) => {
+                            self.selected = SelectedBackup::File(file, format);
+                            self.notice = None;
+                            return;
+                        }
+                        Err(error) => self.notice = Some(error),
                     }
-                    Err(error) => self.notice = Some(error),
                 }
             }
         }
@@ -309,7 +333,7 @@ impl ColdRestorePanel {
         if let Step::Choose(destination) = self.take_step() {
             let result = match &self.selected {
                 SelectedBackup::Picker(_) => return,
-                SelectedBackup::Portable(selected) => {
+                SelectedBackup::File(selected, format) => {
                     let Ok(selected) = selected.try_clone() else {
                         self.finish(RestoreOutcome::Refused(
                             "Cannot read the selected backup.".into(),
@@ -321,6 +345,7 @@ impl ColdRestorePanel {
                         selected,
                         self.factor.secret(),
                         operation,
+                        *format,
                     )
                 }
                 SelectedBackup::Automatic(selected) => {

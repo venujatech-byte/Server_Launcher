@@ -332,3 +332,41 @@ fn merge_full_backup_preserves_existing_records_settings_and_opaque_fields() {
     assert_eq!(load(&input, SOURCE_PHRASE), bytes);
     assert_eq!(fs::read(f.legacy()).unwrap(), current);
 }
+
+#[test]
+fn migration_archive_requires_explicit_decoder_and_independent_password() {
+    use crate::app::storage_backup::protected_restore::{ProtectedRestoreReview, RestoreFormat};
+    let (f, portable, before) = fixture();
+    let archive = backup(&f, "before-protection.slarchive", INCOMING);
+    let exact = fs::read(&archive).unwrap();
+    for (path, password, format) in [
+        (&archive, SOURCE_PHRASE, RestoreFormat::Portable),
+        (&portable, SOURCE_PHRASE, RestoreFormat::MigrationArchive),
+        (&archive, PHRASE, RestoreFormat::MigrationArchive),
+    ] {
+        assert!(ProtectedRestoreReview::stage_recoverable(
+            active_for_save(&f, PHRASE), File::open(path).unwrap(), password,
+            RestoreOperation::Replace, format,
+        ).is_err());
+        pristine(&f, &before);
+        assert_eq!(rollback_count(&f), 0);
+    }
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::from_file(
+        active_for_save(&f, PHRASE), File::open(&archive).unwrap(), RestoreFormat::MigrationArchive,
+    );
+    click(&ctx, &mut panel, "Replace all settings");
+    masked(&type_factor(&ctx, &mut panel, SOURCE_PHRASE), SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    let review = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&review, "Source: original settings from before vault protection.").is_some());
+    pristine(&f, &before);
+    click(&ctx, &mut panel, "Confirm replacement");
+    let Some(RestoreOutcome::Restored { rollback_name, .. }) = panel.outcome() else {
+        panic!("archive restore not confirmed");
+    };
+    assert_eq!(fs::read(f.stage().join(rollback_name)).unwrap(), before);
+    assert_eq!(load(&f.active(), PHRASE), prepare_credential_free_settings(INCOMING).unwrap());
+    assert_eq!(fs::read(archive).unwrap(), exact);
+    assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
+}

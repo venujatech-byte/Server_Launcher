@@ -18,9 +18,18 @@ pub(crate) enum RestoreOperation {
     Replace,
 }
 
+// Chosen before authentication. A failed unlock or invalid payload
+// never retries with a different decoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestoreFormat {
+    Portable,
+    MigrationArchive,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RestorePreview {
     pub operation: RestoreOperation,
+    pub format: RestoreFormat,
     pub current: BackupPreview,
     pub incoming: BackupPreview,
     pub result: BackupPreview,
@@ -40,8 +49,14 @@ impl ProtectedRestoreReview {
         source_passphrase: &str,
         operation: RestoreOperation,
     ) -> Result<Self, String> {
-        Self::stage_recoverable(destination, selected, source_passphrase, operation)
-            .map_err(|(_, error)| error)
+        Self::stage_recoverable(
+            destination,
+            selected,
+            source_passphrase,
+            operation,
+            RestoreFormat::Portable,
+        )
+        .map_err(|(_, error)| error)
     }
 
     pub(crate) fn stage_recoverable(
@@ -49,8 +64,9 @@ impl ProtectedRestoreReview {
         selected: File,
         source_passphrase: &str,
         operation: RestoreOperation,
+        format: RestoreFormat,
     ) -> Result<Self, (Box<ProtectedStartup>, String)> {
-        Self::stage_source(destination, operation, |_| {
+        Self::stage_source(destination, operation, format, |_| {
             ProtectedRestoreSource::authenticate(selected, source_passphrase)
         })
     }
@@ -60,19 +76,23 @@ impl ProtectedRestoreReview {
         selected: &AutomaticSnapshot,
         operation: RestoreOperation,
     ) -> Result<Self, (Box<ProtectedStartup>, String)> {
-        Self::stage_source(destination, operation, |destination| {
-            destination.authenticate_automatic_snapshot(selected)
-        })
+        Self::stage_source(
+            destination,
+            operation,
+            RestoreFormat::Portable,
+            |destination| destination.authenticate_automatic_snapshot(selected),
+        )
     }
 
     fn stage_source(
         destination: Box<ProtectedStartup>,
         operation: RestoreOperation,
+        format: RestoreFormat,
         open: impl FnOnce(&ProtectedStartup) -> Result<ProtectedRestoreSource, String>,
     ) -> Result<Self, (Box<ProtectedStartup>, String)> {
         let (source, preview, candidate) = match (|| {
             let source = open(&destination)?;
-            let (preview, _, candidate) = plan(&destination, &source, operation)?;
+            let (preview, _, candidate) = plan(&destination, &source, operation, format)?;
             Ok::<_, String>((source, preview, candidate))
         })() {
             Ok(review) => review,
@@ -104,9 +124,13 @@ impl ProtectedRestoreReview {
                 "Restore no longer matches its review.".into(),
             ));
         }
-        let (preview, candidate, bytes) =
-            plan(&self.destination, &self.source, explicitly_confirmed)
-                .map_err(RestoreWriteFailure::Refused)?;
+        let (preview, candidate, bytes) = plan(
+            &self.destination,
+            &self.source,
+            explicitly_confirmed,
+            self.preview.format,
+        )
+        .map_err(RestoreWriteFailure::Refused)?;
         if preview != self.preview || bytes != self.candidate {
             return Err(RestoreWriteFailure::Refused(
                 "Restore no longer matches its review.".into(),
@@ -126,21 +150,29 @@ fn plan(
     destination: &ProtectedStartup,
     source: &ProtectedRestoreSource,
     operation: RestoreOperation,
+    format: RestoreFormat,
 ) -> Result<(RestorePreview, ConfigFile, Zeroizing<Vec<u8>>), String> {
     let current = destination
         .config()
         .ok_or("Reopen the protected vault before restoring.")?;
-    // Manual exports use ordinary serde order. Normalize object order only
-    // after rejecting duplicates and data the typed decoder would lose.
     let data = source.recheck()?;
-    let admission::StrictJson(raw) =
-        serde_json::from_slice(data).map_err(|_| admission::INVALID)?;
-    let backup = PortableBackup::from_bytes(data)?;
-    let typed = serde_json::to_value(&backup).map_err(|_| admission::INVALID)?;
-    if !admission::preserves_source(&raw, &typed) {
-        return Err(admission::LOSSY.into());
-    }
-    let incoming = admitted_config(&admission::encode(&backup)?)?;
+    let incoming = match format {
+        // The independent migration archive contains the original settings,
+        // not a portable backup wrapper. Require the same admission as activation.
+        RestoreFormat::MigrationArchive => admission::admit_for_runtime(data)?.config,
+        RestoreFormat::Portable => {
+            // Manual exports use ordinary serde order. Normalize object order
+            // after rejecting duplicates and data the typed decoder would lose.
+            let admission::StrictJson(raw) =
+                serde_json::from_slice(data).map_err(|_| admission::INVALID)?;
+            let backup = PortableBackup::from_bytes(data)?;
+            let typed = serde_json::to_value(&backup).map_err(|_| admission::INVALID)?;
+            if !admission::preserves_source(&raw, &typed) {
+                return Err(admission::LOSSY.into());
+            }
+            admitted_config(&admission::encode(&backup)?)?
+        }
+    };
     let counts = BackupPreview::new(&incoming, true);
     let candidate = match operation {
         RestoreOperation::Replace => incoming,
@@ -152,6 +184,7 @@ fn plan(
     };
     let preview = RestorePreview {
         operation,
+        format,
         current: BackupPreview::new(current, true),
         incoming: counts,
         result: BackupPreview::new(&candidate, true),

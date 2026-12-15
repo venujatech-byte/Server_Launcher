@@ -60,11 +60,13 @@ impl Fixture {
         let source = self.path("servers.json");
         assert_eq!(fs::read(&source).unwrap(), LEGACY);
         assert!(!self.path(".launcher-vault").exists());
-        assert!(LegacyAccess::reserve(&source).unwrap().is_some());
-        assert!(matches!(
-            self.root().cold_profile().unwrap(),
-            ColdProfile::Inactive(_)
-        ));
+        if fs::symlink_metadata(self.path(".launcher-vault.preparing")).is_ok() {
+            assert!(LegacyAccess::reserve(&source).is_err());
+            assert!(self.root().cold_profile().is_err());
+        } else {
+            assert!(LegacyAccess::reserve(&source).unwrap().is_some());
+            assert!(matches!(self.root().cold_profile().unwrap(), ColdProfile::Inactive(_)));
+        }
     }
 }
 
@@ -273,3 +275,28 @@ fn late_destination_collision_never_clobbers_an_existing_directory() {
 
 #[path = "profile_factor_tests.rs"]
 mod factors;
+
+#[test]
+fn live_preflight_matches_only_the_same_source_after_exclusive_cold_review() {
+    let f = Fixture::new();
+    let original = f.path("servers.json");
+    let legacy = LegacyAccess::reserve(&original).unwrap().unwrap();
+    let stamp = f.root().inspect_migration(|source| {
+        assert_eq!(source, LEGACY);
+        Ok(())
+    }).unwrap();
+    assert!(f.prepare().is_err());
+    drop(legacy);
+    let cancelled = f.prepare().unwrap();
+    assert!(cancelled.matches_source(&stamp));
+    drop(cancelled);
+    f.assert_unmodified();
+
+    fs::rename(&original, f.path("replaced")).unwrap();
+    let mut fresh = fs::OpenOptions::new()
+        .create_new(true).write(true).mode(0o600).open(&original).unwrap();
+    fresh.write_all(LEGACY).unwrap();
+    drop(fresh);
+    assert!(!f.prepare().unwrap().matches_source(&stamp));
+    f.assert_unmodified();
+}

@@ -1,5 +1,5 @@
 use super::{
-    open_at, owned_directory, same_inode, unsafe_layout, vault_entry_absent, ProfileLease,
+    migration_entry_absent, open_at, owned_directory, same_inode, unsafe_layout, vault_entry_absent, ProfileLease,
 };
 use std::{fs::File, io};
 
@@ -62,13 +62,16 @@ impl ColdProfile {
             Err(error) => return Err(error),
         };
 
+        if !migration_entry_absent(&profile)? {
+            return Err(unsafe_layout());
+        }
         if vault_entry_absent(&profile)? {
             profile.try_lock_shared().map_err(io::Error::from)?;
             same_inode(
                 &owned_directory(&profile)?,
                 &owned_directory(&profile_at(&root)?)?,
             )?;
-            if !vault_entry_absent(&profile)? {
+            if !migration_entry_absent(&profile)? || !vault_entry_absent(&profile)? {
                 return Err(unsafe_layout());
             }
             same_inode(&trusted, &owned_directory(&root)?)?;

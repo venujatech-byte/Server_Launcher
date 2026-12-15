@@ -60,6 +60,9 @@ impl<'lease> PinnedLegacySource<'lease> {
         password: &str,
         admit: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>>,
     ) -> Result<StagedActivation<'source, 'lease>> {
+        if !matches!(self.lease.intent, super::super::ProfileTransitionIntent::ReserveActivation) {
+            return Err(INVALID.into());
+        }
         self.recheck(config_home).map_err(storage_error)?;
         self.lease
             .require_inactive_layout()

@@ -253,14 +253,75 @@ pub(super) fn prepare_credential_free_settings(
 pub(super) fn review_protection(
     root: launcher_core::vault::profile::ConfigRoot,
 ) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview), String> {
-    root.review_migration(|source| {
-        let payload = prepare_credential_free_settings(source)?;
-        let config = cold_startup::admitted_config(&payload)?;
-        if config.declares_unknown_format() {
-            return Err("This version cannot protect the selected settings format.".into());
+    root.review_migration(|source| reviewed_config(source, |_| Ok(())))
+}
+
+#[cfg(target_os = "linux")]
+fn reviewed_config(
+    source: &[u8],
+    eligibility: impl FnOnce(&ConfigFile) -> Result<(), String>,
+) -> Result<(zeroize::Zeroizing<Vec<u8>>, BackupPreview), String> {
+    let payload = prepare_credential_free_settings(source)?;
+    let config = cold_startup::admitted_config(&payload)?;
+    if config.declares_unknown_format() {
+        return Err("This version cannot protect the selected settings format.".into());
+    }
+    eligibility(&config)?;
+    Ok((payload, BackupPreview::new(&config, false)))
+}
+
+// Start conservatively with local profiles only. This is a feature gate,
+// not a statement that serializable remote or autostart data is invalid.
+#[cfg(target_os = "linux")]
+fn first_use_supported(config: &ConfigFile) -> Result<(), String> {
+    if !config.ssh_hosts.is_empty()
+        || !config.adb_devices.is_empty()
+        || !config.docker_sudo_hosts.is_empty()
+        || config.package_downloads.keys().any(|key| key != "local")
+        || config.scripts.iter().any(|script| script.host_id.is_some())
+        || config.saved_commands.iter().any(|command| command.host_id.is_some())
+    {
+        return Err("First-time protection currently supports local profiles only, without SSH, remote desktop or device dependencies.".into());
+    }
+    if config.app_autostart
+        || config.servers.iter().any(|server| server.autostart)
+        || config.scripts.iter().any(|script| script.autostart)
+    {
+        return Err("First-time protection does not yet support profiles using automatic startup.".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)] // The Linux edition supplies the only first-use UI.
+pub(super) fn inspect_first_protection(
+    root: &launcher_core::vault::profile::ConfigRoot,
+    snapshot: &ConfigFile,
+) -> Result<[u8; 32], String> {
+    let current = zeroize::Zeroizing::new(serde_json::to_vec(snapshot)
+        .map_err(|_| "Could not verify the current settings.")?);
+    let (current, _) = reviewed_config(&current, first_use_supported)?;
+    root.inspect_migration(|source| {
+        let (saved, _) = reviewed_config(source, first_use_supported)?;
+        if current == saved {
+            Ok(())
+        } else {
+            Err("Save or discard your current changes before restarting for protection.".into())
         }
-        Ok((payload, BackupPreview::new(&config, false)))
     })
+}
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)] // The Linux edition supplies the only first-use UI.
+pub(super) fn review_first_protection(
+    root: launcher_core::vault::profile::ConfigRoot,
+    expected: &[u8; 32],
+) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview), String> {
+    let (review, preview) = root.review_migration(|source| reviewed_config(source, first_use_supported))?;
+    if !review.matches_source(expected) {
+        return Err("The saved settings changed during restart. Nothing was protected. Open Server Launcher and review again.".into());
+    }
+    Ok((review, preview))
 }
 
 #[cfg(test)]
@@ -282,6 +343,10 @@ mod bound_credential_fixtures;
 #[cfg(test)]
 #[path = "package_admission_fixtures.rs"]
 mod package_admission_fixtures;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "first_protection_fixtures.rs"]
+mod first_protection_fixtures;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "cold_activation_fixtures.rs"]

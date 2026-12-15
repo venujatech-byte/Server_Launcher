@@ -4,6 +4,7 @@
 use super::*;
 use crate::vault::profile::{ConfigRoot, ProfileTransitionIntent, ProfileTransitionLease};
 use sha2::{Digest, Sha256};
+use std::os::unix::fs::MetadataExt;
 
 const PENDING: &CStr = c".launcher-vault.preparing";
 const ORIGINAL: &CStr = c"before-protection.slarchive";
@@ -33,9 +34,56 @@ pub struct ReviewedMigration {
     generation: Metadata,
     source_digest: [u8; 32],
     candidate: Zeroizing<Vec<u8>>,
+    source_stamp: [u8; 32],
+}
+
+fn stamp(home: &File, pinned: &super::PinnedLegacySource<'_>) -> io::Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    hash.update(b"Server Launcher setup source v1");
+    for m in [
+        home.metadata()?,
+        pinned.lease.profile.metadata()?,
+        pinned.generation.clone(),
+    ] {
+        hash.update(m.dev().to_le_bytes());
+        hash.update(m.ino().to_le_bytes());
+    }
+    let m = &pinned.generation;
+    hash.update(m.len().to_le_bytes());
+    hash.update(m.mtime().to_le_bytes());
+    hash.update(m.mtime_nsec().to_le_bytes());
+    hash.update(m.ctime().to_le_bytes());
+    hash.update(m.ctime_nsec().to_le_bytes());
+    hash.update(pinned.bytes());
+    Ok(hash.finalize().into())
 }
 
 impl ConfigRoot {
+    /// Check the exact canonical source before closing the legacy application.
+    /// A stamp binds the inspected generation but confers no migration rights.
+    /// The cold caller must re-run the inspection under an exclusive review.
+    pub fn inspect_migration(&self, inspect: impl FnOnce(&[u8]) -> Result<()>) -> Result<[u8; 32]> {
+        let home = open_at(
+            &self.current().map_err(|_| CHANGED)?,
+            c".",
+            libc::O_RDONLY | libc::O_DIRECTORY,
+        )
+        .map_err(|_| CHANGED)?;
+        home.try_lock_shared().map_err(|_| CHANGED)?;
+        self.recheck().map_err(|_| CHANGED)?;
+        let profile = ProfileTransitionLease::try_acquire(&home, ProfileTransitionIntent::SharedLegacy)
+            .map_err(|_| "Protection requires an existing private profile (0700) and canonical settings file (0600).")?;
+        require_free_staging_entry(&profile.profile)?;
+        let pinned = profile.pin_legacy_for_review(&home).map_err(|_| CHANGED)?;
+        inspect(pinned.bytes())?;
+        pinned
+            .recheck(&home)
+            .and_then(|_| self.recheck())
+            .map_err(|_| CHANGED)?;
+        require_free_staging_entry(&profile.profile)?;
+        stamp(&home, &pinned).map_err(|_| CHANGED)
+    }
+
     /// Capture the exact private canonical source. The caller must produce
     /// an approved lossless typed payload and a non-secret UI preview.
     /// Rejection (including an unsupported credential) makes no disk change.
@@ -61,6 +109,7 @@ impl ConfigRoot {
             .and_then(|_| self.recheck())
             .map_err(|_| CHANGED)?;
         require_free_staging_entry(&profile.profile)?;
+        let source_stamp = stamp(&home, &pinned).map_err(|_| CHANGED)?;
         drop(pinned);
         Ok((
             ReviewedMigration {
@@ -70,6 +119,7 @@ impl ConfigRoot {
                 generation,
                 source_digest,
                 candidate,
+                source_stamp,
             },
             preview,
         ))
@@ -77,6 +127,11 @@ impl ConfigRoot {
 }
 
 impl ReviewedMigration {
+    /// Match this exclusive review with the generation checked before closing.
+    pub fn matches_source(&self, expected: &[u8; 32]) -> bool {
+        self.source_stamp == *expected
+    }
+
     /// Call only after explicit review and password confirmation. The backup
     /// has an independent data key and preserves the exact source bytes.
     /// The protected name appears only after both files authenticate. A
@@ -95,6 +150,7 @@ impl ReviewedMigration {
             generation,
             source_digest,
             candidate,
+            source_stamp: _,
         } = self;
         owner.recheck().map_err(|_| CHANGED)?;
         profile.recheck(&home).map_err(|_| CHANGED)?;

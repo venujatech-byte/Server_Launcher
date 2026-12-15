@@ -29,6 +29,12 @@ impl ProfileTransitionLease {
         if !matches!(self.intent, ProfileTransitionIntent::ReserveActivation) {
             return Err(unsafe_layout());
         }
+        self.pin_legacy_for_review(config_home)
+    }
+
+    // Read-only pin for a before-restart check. This cannot stage a vault:
+    // stage_at independently requires the exclusive activation intent.
+    fn pin_legacy_for_review(&self, config_home: &File) -> io::Result<PinnedLegacySource<'_>> {
         self.recheck(config_home)?;
         self.require_inactive_layout()?;
         let entry = open_at(&self.profile, c"servers.json", libc::O_PATH)?;

@@ -223,6 +223,16 @@ fn create_private_at(directory: &File, name: &CStr) -> io::Result<File> {
     Ok(file)
 }
 
+// Restricted to normal admissions: the migration already owns and reviews
+// its exclusively reserved stage. A crash must not silently reopen plaintext.
+fn migration_entry_absent(profile: &File) -> io::Result<bool> {
+    match open_at(profile, c".launcher-vault.preparing", libc::O_PATH) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+        Ok(_) => Ok(false),
+    }
+}
+
 fn vault_entry_absent(profile: &File) -> io::Result<bool> {
     match open_at(profile, c".launcher-vault", libc::O_PATH) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),

@@ -1,6 +1,6 @@
 //! Reader/writer fence for historical Linux settings locations. This is not
 //! authority to use an encrypted profile: only ConfigRoot can establish that.
-use super::{unsafe_layout, vault_entry_absent};
+use super::{migration_entry_absent, unsafe_layout, vault_entry_absent};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -78,7 +78,7 @@ fn reserve_parent(path: &Path) -> io::Result<Option<File>> {
         Err(error) => return Err(error),
     };
     directory.try_lock_shared().map_err(io::Error::from)?;
-    if !vault_entry_absent(&directory)? {
+    if !migration_entry_absent(&directory)? || !vault_entry_absent(&directory)? {
         return Err(unsafe_layout());
     }
     Ok(Some(directory))

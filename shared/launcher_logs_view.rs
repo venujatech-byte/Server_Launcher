@@ -386,61 +386,57 @@ fn run_id(entry: &Entry) -> Option<u64> {
 fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, String> {
     let search = Search::new(filters)?;
     let (since, until) = filters.bounds().map_err(str::to_owned)?;
-    let mut results = Results {
-        total: all.len(),
-        ..Default::default()
-    };
-    let mut matching_output = BTreeSet::new();
-    // The logger snapshot already resolves command updates by entry ID.
-    let mut statuses = HashMap::new();
-    let has_query = !matches!(search, Search::Empty);
     let start = all.partition_point(|entry| since.is_some_and(|since| entry.ts < since));
     let end = all.partition_point(|entry| until.is_none_or(|until| entry.ts <= until));
-    for entry in all {
-        if let Some(id) = run_id(entry) {
-            match entry.kind {
-                Kind::Output => {
-                    results.output.entry(id).or_default().push(entry.clone());
-                    if has_query
-                        && since.is_none_or(|since| entry.ts >= since)
-                        && until.is_none_or(|until| entry.ts <= until)
-                        && search.matches(&entry.message)
-                    {
-                        matching_output.insert(id);
-                    }
+    let scope = &all[start..end];
+    let mut results = Results {
+        total: scope.len(),
+        ..Default::default()
+    };
+    // A run may start before the selected interval. Only status exclusions
+    // require looking up such a parent for the output inside that interval.
+    let mut statuses = HashMap::new();
+    if !filters.statuses.is_empty() {
+        for run in all[..end].iter().filter_map(|e| e.command.as_ref()) {
+            statuses.insert(run.run_id, run.status);
+        }
+    }
+    let mut matching_output = BTreeSet::new();
+    if !matches!(search, Search::Empty) {
+        for entry in scope {
+            if entry.kind == Kind::Output && search.matches(&entry.message) {
+                if let Some(id) = run_id(entry) {
+                    matching_output.insert(id);
                 }
-                Kind::Command => {
-                    if let Some(run) = &entry.command {
-                        statuses.insert(
-                            id,
-                            match run.status {
-                                Status::Killed => Status::Failed,
-                                status => status,
-                            },
-                        );
-                    }
-                }
-                Kind::Log => {}
             }
         }
     }
-    for entry in &all[start..end] {
+    for entry in scope {
         let id = run_id(entry);
         if !(search.matches(&entry.message)
             || entry.kind == Kind::Command && id.is_some_and(|id| matching_output.contains(&id)))
         {
             continue;
         }
-        let status = id.and_then(|id| statuses.get(&id)).copied();
+        let status = entry
+            .command
+            .as_ref()
+            .map(|run| run.status)
+            .or_else(|| id.and_then(|id| statuses.get(&id).copied()))
+            .map(|status| {
+                if status == Status::Killed {
+                    Status::Failed
+                } else {
+                    status
+                }
+            });
         let chip_matches = filters.chip.includes(entry);
         let source_matches = !filters.sources.contains(&entry.source);
-        let server_matches = filters.servers.is_empty()
-            || entry
-                .server
-                .as_ref()
-                .is_some_and(|server| !filters.servers.contains(server));
-        let status_matches = filters.statuses.is_empty()
-            || status.is_some_and(|status| !filters.statuses.contains(&status));
+        let server_matches = entry
+            .server
+            .as_ref()
+            .is_none_or(|s| !filters.servers.contains(s));
+        let status_matches = status.is_none_or(|s| !filters.statuses.contains(&s));
         if chip_matches && server_matches && status_matches {
             *results.sources.entry(entry.source).or_default() += 1;
         }
@@ -474,10 +470,23 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
             Level::Debug => 6,
         }] += 1;
         if chip_matches {
+            if let Some(run) = &entry.command {
+                results.output.entry(run.run_id).or_default();
+            }
             results.entries.push(entry.clone());
         }
     }
-    // Snapshots are chronological, including the output grouped above.
+    // Keep command context in chronological order for expansion and copy.
+    // Never clone unrelated history or lines outside the selected interval.
+    if !results.output.is_empty() {
+        for entry in scope {
+            if entry.kind == Kind::Output {
+                if let Some(lines) = run_id(entry).and_then(|id| results.output.get_mut(&id)) {
+                    lines.push(entry.clone());
+                }
+            }
+        }
+    }
     if filters.group == Group::None && filters.sort == Sort::Time {
         if !filters.oldest {
             results.entries.reverse();
@@ -2543,6 +2552,79 @@ mod tests {
         };
         let positions = size_rows(&rows, &results, &layout);
         assert!(positions[2] - positions[1] > ROW_HEIGHT);
+    }
+
+    #[test]
+    fn exclusions_do_not_hide_unrelated_or_unassigned_events() {
+        let mut unassigned = (*entry(2, "", Level::Info, "launcher event")).clone();
+        unassigned.server = None;
+        let all = [
+            entry(1, "API", Level::Info, "server event"),
+            Arc::new(unassigned),
+        ];
+        let mut filters = Filters {
+            range: Range::Recent,
+            servers: BTreeSet::from(["API".into()]),
+            ..Default::default()
+        };
+        for statuses in [BTreeSet::new(), BTreeSet::from([Status::Failed])] {
+            filters.statuses = statuses;
+            let results = filter_entries(&all, &filters).unwrap();
+            assert_eq!(results.entries.len(), 1);
+            assert_eq!(results.entries[0].id, 2);
+            assert_eq!(results.sources[&Source::Launcher], 1);
+        }
+    }
+
+    #[test]
+    fn output_search_and_copy_respect_the_window_and_cross_boundary_status() {
+        let now = Utc::now();
+        let mut command = (*entry(1, "API", Level::Info, "build")).clone();
+        command.kind = Kind::Command;
+        command.ts = now - ChronoDuration::hours(2);
+        command.command = Some(launcher_logs::CommandRun {
+            run_id: 1,
+            cmd: "build".into(),
+            args: Vec::new(),
+            cwd: String::new(),
+            pid: None,
+            started_at: command.ts,
+            ended_at: Some(now),
+            duration_ms: None,
+            exit_code: None,
+            status: Status::Killed,
+        });
+        let line = |id, ts, text| {
+            let mut e = (*entry(id, "API", Level::Info, text)).clone();
+            e.ts = ts;
+            e.run_id = Some(1);
+            e.kind = Kind::Output;
+            Arc::new(e)
+        };
+        let all = [
+            Arc::new(command),
+            line(2, now - ChronoDuration::minutes(5), "first"),
+            line(3, now, "last"),
+        ];
+        let mut filters = Filters {
+            range: Range::Custom,
+            until: (now - ChronoDuration::minutes(1)).to_rfc3339(),
+            query: "first".into(),
+            ..Default::default()
+        };
+        let results = filter_entries(&all, &filters).unwrap();
+        assert_eq!(results.output[&1].len(), 1);
+        assert_eq!(results.output[&1][0].id, 2);
+        assert_eq!((results.total, results.entries.len()), (2, 2));
+        filters.query = "last".into();
+        assert!(filter_entries(&all, &filters).unwrap().entries.is_empty());
+        filters.query.clear();
+        filters.range = Range::Hour;
+        let results = filter_entries(&all, &filters).unwrap();
+        assert_eq!(results.entries.len(), 2);
+        assert!(results.output.is_empty());
+        filters.statuses.insert(Status::Failed);
+        assert!(filter_entries(&all, &filters).unwrap().entries.is_empty());
     }
 
     #[test]

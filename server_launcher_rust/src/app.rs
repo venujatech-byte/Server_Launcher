@@ -7,6 +7,8 @@ mod workspace;
 #[path = "../../shared/app/servers.rs"]
 mod servers;
 mod listeners;
+#[cfg(all(target_os = "linux", not(all(feature = "protected-startup-lab", debug_assertions))))]
+pub(crate) mod protected_entry;
 #[path = "../../shared/app/server_detail.rs"]
 mod server_detail;
 #[path = "../../shared/app/scripts.rs"]

@@ -16,6 +16,16 @@ impl LauncherApp {
         } = settings;
         let runtime = runtime_settings::RuntimeSettings::load(&config_file);
         let (services, app_autostart) = if startup_effects {
+            // An imported preference must not install an OS login entry.
+            // Start configured services only after successful authentication.
+            #[cfg(target_os = "linux")]
+            if !settings_storage.is_legacy() {
+                let (services, _) = Self::start_configured_services(config_file.servers, false);
+                (services, config_file.app_autostart)
+            } else {
+                Self::start_configured_services(config_file.servers, config_file.app_autostart)
+            }
+            #[cfg(not(target_os = "linux"))]
             Self::start_configured_services(config_file.servers, config_file.app_autostart)
         } else {
             (Vec::new(), false)

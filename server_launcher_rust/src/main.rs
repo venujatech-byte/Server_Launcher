@@ -45,7 +45,9 @@ pub mod theme;
 pub mod wifi;
 
 #[cfg(not(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
-use app::{LauncherApp, StartupSettings};
+use app::LauncherApp;
+#[cfg(not(target_os = "linux"))]
+use app::StartupSettings;
 use eframe::egui;
 
 pub fn load_app_icon() -> Option<egui::IconData> {
@@ -207,10 +209,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg_attr(windows, windows_subsystem = "windows")]
 fn main() -> eframe::Result<()> {
     #[cfg(target_os = "linux")]
-    if let Err(error) = launcher_core::disable_process_dumps() {
-        eprintln!("Could not disable Linux process dumps: {error}");
-    }
+    let dumps_disabled = launcher_core::disable_process_dumps()
+        .inspect_err(|error| eprintln!("Could not disable Linux process dumps: {error}"))
+        .is_ok();
+    // Classify before any helper or settings reader. Ambiguous storage
+    // can only open the blocked window, never an ambient credential helper.
+    #[cfg(target_os = "linux")]
+    let probe = launcher_core::vault::profile::LegacyAccess::reserve(&config::ConfigFile::default_path());
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
+        #[cfg(target_os = "linux")]
+        if probe.is_err() {
+            std::process::exit(1);
+        }
         if let Err(error) = ssh_credentials::write_ssh_askpass_secret(None) {
             eprintln!("Server Launcher SSH askpass failed: {error}");
             std::process::exit(1);
@@ -225,6 +235,10 @@ fn main() -> eframe::Result<()> {
     let session_mode = session_args.next();
     let inherited = session_mode.as_deref().is_some_and(|arg| arg == "--remote-session-stdin");
     if inherited || session_mode.as_deref().is_some_and(|arg| arg == "--remote-session") {
+        #[cfg(target_os = "linux")]
+        if probe.is_err() {
+            return Err(eframe::Error::AppCreation("Ambient desktop settings are unavailable.".into()));
+        }
         use remote_desktop::credentials::DesktopProtocol;
         let host = session_args.next().and_then(|arg| arg.into_string().ok());
         let protocol = match session_args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -250,10 +264,19 @@ fn main() -> eframe::Result<()> {
         } else if let Some(serial) = args.get(index + 1) {
             std::env::set_var("SERVER_LAUNCHER_ADB_SERIAL", serial);
         }
+        // A protected cockpit can receive a parent palette, not permission
+        // to reopen legacy settings or launch the standalone profile reader.
+        #[cfg(target_os = "linux")]
+        if probe.is_err() && std::env::var_os("SERVER_LAUNCHER_ADB_THEME").is_none() {
+            return Err(eframe::Error::AppCreation("Open the cockpit from the unlocked launcher.".into()));
+        }
         tauri_app::run();
         return Ok(());
     }
 
+    #[cfg(target_os = "linux")]
+    let Some(app::protected_entry::Admission { settings, lease: _legacy_access }) =
+        app::protected_entry::desktop(probe, dumps_disabled)? else { return Ok(()) };
     #[cfg(target_os = "linux")]
     ensure_linux_desktop_integration();
 
@@ -283,6 +306,7 @@ fn main() -> eframe::Result<()> {
         "Server Launcher",
         native_options,
         Box::new(|cc| {
+            #[cfg(not(target_os = "linux"))]
             let settings = StartupSettings::open_legacy();
             let initial_theme = settings.theme();
             cc.egui_ctx.set_visuals(initial_theme.palette().egui_visuals());

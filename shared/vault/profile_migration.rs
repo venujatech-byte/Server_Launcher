@@ -10,6 +10,19 @@ const ORIGINAL: &CStr = c"before-protection.slarchive";
 const CHANGED: &str = "The settings changed. Close other launchers and review again.";
 const UNCERTAIN: &str =
     "Protection could not be confirmed. The original was retained. Reopen before continuing.";
+const STAGE_PRESENT: &str =
+    "A previous protection attempt left a staging entry. It was not changed.";
+const STAGE_UNKNOWN: &str = "Could not verify protected staging storage. Nothing was changed.";
+
+fn require_free_staging_entry(profile: &File) -> Result<()> {
+    // Check the reserved name without following or reading the old entry.
+    // A link (even dangling) and any uninspectable entry are not absence.
+    match open_at(profile, PENDING, libc::O_PATH) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(STAGE_PRESENT.into()),
+        Err(_) => Err(STAGE_UNKNOWN.into()),
+    }
+}
 
 /// No live launcher or legacy writer may retain an unverified candidate
 /// after the user changes or cancels the review. Drop releases both leases.
@@ -38,6 +51,7 @@ impl ConfigRoot {
         .map_err(|_| {
             "Protection requires an idle private profile (0700) and canonical settings file (0600)."
         })?;
+        require_free_staging_entry(&profile.profile)?;
         let pinned = profile.pin_legacy_source(&home).map_err(|_| CHANGED)?;
         let (candidate, preview) = prepare(pinned.bytes())?;
         let generation = pinned.generation.clone();
@@ -46,6 +60,7 @@ impl ConfigRoot {
             .recheck(&home)
             .and_then(|_| self.recheck())
             .map_err(|_| CHANGED)?;
+        require_free_staging_entry(&profile.profile)?;
         drop(pinned);
         Ok((
             ReviewedMigration {
@@ -82,6 +97,8 @@ impl ReviewedMigration {
             candidate,
         } = self;
         owner.recheck().map_err(|_| CHANGED)?;
+        profile.recheck(&home).map_err(|_| CHANGED)?;
+        require_free_staging_entry(&profile.profile)?;
         let pinned = profile.pin_legacy_source(&home).map_err(|_| CHANGED)?;
         check_generation(&generation, &pinned.file).map_err(|_| CHANGED)?;
         if <[u8; 32]>::from(Sha256::digest(pinned.bytes())) != source_digest {

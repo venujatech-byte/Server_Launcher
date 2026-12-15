@@ -6,7 +6,7 @@ use crate::vault::{
 use std::{
     fs,
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 
 const PASSWORD: &str = "synthetic disposable passphrase";
@@ -87,11 +87,79 @@ fn failed_preflight_cancel_invalid_factor_and_existing_stage_preserve_legacy() {
     assert!(f.prepare().unwrap().confirm("too short").is_err());
     f.assert_unmodified();
     assert_eq!(fs::read_dir(f.path("")).unwrap().count(), 1);
+    let pending = f.prepare().unwrap();
     let prior = f.path(".launcher-vault.preparing");
     fs::write(&prior, b"manual evidence").unwrap();
-    assert!(f.prepare().unwrap().confirm(PASSWORD).is_err());
+    assert_eq!(pending.confirm(PASSWORD).unwrap_err(), STAGE_PRESENT);
     f.assert_unmodified();
     assert_eq!(fs::read(prior).unwrap(), b"manual evidence");
+}
+
+#[test]
+fn existing_preparation_refuses_review_without_touching_evidence() {
+    for choice in 0..3 {
+        let f = Fixture::new();
+        let prior = f.path(".launcher-vault.preparing");
+        match choice {
+            0 => fs::write(&prior, b"retained evidence").unwrap(),
+            1 => symlink("absent fixture target", &prior).unwrap(),
+            _ => {
+                fs::DirBuilder::new().mode(0o700).create(&prior).unwrap();
+                fs::write(
+                    prior.join("before-protection.slarchive"),
+                    b"retained archive",
+                )
+                .unwrap();
+            }
+        }
+        let inode = fs::symlink_metadata(&prior).unwrap().ino();
+        let review = f.root().review_migration::<()>(|_| {
+            panic!("an occupied preparation path must be checked before preparing settings")
+        });
+        assert!(matches!(review, Err(reason) if reason.contains("previous protection attempt")));
+        assert_eq!(fs::symlink_metadata(&prior).unwrap().ino(), inode);
+        match choice {
+            0 => assert_eq!(fs::read(&prior).unwrap(), b"retained evidence"),
+            1 => assert_eq!(
+                fs::read_link(&prior).unwrap(),
+                std::path::Path::new("absent fixture target")
+            ),
+            _ => assert_eq!(
+                fs::read(prior.join("before-protection.slarchive")).unwrap(),
+                b"retained archive"
+            ),
+        }
+        f.assert_unmodified();
+    }
+}
+
+#[test]
+fn preparation_appearing_during_review_prevents_a_confirmation_ticket() {
+    let f = Fixture::new();
+    let prior = f.path(".launcher-vault.preparing");
+    let review = f.root().review_migration(|_| {
+        fs::write(&prior, b"retained while review was running").unwrap();
+        Ok((Zeroizing::new(PAYLOAD.to_vec()), ()))
+    });
+    assert!(matches!(review, Err(reason) if reason.contains("previous protection attempt")));
+    assert_eq!(
+        fs::read(prior).unwrap(),
+        b"retained while review was running"
+    );
+    f.assert_unmodified();
+}
+
+#[test]
+fn staging_inspection_error_is_not_treated_as_a_missing_entry() {
+    let f = Fixture::new();
+    // A descriptor that is not a directory yields an inspection error,
+    // unlike a genuinely absent child in the actual profile directory.
+    let unusable_parent = File::open(f.path("servers.json")).unwrap();
+    assert_eq!(
+        require_free_staging_entry(&unusable_parent).unwrap_err(),
+        STAGE_UNKNOWN
+    );
+    f.assert_unmodified();
 }
 
 #[test]

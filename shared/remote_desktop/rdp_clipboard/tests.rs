@@ -231,29 +231,70 @@ mod tests {
         assert_eq!(backend.received_image, Some(image));
     }
 
+    // Exercise IronRDP's real CLIPRDR negotiation and SVC chunks in memory.
+    // No native clipboard, remote account or network connection is involved.
     #[test]
-    fn remote_peer_requests_each_advertised_image_format() {
-        let source = super::super::clipboard_image::ClipboardImage {
-            width: 3, height: 2,
-            rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
-                       9, 8, 7, 255, 6, 5, 4, 255, 3, 2, 1, 255],
+    fn delayed_rendering_serves_multi_chunk_images_in_each_advertised_format() {
+        use ironrdp::{
+            cliprdr::{CliprdrClient, CliprdrServer},
+            svc::{StaticVirtualChannel, SvcMessage},
         };
-        let mut client = ClipboardBackend::new(false, true, 4096);
-        client.on_ready();
-        offer_image(&mut client, source.clone());
-        for offer in [png_format(), ClipboardFormat::new(ClipboardFormatId::CF_DIB),
-                      ClipboardFormat::new(ClipboardFormatId::CF_DIBV5)] {
-            let mut peer = ClipboardBackend::new(true, false, 4096);
-            peer.on_ready();
-            let format = offer.id();
-            peer.on_remote_copy(&[offer]);
-            assert_eq!(peer.request_format(), Some(format));
-            client.on_format_data_request(FormatDataRequest { format });
-            let reply = client.take_reply().unwrap().0;
-            assert!(!reply.is_error());
-            peer.on_format_data_response(reply);
-            assert_eq!(peer.received_image.as_ref(), Some(&source));
-            assert_eq!(peer.request_format(), None);
+
+        fn deliver(
+            messages: impl Into<Vec<SvcMessage>>,
+            to: &mut StaticVirtualChannel,
+        ) -> Vec<SvcMessage> {
+            let mut replies = Vec::new();
+            for chunk in StaticVirtualChannel::chunkify(messages.into()).unwrap() {
+                replies.extend(to.process(chunk.filled()).unwrap());
+            }
+            replies
+        }
+
+        let mut client = StaticVirtualChannel::new(CliprdrClient::new(Box::new(
+            ClipboardBackend::new(false, true, 65536),
+        )));
+        let mut peer = StaticVirtualChannel::new(CliprdrServer::new(Box::new(
+            ClipboardBackend::new(true, false, 65536),
+        )));
+        assert!(deliver(peer.start().unwrap(), &mut client).is_empty());
+        let channel = client.channel_processor_downcast_mut::<CliprdrClient>().unwrap();
+        assert!(channel.downcast_backend_mut::<ClipboardBackend>().unwrap().take_initial_format_list());
+        let ack = deliver(channel.initiate_copy(&[]).unwrap(), &mut peer);
+        deliver(ack, &mut client);
+
+        // Odd width also exercises row padding in the 24-bit DIB.
+        let source = ClipboardImage {
+            width: 63,
+            height: 64,
+            rgba: (0..63_u32 * 64).flat_map(|i| {
+                let x = i.wrapping_mul(0x9e37_79b9).to_be_bytes();
+                [x[0], x[1], x[2], 255]
+            }).collect(),
+        };
+        for format in [ClipboardFormatId::CF_DIB, ClipboardFormatId::CF_DIBV5, PNG_FORMAT] {
+            let channel = client.channel_processor_downcast_mut::<CliprdrClient>().unwrap();
+            let backend = channel.downcast_backend_mut::<ClipboardBackend>().unwrap();
+            assert!(backend.ready);
+            offer_image(backend, source.clone());
+            let ack = deliver(channel.initiate_copy(&image_formats()).unwrap(), &mut peer);
+            deliver(ack, &mut client);
+
+            let server = peer.channel_processor_downcast_mut::<CliprdrServer>().unwrap();
+            let backend = server.downcast_backend_mut::<ClipboardBackend>().unwrap();
+            backend.offered.retain(|id| *id == format);
+            assert_eq!(backend.request_format(), Some(format));
+            assert!(deliver(server.initiate_paste(format).unwrap(), &mut client).is_empty());
+
+            let channel = client.channel_processor_downcast_mut::<CliprdrClient>().unwrap();
+            let backend = channel.downcast_backend_mut::<ClipboardBackend>().unwrap();
+            let (reply, image) = backend.take_reply().unwrap();
+            assert!(image && !reply.is_error() && reply.data().len() > 1600);
+            deliver(channel.submit_format_data(reply).unwrap(), &mut peer);
+            let server = peer.channel_processor_downcast_mut::<CliprdrServer>().unwrap();
+            let backend = server.downcast_backend_mut::<ClipboardBackend>().unwrap();
+            assert_eq!(backend.received_image.take().as_ref(), Some(&source));
+            assert_eq!(backend.request_format(), None);
         }
     }
 

@@ -533,7 +533,7 @@ fn run(
                         }
                     }
                 }
-            } else if let Input::ClipboardImage(image, epoch) = &event {
+            } else if let Input::ClipboardImage(image, epoch) = event {
                 #[cfg(debug_assertions)]
                 trace(format_args!("local image received channel_ready={clipboard_ready:?} direction={:?}", profile.clipboard));
                 if matches!(
@@ -542,14 +542,10 @@ fn run(
                 ) {
                     if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
                         if let Some(clipboard) = channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>() {
-                            if !clipboard.offer_local_image(image.clone(), *epoch) {
+                            if !clipboard.offer_local_image(image, epoch) {
                                 continue;
                             }
-                            if let Ok(offer) = channel.initiate_copy(&[
-                                super::rdp_clipboard::png_format(),
-                                ClipboardFormat::new(ClipboardFormatId::CF_DIB),
-                                ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
-                            ]) {
+                            if let Ok(offer) = channel.initiate_copy(&super::rdp_clipboard::image_formats()) {
                                 if let Ok(packet) = stage.process_svc_processor_messages(offer) {
                                     framed.write_all(&packet)?;
                                     #[cfg(debug_assertions)]

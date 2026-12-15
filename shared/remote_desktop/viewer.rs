@@ -25,6 +25,7 @@ include!("viewer/vnc_warning.rs");
 include!("viewer/password_retry.rs");
 include!("viewer/frame.rs");
 include!("viewer/clipboard.rs");
+include!("viewer/clipboard_menu.rs");
 include!("viewer/clipboard_popup.rs");
 #[cfg(test)]
 mod clipboard_popup_ui_tests {

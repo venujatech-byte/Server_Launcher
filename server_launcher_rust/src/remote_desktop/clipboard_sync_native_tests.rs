@@ -18,6 +18,7 @@ impl Drop for SelectionOwner {
     }
 }
 
+#[track_caller]
 fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
@@ -99,13 +100,25 @@ fn transfers_synthetic_image_between_native_worker_and_independent_x11_client() 
     assert_eq!(wait_for(selection_image), host_image);
 
     let sync = ClipboardSync::start(egui::Context::default(), true, LIMIT, Default::default());
-    sync.set_focused(true);
     sync.set_send_images(true);
+    // The peer updated its clipboard while we were out of focus. An unseen
+    // local copy must be offered first, not overwritten on the first poll.
+    sync.set_remote_image(remote_image.clone());
+    sync.set_focused(true);
     let outbound = wait_for(|| match sync.take_pending() {
         Some(PendingClipboard::Image(image, Some(_))) => Some(image),
         _ => None,
     });
     assert_eq!(outbound, host_image);
+    assert!(sync.take_image_written().is_none());
+    assert_eq!(wait_for(selection_image), host_image);
+
+    sync.resend_local_image();
+    let resent = wait_for(|| match sync.take_pending() {
+        Some(PendingClipboard::Image(image, Some(_))) => Some(image),
+        _ => None,
+    });
+    assert_eq!(resent, host_image);
 
     let offered = Instant::now();
     sync.set_remote_image(remote_image.clone());

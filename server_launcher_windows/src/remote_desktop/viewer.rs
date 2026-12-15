@@ -1,5 +1,4 @@
 include!("../../../shared/remote_desktop/viewer.rs");
-include!("viewer/clipboard_menu.rs");
 
 struct NativeViewer {
     screenshot_clipboard: Option<super::screenshot::ClipboardOwner>,

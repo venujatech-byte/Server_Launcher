@@ -1,7 +1,15 @@
 const PNG_FORMAT: ClipboardFormatId = ClipboardFormatId(0xc102);
 
-pub(super) fn png_format() -> ClipboardFormat {
+fn png_format() -> ClipboardFormat {
     ClipboardFormat { id: PNG_FORMAT, name: Some(ClipboardFormatName::new_static("PNG")) }
+}
+
+pub(super) fn image_formats() -> [ClipboardFormat; 3] {
+    [
+        png_format(),
+        ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+        ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
+    ]
 }
 
 impl CliprdrBackend for ClipboardBackend {

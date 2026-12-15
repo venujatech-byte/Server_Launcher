@@ -39,7 +39,7 @@ fn draw_ram_waveform(
     };
 
     // Missing swap samples are NaN. Leave a gap without changing the dash phase.
-    let swap_stroke = Stroke::new(1.4, Color32::from_rgb(96, 165, 250));
+    let swap_stroke = Stroke::new(1.4_f32, Color32::from_rgb(96, 165, 250));
     for i in (0..n - 1).step_by(2) {
         let (start, end) = (history[i].1, history[i + 1].1);
         if start.is_finite() && end.is_finite() {
@@ -93,7 +93,7 @@ fn ram_chart_leaves_gaps_for_missing_swap_without_breaking_memory_trace() {
         if let egui::Shape::LineSegment { points, stroke } = item.shape {
             assert!(points.iter().all(|p| p.is_finite()));
             if stroke.width == 1.4 { dashes += 1; }
-            if stroke == Stroke::new(2.0, Color32::GREEN).into() { memory += 1; }
+            if stroke == Stroke::new(2.0_f32, Color32::GREEN).into() { memory += 1; }
         }
     }
     assert_eq!((dashes, memory), (1, 5));

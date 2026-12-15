@@ -6,15 +6,13 @@ pub(crate) fn run(
     test_pattern: bool,
     inherited: bool,
 ) -> eframe::Result<()> {
-    let (selected, settings) = if inherited {
-        let (host, settings) = super::session::bootstrap::read(&mut std::io::stdin().lock(), host_id, protocol)
-            .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
-        (Some(host), settings)
-    } else {
-        // The explicit legacy CLI route still supports standalone and test-pattern launches.
-        let config = ConfigFile::load_from_file(path);
-        (config.ssh_hosts.into_iter().find(|host| host.id == host_id), config.remote_desktop)
-    };
+    let (selected, settings) = super::session::bootstrap::select_startup(
+        host_id,
+        inherited,
+        || super::session::bootstrap::read(&mut std::io::stdin().lock(), host_id, protocol),
+        || ConfigFile::load_from_file(path),
+    )
+    .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     let show_update_rate = settings.show_live_fps;
     #[cfg(target_os = "linux")]
     let host_key_enabled = settings.host_key_enabled;

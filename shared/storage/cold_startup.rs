@@ -49,6 +49,34 @@ impl ProtectedStartup {
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
+    /// Prepare one inherited selection from the authenticated owner's
+    /// settings. This stays unrouted until protected child lifetime and
+    /// metadata paths are explicitly managed by the parent.
+    pub(crate) fn credential_free_viewer_frame(
+        &self,
+        id: &str,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+    ) -> std::io::Result<Zeroizing<Vec<u8>>> {
+        let config = self.config().ok_or_else(|| {
+            std::io::Error::other("Reopen protected settings before starting a desktop viewer.")
+        })?;
+        let host = config
+            .ssh_hosts
+            .iter()
+            .find(|host| host.id == id)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "The selected protected desktop is unavailable.",
+                )
+            })?;
+        crate::remote_desktop::session::bootstrap::encode_protected_credential_free(
+            host,
+            protocol,
+            &config.remote_desktop,
+        )
+    }
+
     pub(crate) fn last_snapshot_outcome(&self) -> ProtectedSnapshotOutcome {
         self.snapshot
     }

@@ -1,6 +1,6 @@
 //! The launcher owns this private pipe. The first frame is separate from focus bytes.
 use crate::{
-    config::{RemoteDesktopSettings, SshRemoteHost},
+    config::{ConfigFile, RemoteDesktopSettings, SshRemoteHost},
     remote_desktop::credentials::DesktopProtocol,
 };
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,66 @@ pub(crate) fn read(
         return Err(invalid());
     }
     Ok((host, settings))
+}
+
+/// Keep the inherited and standalone profile sources mutually exclusive.
+pub(crate) fn select_startup(
+    id: &str,
+    inherited: bool,
+    framed: impl FnOnce() -> io::Result<(SshRemoteHost, RemoteDesktopSettings)>,
+    legacy: impl FnOnce() -> ConfigFile,
+) -> io::Result<(Option<SshRemoteHost>, RemoteDesktopSettings)> {
+    if inherited {
+        let (host, settings) = framed()?;
+        Ok((Some(host), settings))
+    } else {
+        let config = legacy();
+        Ok((
+            config.ssh_hosts.into_iter().find(|host| host.id == id),
+            config.remote_desktop,
+        ))
+    }
+}
+
+/// The Linux subset that needs no inherited saved password or provider
+/// reference. Encoding a frame does not authenticate an arbitrary stdin
+/// sender, authorize a child launch, or authorize a settings pathname.
+#[cfg(target_os = "linux")]
+pub(crate) fn encode_protected_credential_free(
+    host: &SshRemoteHost,
+    protocol: DesktopProtocol,
+    settings: &RemoteDesktopSettings,
+) -> io::Result<Zeroizing<Vec<u8>>> {
+    let no_identity = host.key_path.trim().is_empty() && !host.use_agent;
+    let unavailable = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The protected desktop needs authentication or transport unavailable to this child.",
+        )
+    };
+    if !host.password.is_empty() || host.credential_ref.is_some() {
+        return Err(unavailable());
+    }
+    match protocol {
+        DesktopProtocol::Rdp => {
+            let profile = host.rdp.as_ref().filter(|p| p.enabled).ok_or_else(unavailable)?;
+            if profile.credential_ref.is_some()
+                || (profile.tunnel_via_ssh && (no_identity || !profile.gateway.trim().is_empty()))
+            {
+                return Err(unavailable());
+            }
+        }
+        DesktopProtocol::Vnc => {
+            let profile = host.vnc.as_ref().filter(|p| p.enabled).ok_or_else(unavailable)?;
+            if profile.credential_ref.is_some()
+                || (!profile.username.trim().is_empty() && !profile.tunnel_via_ssh)
+                || ((profile.tunnel_via_ssh || profile.playback_over_ssh) && no_identity)
+            {
+                return Err(unavailable());
+            }
+        }
+    }
+    encode(host, protocol, settings)
 }
 
 #[cfg(test)]

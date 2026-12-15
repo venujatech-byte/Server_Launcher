@@ -664,3 +664,6 @@ mod protected_restore_fixtures;
 
 #[path = "protected_snapshot_fixtures.rs"]
 mod protected_snapshot_fixtures;
+
+#[path = "protected_viewer_fixtures.rs"]
+mod protected_viewer_fixtures;

@@ -6,7 +6,7 @@ use crate::app::storage_backup::{
     protected_restore::{ProtectedRestoreReview, RestoreFormat, RestoreOperation},
 };
 use launcher_core::vault::profile::{AutomaticSnapshot, ProtectedRestoreSource};
-use crate::app::settings::BackupRetry;
+use crate::app::settings::{backup_input_paused, BackupRetry};
 use std::{fs::File, time::Instant};
 
 #[path = "../secret_field.rs"]
@@ -104,15 +104,9 @@ impl ColdRestorePanel {
             self.finish(RestoreOutcome::Cancelled);
         }
         ui.heading("Data & Backup");
-        // A focus change can arrive in the same frame as queued text or a
-        // pointer release. Do not let either reach a field or confirmation.
-        if ui.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false))) {
+        if backup_input_paused(ui) {
             self.factor.clear();
             self.trust_startup = false;
-            ui.label("Return to this window to continue.");
-            if ui.input(|i| i.focused) {
-                ui.ctx().request_repaint();
-            }
             return;
         }
         ui.label("Restore a supported encrypted backup while the launcher is not running.");

@@ -25,6 +25,19 @@ pub(super) struct BackupRetry {
     retry_at: Option<Instant>,
 }
 
+// Focus changes can arrive alongside queued input or a pointer release.
+// Skip interactive controls for that frame, even on immediate refocus.
+pub(super) fn backup_input_paused(ui: &mut Ui) -> bool {
+    if ui.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false))) {
+        ui.label("Return to this window to continue.");
+        if ui.input(|i| i.focused) {
+            ui.ctx().request_repaint();
+        }
+        return true;
+    }
+    false
+}
+
 impl BackupRetry {
     pub(super) fn rejected(&mut self, now: Instant) {
         self.failures = (self.failures + 1).min(5);
@@ -85,6 +98,13 @@ impl LauncherApp {
                 "Protect a copy with a separate passphrase. This does not encrypt your active configuration."
             };
             ui.label(RichText::new(help).size(11.0).color(palette.text_muted));
+            if backup_input_paused(ui) {
+                if let Some(prompt) = &mut self.backup_ui.prompt {
+                    prompt.password.clear();
+                    prompt.confirmation.clear();
+                }
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Export encrypted backup").clicked() && (protected || self.legacy_backup_picker_allowed()) {
                     if let Some(path) = rfd::FileDialog::new()
@@ -105,10 +125,6 @@ impl LauncherApp {
             });
 
             if let Some(mut prompt) = self.backup_ui.prompt.take() {
-                if !ui.input(|i| i.focused) {
-                    prompt.password.clear();
-                    prompt.confirmation.clear();
-                }
                 let passphrase = prompt.password.show(ui, "backup_passphrase", "Backup passphrase");
                 let mut entered = passphrase.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if prompt.export {

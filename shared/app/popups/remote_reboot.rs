@@ -6,7 +6,7 @@ impl LauncherApp {
             let ctx_clone = ctx.clone();
             let rem_status = self.remote_connection_status.clone();
 
-            std::thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 match crate::remote::reboot_remote_device(&host_clone, &pass_clone) {
                     Ok(msg) => {
                         println!("[reboot] {}", msg);

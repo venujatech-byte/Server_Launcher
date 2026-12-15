@@ -56,7 +56,7 @@ pub(crate) fn test_from_menu(
     });
     if start {
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result = run(&request, timeout);
             ctx.data_mut(|data| {
                 if data.get_temp::<ProbeRequest>(pending_id).as_ref() == Some(&request) {
@@ -178,7 +178,7 @@ impl ProbeControl {
                         let target = request.clone();
                         self.pending = Some((request, receiver));
                         let ctx = ctx.clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             let _ = sender.send(run(&target, timeout));
                             ctx.request_repaint();
                         });

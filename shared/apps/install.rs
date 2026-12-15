@@ -437,7 +437,7 @@ impl PackageInstaller {
             _ => None,
         }).collect();
         let ctx = ctx.clone();
-        thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             for (id, size) in ids.into_iter().zip(known) {
                 if tx.send(size.unwrap_or_else(|| package_download_size(manager, &id, host.as_ref()))).is_err() {
                     break;
@@ -455,7 +455,7 @@ impl PackageInstaller {
                 let host = host.clone();
                 let (tx, rx) = mpsc::channel();
                 self.probe = Some(rx);
-                thread::spawn(move || { let _ = tx.send(super::remote::detect_manager(&host)); });
+                launcher_core::runtime_work::spawn(move || { let _ = tx.send(super::remote::detect_manager(&host)); });
             }
             return;
         }
@@ -613,7 +613,7 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     let password = installer.sudo_password.clone();
     let tx = state.tx.clone();
     let ctx = ctx.clone();
-    thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let action = if remove { "Uninstalling" } else { "Installing" };
         let _ = tx.send(AppsEvent::TaskStarted { title: format!("{action} {package}") });
         ctx.request_repaint();
@@ -1341,7 +1341,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     let query = query.to_owned();
                     let ctx = ctx.clone();
                     let host = state.remote_host.clone();
-                    thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         let _ = tx.send(search_packages(manager, &query, host.as_ref()));
                         ctx.request_repaint();
                     });
@@ -1392,7 +1392,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                                 let id = package.id.clone();
                                 let host = state.remote_host.clone();
                                 let ctx = ctx.clone();
-                                thread::spawn(move || {
+                                launcher_core::runtime_work::spawn(move || {
                                     let _ = tx.send(package_download_size(manager, &id, host.as_ref()));
                                     ctx.request_repaint();
                                 });

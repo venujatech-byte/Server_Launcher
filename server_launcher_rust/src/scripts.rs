@@ -405,7 +405,7 @@ pub fn execute_remote_script(
             let logs_out = Arc::clone(&logs_arc);
             if let Some(out) = stdout {
                 let output_run = run.clone();
-                thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run.clone(), Stream::Stdout));
                     for line in reader.lines() {
                         if let Ok(l) = line {
@@ -422,7 +422,7 @@ pub fn execute_remote_script(
             let logs_err = Arc::clone(&logs_arc);
             if let Some(err) = stderr {
                 let output_run = run.clone();
-                thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run.clone(), Stream::Stderr));
                     for line in reader.lines() {
                         if let Ok(l) = line {
@@ -440,7 +440,7 @@ pub fn execute_remote_script(
             let logs_exit = Arc::clone(&logs_arc);
             let script_name = script.name.clone();
             let child_arc_wait = Arc::clone(&child_arc);
-            thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 let res = {
                     let mut lock = child_arc_wait.lock().unwrap();
                     if let Some(child) = lock.as_mut() {

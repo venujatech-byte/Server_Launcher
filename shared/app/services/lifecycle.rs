@@ -43,7 +43,7 @@ impl LauncherApp {
             let env_vars = s.config.env.clone();
             let cmd_str = command.to_string();
             let logs_clone = s.logs.clone();
-            std::thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 let current_dir = if cwd.is_empty() { ".".to_string() } else { cwd };
                 #[cfg(target_os = "windows")]
                 let mut cmd = std::process::Command::new("cmd.exe");

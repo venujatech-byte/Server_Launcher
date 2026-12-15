@@ -42,7 +42,7 @@ fn run_vnc_session_steps(
     ctx: egui::Context,
 ) -> std::sync::mpsc::Receiver<VncSessionEvent> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let emit = |event| {
             let _ = sender.send(event);
             ctx.request_repaint();

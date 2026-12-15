@@ -16,7 +16,7 @@ impl AppsManagerState {
         let host = host.clone();
         let ctx = ctx.clone();
         let tx = self.tx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result = inventory(&host);
             let (apps, status) = match result {
                 Ok(apps) => (apps, "Ready".to_owned()),
@@ -267,7 +267,7 @@ pub(super) fn run_package(
 }
 
 pub(super) fn check_updates(host: SshRemoteHost, tx: std::sync::mpsc::Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let mut updates = std::collections::HashMap::new();
         let result = (|| {
             let manager = detect_manager(&host)?;
@@ -323,7 +323,7 @@ pub(super) fn update(state: &mut AppsManagerState, host: &SshRemoteHost, apps: V
     let password = state.package_installer.sudo_password.clone();
     let tx = state.tx.clone();
     let ctx = ctx.clone();
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted { title: format!("Updating packages on {}", host.name) });
         ctx.request_repaint();
         let result = detect_manager(&host).and_then(|manager| {
@@ -361,7 +361,7 @@ pub(super) fn uninstall(state: &mut AppsManagerState, host: &SshRemoteHost, app:
     let password = state.package_installer.sudo_password.clone();
     let ctx = ctx.clone();
     let tx = state.tx.clone();
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted { title: format!("Uninstalling {} on {}", app.name, host.name) });
         ctx.request_repaint();
         let result = match app.source {

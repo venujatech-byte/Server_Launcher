@@ -656,7 +656,7 @@ impl TerminalSession {
 
                 let status_clone = Arc::clone(&status_arc);
                 let child_wait = Arc::clone(&child_arc);
-                thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let exit = {
                         let mut lock = child_wait.lock().unwrap();
                         if let Some(c) = lock.as_mut() {

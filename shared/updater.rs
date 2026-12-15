@@ -666,7 +666,7 @@ pub(crate) fn render(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
                 *current = State::Checking;
                 let state = Arc::clone(&state);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let result = match fetch_update() {
                         Ok(Some(manifest)) => State::Available(manifest, package_for_install()),
                         Ok(None) => State::Current,
@@ -734,7 +734,7 @@ pub(crate) fn render(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
                 *current = State::Downloading;
                 let state = Arc::clone(&state);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     *state.lock().unwrap() =
                         download(package, &asset).unwrap_or_else(State::Failed);
                     ctx.request_repaint();

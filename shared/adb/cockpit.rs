@@ -24,7 +24,7 @@ impl LauncherApp {
         }
         let serial = serial.to_string();
         let results = self.adb_telemetry_results.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let telemetry = crate::adb::query_telemetry(&serial);
             if let Ok(mut results) = results.lock() {
                 results.insert(serial, telemetry);

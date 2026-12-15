@@ -864,7 +864,7 @@ impl LauncherApp {
                         } else if let Some(pid) = listener.pid {
                             let scanner = self.scanner.clone();
                             let ctx = ui.ctx().clone();
-                            std::thread::spawn(move || {
+                            launcher_core::runtime_work::spawn(move || {
                                 let deadline = Instant::now() + std::time::Duration::from_secs(2);
                                 while crate::scanner::listener_process_start(pid) == listener.start_marker
                                     && Instant::now() < deadline
@@ -897,7 +897,7 @@ impl LauncherApp {
                     if !cmd.is_empty() {
                         let cmd_to_run = cmd.clone();
                         let cwd_to_run = cwd.clone();
-                        std::thread::spawn(move || {
+                        launcher_core::runtime_work::spawn(move || {
                             #[cfg(target_os = "windows")]
                             let _ = std::process::Command::new("cmd.exe")
                                 .args(&["/C", &cmd_to_run])

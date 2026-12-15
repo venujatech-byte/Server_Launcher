@@ -115,7 +115,7 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
             ctx.request_repaint();
         }
     } else {
-        std::thread::spawn(move || task(None));
+        launcher_core::runtime_work::spawn(move || task(None));
     }
     Worker {
         events: Arc::new(Mutex::new(rx)),

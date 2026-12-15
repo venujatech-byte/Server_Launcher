@@ -77,7 +77,7 @@ impl LauncherApp {
         let logs_clone = logs.clone();
         let ctx_clone = ctx.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let mut c = build_ssh_command(&host_clone, &cmd_owned);
             c.stdin(std::process::Stdio::null());
             c.stdout(std::process::Stdio::piped());

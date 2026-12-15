@@ -171,7 +171,7 @@ impl ServerDetection {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.vnc_auth_result = None;
         self.pending = Some((key, receiver));
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let _ = sender.send(detect_servers(&host, timeout, test_protocol));
             ctx.request_repaint();
         });

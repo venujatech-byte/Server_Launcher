@@ -232,7 +232,7 @@ fn render_ssh_host_ssh_tab(
                     state.test_result = None;
                     state.pending_test = Some(receiver);
                     let ctx = ctx.clone();
-                    std::thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         let _ = sender.send(
                             crate::remote::test_ssh_connection(
                                 &host_obj,

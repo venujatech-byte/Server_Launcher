@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 #[cfg(not(windows))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListenerInfo {
@@ -40,7 +39,7 @@ impl SystemPortScanner {
         let listeners_arc = Arc::clone(&self.listeners);
         let time_arc = Arc::clone(&self.last_scan_time);
 
-        thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let found = scan_system_listening_ports();
             crate::launcher_logs::record(
                 crate::launcher_logs::Level::Debug, crate::launcher_logs::Source::System, None,

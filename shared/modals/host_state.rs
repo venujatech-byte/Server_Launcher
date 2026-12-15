@@ -140,7 +140,7 @@ impl SshHostModalState {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.pending_save = Some(receiver);
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let mut staged = StagedCredentials::default();
             let result = (|| {
                 staged

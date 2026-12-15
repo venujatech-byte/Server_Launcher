@@ -474,7 +474,7 @@ impl LauncherApp {
         let stopped = self.remote_stopped_servers.clone();
         let logs = self.get_remote_logs(&host_id);
         let repaint = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let signal = if force { "KILL" } else { "TERM" };
             match crate::procmgr::send_remote_signal(&host, pid, signal, Some(marker)) {
                 Ok(()) => {

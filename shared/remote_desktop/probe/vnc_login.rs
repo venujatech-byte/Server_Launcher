@@ -168,7 +168,7 @@ impl ServerDetection {
             dialog.visible = false;
         }
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result =
                 super::vnc::authenticate_session(&host, Some(&config_path), port, &password);
             let _ = tx.send(result);

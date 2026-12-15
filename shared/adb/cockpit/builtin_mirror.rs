@@ -11,7 +11,7 @@ impl LauncherApp {
         self.adb_mirror_stop_tx = Some(stop_tx);
 
         let ser = serial.to_string();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             while stop_rx.try_recv().is_err() {
                 let frame_start = Instant::now();
                 match crate::adb::capture_screen_raw(&ser) {
@@ -123,7 +123,7 @@ impl LauncherApp {
                             let text = self.adb_screenshare_text_input.clone();
                             self.adb_screenshare_text_input.clear();
                             let ser = serial.to_string();
-                            std::thread::spawn(move || {
+                            launcher_core::runtime_work::spawn(move || {
                                 let _ = crate::adb::send_text(&ser, &text);
                             });
                         }
@@ -144,7 +144,7 @@ impl LauncherApp {
                                 .rounding(Rounding::same(6.0));
                             if ui.add(btn_wake).hover_tip("Send Power keyevent to wake or sleep device").clicked() {
                                 let ser = serial.to_string();
-                                std::thread::spawn(move || {
+                                launcher_core::runtime_work::spawn(move || {
                                     let _ = crate::adb::wake_screen(Some(&ser));
                                 });
                             }
@@ -255,11 +255,11 @@ impl LauncherApp {
                                     let y2 = (((end_p.y - screen_rect.min.y) / screen_rect.height()) * dev_h).clamp(0.0, dev_h) as i32;
                                     let ser = serial.to_string();
                                     if delta.length() > 8.0 {
-                                        std::thread::spawn(move || {
+                                        launcher_core::runtime_work::spawn(move || {
                                             let _ = crate::adb::send_swipe(&ser, x1, y1, x2, y2, 220);
                                         });
                                     } else {
-                                        std::thread::spawn(move || {
+                                        launcher_core::runtime_work::spawn(move || {
                                             let _ = crate::adb::send_tap(&ser, x1, y1);
                                         });
                                     }
@@ -271,7 +271,7 @@ impl LauncherApp {
                                 let x = (((pos.x - screen_rect.min.x) / screen_rect.width()) * dev_w).clamp(0.0, dev_w) as i32;
                                 let y = (((pos.y - screen_rect.min.y) / screen_rect.height()) * dev_h).clamp(0.0, dev_h) as i32;
                                 let ser = serial.to_string();
-                                std::thread::spawn(move || {
+                                launcher_core::runtime_work::spawn(move || {
                                     let _ = crate::adb::send_tap(&ser, x, y);
                                 });
                             }
@@ -320,7 +320,7 @@ impl LauncherApp {
                                         .rounding(Rounding::same(999.0));
                                     if ui.add(btn).clicked() {
                                         let ser = serial.to_string();
-                                        std::thread::spawn(move || {
+                                        launcher_core::runtime_work::spawn(move || {
                                             let _ = crate::adb::send_keyevent(&ser, keycode);
                                         });
                                     }

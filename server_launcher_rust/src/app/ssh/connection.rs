@@ -96,7 +96,7 @@ impl LauncherApp {
         let timeout = self.ssh_probe_timeouts.connection_test_seconds;
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let res = test_ssh_connection(&host_clone, timeout);
             let lifetimes = lifetimes_arc.lock().unwrap();
             if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) { return; }
@@ -138,7 +138,7 @@ impl LauncherApp {
         let stopped = self.remote_stopped_servers.clone();
         let scanning = self.remote_scanning.clone();
         let lifetimes = self.remote_host_lifetimes.clone();
-        std::thread::spawn(move || loop {
+        launcher_core::runtime_work::spawn(move || loop {
             std::thread::sleep(request.0.saturating_duration_since(Instant::now()));
             let current = lifetimes.lock().unwrap();
             if !remote_host_lifetime_matches(&current, &host.id, &lifetime) { break; }

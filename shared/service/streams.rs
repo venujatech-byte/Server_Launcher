@@ -212,7 +212,7 @@ pub(crate) fn spawn_logged_stream_reader<R: Read + Send + 'static>(
     repaint: Option<egui::Context>,
     run: Run,
 ) {
-    drop(spawn_joinable_logged_stream_reader(stream, logs, max_logs, default_kind, repaint, run));
+    launcher_core::runtime_work::spawn_pipe(|| spawn_joinable_logged_stream_reader(stream, logs, max_logs, default_kind, repaint, run));
 }
 
 /// Start the existing logger with a receipt for actual EOF and thread exit.

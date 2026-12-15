@@ -47,7 +47,7 @@ pub fn open_folder(cwd: &str) {
         }
     };
 
-    thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         #[cfg(target_os = "linux")]
         {
             let _ = Command::new("xdg-open").arg(&path).spawn();
@@ -75,7 +75,7 @@ pub fn open_in_vscode(cwd: &str) {
         }
     };
 
-    thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         #[cfg(target_os = "windows")]
         {
             if Command::new("code.cmd").arg(&path).spawn().is_err() {
@@ -97,7 +97,7 @@ pub fn open_in_console(name: &str, pid: Option<u32>, port: u16, cwd: &str, cmd_s
     let name = name.to_string();
     let cwd = cwd.to_string();
     let cmd_str = cmd_str.to_string();
-    thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let _ = launch_external_terminal(&name, pid, port, &cwd, &cmd_str);
     });
 }

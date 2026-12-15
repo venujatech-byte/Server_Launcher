@@ -49,7 +49,7 @@ impl LauncherApp {
             );
             if ui.button("Open logs folder").clicked() {
                 if let Some(folder) = crate::launcher_logs::folder() {
-                    std::thread::spawn(move || {
+                    launcher_core::runtime_work::spawn(move || {
                         #[cfg(windows)]
                         let program = "explorer.exe";
                         #[cfg(target_os = "macos")]

@@ -65,7 +65,7 @@ impl LauncherApp {
         };
         let sensor_collector = self.sensors_collector.clone();
         let results = self.systemd_action_results.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let docker_restart_started = action.restarts_docker().then(std::time::SystemTime::now);
             let pass = password.as_ref().map(|password| password.as_str()).filter(|password| !password.is_empty());
             let result = match &action {

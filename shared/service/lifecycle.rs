@@ -170,7 +170,7 @@ impl Service {
             let stop_cmd = self.config.stop_command.clone();
             let cwd = self.config.cwd.clone();
             let server = self.config.name.clone();
-            thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 #[cfg(target_os = "windows")]
                 let (shell, flag) = ("cmd.exe", "/C");
                 #[cfg(not(target_os = "windows"))]
@@ -295,7 +295,7 @@ impl Service {
         let port = self.config.port;
         let cwd = self.config.cwd.clone();
         let cmd = self.config.command.clone();
-        thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let _ = launch_external_terminal(&name, pid, port, &cwd, &cmd);
         });
     }

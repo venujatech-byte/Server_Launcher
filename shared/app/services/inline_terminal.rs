@@ -46,7 +46,7 @@ impl LauncherApp {
         if let Some(session) = self.inline_terminal_sessions.get(&port) {
             let logs_clone = session.logs.clone();
             let _ = cwd;
-            std::thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 if let Some(pid_val) = pid {
                     // 1. Try reading journalctl logs for this PID
                     let output = std::process::Command::new("journalctl")
@@ -98,7 +98,7 @@ impl LauncherApp {
 
             crate::service::push_log_line(&format!("> {}", cmd), &logs_clone, 1000, crate::service::LogKind::Stdin);
 
-            std::thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 #[cfg(target_os = "windows")]
                 let mut c = std::process::Command::new("cmd.exe");
                 #[cfg(target_os = "windows")]

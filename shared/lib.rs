@@ -1,6 +1,7 @@
 pub mod credential_store;
 pub mod launcher_logs;
 pub mod vault;
+pub mod runtime_work;
 
 /// Background console programs must not flash a console over the GUI.
 pub fn hide_console(command: &mut std::process::Command) {

@@ -37,7 +37,7 @@ impl ServerDetection {
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             self.action_cancel = Some(cancel.clone());
             let ctx = ctx.clone();
-            std::thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 let mut completed_steps = Vec::new();
                 let mut completed_step_titles = Vec::new();
                 let verify_xrdp_start = protocol == DesktopProtocol::Rdp

@@ -117,7 +117,7 @@ fn spawn_reader(
     secret: Option<&str>,
 ) {
     let secret = secret.map(|value| Zeroizing::new(value.to_owned()));
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let mut reader = BufReader::new(reader);
         let mut chunk = Zeroizing::new([0; 4096]);
         let mut line = Zeroizing::new(Vec::new());

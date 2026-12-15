@@ -852,7 +852,7 @@ impl Viewer {
         if refilter {
             self.last_filter = wall_now;
         }
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let (revision, entries) =
                 if refilter && fetch_entries && launcher_logs::revision(&machine) != Some(revision)
                 {
@@ -1801,7 +1801,7 @@ impl Viewer {
         self.copy_task = Some(receiver);
         let results = self.results.clone();
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let mut text = entry
                 .as_ref()
                 .map_or_else(String::new, |entry| entry.message.clone());
@@ -1894,7 +1894,7 @@ impl Viewer {
                 let (sender, receiver) = mpsc::channel();
                 self.export_task = Some(receiver);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_file_name(format!("launcher-logs.{format}"))
                         .add_filter(format, &[format])

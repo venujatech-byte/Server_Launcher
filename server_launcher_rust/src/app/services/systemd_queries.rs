@@ -17,7 +17,7 @@ impl LauncherApp {
         let errors_arc = self.remote_services_errors.clone();
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let result = list_remote_services(&host_clone, user_mode);
             let lifetimes = lifetimes_arc.lock().unwrap();
             if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) { return; }
@@ -62,7 +62,7 @@ impl LauncherApp {
         let in_flight_arc = self.local_services_in_flight.clone();
 
         let results = self.systemd_action_results.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             match list_local_services(user_mode) {
                 Ok(services) => { cache_arc.lock().unwrap().insert(user_mode, services); }
                 Err(error) => { results.lock().unwrap().push_back(SystemdActionResult { docker_restart_started: None, key: String::new(), action: None, host_id: None, host_lifetime: None, from_popup: false, result: Err(error) }); }
@@ -97,7 +97,7 @@ impl LauncherApp {
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
         let results = self.systemd_action_results.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let info = if let Some(host) = &host_clone {
                 crate::systemd::get_remote_unit_files(host, &unit_clone, user_mode)
             } else {
@@ -145,7 +145,7 @@ impl LauncherApp {
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
         let results = self.systemd_action_results.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let deps = if let Some(host) = &host_clone {
                 crate::systemd::get_remote_unit_dependencies(host, &unit_clone, user_mode)
             } else {

@@ -920,7 +920,7 @@ fn parse_apt_list(path: &Path, repos: &mut Vec<RepoEntry>) {
 }
 
 pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         // Fast batch 1: GUI .desktop apps + PWAs + Flatpaks + Repos
         let mut batch = discover_desktop_entries();
         batch.extend(discover_flatpaks().into_iter().map(|mut app| {
@@ -978,7 +978,7 @@ fn dnf_update_row(line: &str) -> Option<(&str, &str)> {
 }
 
 pub fn check_updates(tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let mut updates = HashMap::new();
         let mut failures = Vec::new();
         let providers: [(&str, Option<&str>, &[&str]); 4] = [
@@ -1039,7 +1039,7 @@ pub fn check_updates(tx: Sender<AppsEvent>, ctx: egui::Context) {
 }
 
 pub fn resolve_details(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let mut install_location = app.install_location.clone();
         if install_location.is_none() {
             install_location = match app.source {
@@ -1240,7 +1240,7 @@ pub fn run_update(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
 }
 
 pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let count = apps.len();
         let title = if let [app] = apps.as_slice() {
             format!("Updating {}", app.name)
@@ -1291,7 +1291,7 @@ pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Con
 }
 
 pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted {
             title: format!("Uninstalling {}", app.name),
         });
@@ -1385,7 +1385,7 @@ pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
 }
 
 pub fn run_clear_data(app: AppEntry, mode: ClearDataMode, tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted {
             title: format!("Clearing data for {}", app.name),
         });

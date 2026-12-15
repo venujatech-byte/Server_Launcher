@@ -350,7 +350,7 @@ impl Service {
             let logs = Arc::clone(&self.logs);
             let max_logs = self.max_logs;
             let server = self.config.name.clone();
-            thread::spawn(move || {
+            launcher_core::runtime_work::spawn(move || {
                 let mut journal = Command::new("journalctl");
                 journal.args(["-q", "-b", &format!("_PID={pid}"), "-n", "25", "--no-pager"])
                     .stdin(Stdio::null());

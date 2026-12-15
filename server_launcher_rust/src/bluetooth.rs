@@ -290,7 +290,7 @@ pub fn trigger_discovery_async(
         return; // Already scanning
     }
 
-    std::thread::spawn(move || {
+    launcher_core::runtime_work::spawn(move || {
         // Run scan for 8 seconds
         let result = Command::new("bluetoothctl")
             .args(["--timeout", "8", "scan", "on"]).env("LC_ALL", "C").output()

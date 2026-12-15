@@ -71,6 +71,12 @@ pub struct ProtectedRestoreSource {
 }
 
 impl ProtectedRestoreSource {
+    pub fn open_selected(path: &std::path::Path) -> Result<File> {
+        let file = crate::vault::file::input_file(path)?;
+        private_file(&file).map_err(|_| "Select a private, single-link backup file (mode 0600).")?;
+        Ok(file)
+    }
+
     pub fn authenticate(mut file: File, password: &str) -> Result<Self> {
         // SAFETY: F_GETFL only inspects a live, borrowed descriptor.
         let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };

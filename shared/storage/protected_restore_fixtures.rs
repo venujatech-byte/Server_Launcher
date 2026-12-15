@@ -64,9 +64,9 @@ fn both_confirmed_operations_have_an_independent_durable_rollback() {
         assert_eq!(review.preview().operation, operation);
         assert_eq!(
             (
-                review.preview().servers_before,
-                review.preview().servers_in_source,
-                review.preview().servers_after
+                review.preview().current.servers,
+                review.preview().incoming.servers,
+                review.preview().result.servers
             ),
             (0, 1, 1)
         );
@@ -254,9 +254,11 @@ fn automatic_fixture() -> (Fixture, PathBuf, Vec<u8>) {
 fn managed_review_rejects_rebound_source_or_stale_destination_before_rollback() {
     let (f, source, before) = automatic_fixture();
     let start = || {
+        let destination = active_for_save(&f, NEW_FACTOR);
+        let selection = destination.automatic_snapshots().unwrap().pop().unwrap();
         ProtectedRestoreReview::stage_automatic_recoverable(
-            active_for_save(&f, NEW_FACTOR),
-            source.file_name().unwrap(),
+            destination,
+            &selection,
             RestoreOperation::MergeServers,
         ).unwrap_or_else(|(_, error)| panic!("missing automatic backup review: {error}"))
     };
@@ -280,8 +282,7 @@ fn managed_review_rejects_rebound_source_or_stale_destination_before_rollback() 
     assert!(!f.stage().join(".settings-save-pending").exists());
 }
 
-#[path = "../ui_kit/settings/protected_restore.rs"]
-mod panel;
+use super::super::restore_panel as panel;
 
 #[path = "protected_restore_ui_fixtures.rs"]
 mod ui;

@@ -1,10 +1,9 @@
 use super::{admission, PortableBackup};
 use crate::config::ConfigFile;
 use launcher_core::vault::profile::{
-    ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
+    AutomaticSnapshot, ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
     ProtectedRollback, ProtectedSnapshotOutcome,
 };
-use std::ffi::OsStr;
 use zeroize::Zeroizing;
 
 /// Only the explicitly inactive outcome authorizes the ordinary legacy
@@ -96,14 +95,19 @@ impl ProtectedStartup {
         Ok(())
     }
 
-    pub(super) fn authenticate_automatic_snapshot(
-        &self,
-        name: &OsStr,
-    ) -> Result<ProtectedRestoreSource, String> {
+    pub(crate) fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>, String> {
         self.storage
             .as_ref()
             .ok_or("Reopen the protected vault before restoring.")?
-            .authenticate_automatic_snapshot(name)
+            .automatic_snapshots()
+            .map_err(|_| "Could not verify automatic backups. Reopen the vault or select a separate file.".into())
+    }
+
+    pub(super) fn authenticate_automatic_snapshot(
+        &self,
+        selected: &AutomaticSnapshot,
+    ) -> Result<ProtectedRestoreSource, String> {
+        selected.authenticate(self.storage.as_ref().ok_or("Reopen the protected vault before restoring.")?)
     }
 
     pub(super) fn apply_reviewed_restore(

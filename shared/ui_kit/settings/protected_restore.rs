@@ -1,11 +1,12 @@
-//! Data & Backup cold-only review. Mounted by the disposable Linux lab,
-//! never by an already-running LauncherApp or the ordinary legacy picker.
+//! Data & Backup review takes sole ownership of the authenticated cold
+//! destination. Never mount it on a running app or a legacy session.
 
 use crate::app::storage_backup::{
     cold_startup::{ProtectedStartup, RestoreWriteFailure},
     protected_restore::{ProtectedRestoreReview, RestoreOperation},
 };
-use std::{ffi::OsString, fs::File};
+use launcher_core::vault::profile::{AutomaticSnapshot, ProtectedRestoreSource};
+use std::fs::File;
 
 #[path = "../secret_field.rs"]
 mod secret_field;
@@ -29,8 +30,9 @@ enum Step {
 }
 
 enum SelectedBackup {
+    Picker(Option<Vec<AutomaticSnapshot>>),
     Portable(File),
-    Automatic(OsString),
+    Automatic(AutomaticSnapshot),
 }
 
 pub(crate) struct ColdRestorePanel {
@@ -39,19 +41,30 @@ pub(crate) struct ColdRestorePanel {
     factor: SecretField,
     operation: Option<RestoreOperation>,
     notice: Option<String>,
+    can_reselect: bool,
+    trust_startup: bool,
 }
 
 impl ColdRestorePanel {
+    pub(crate) fn select(destination: Box<ProtectedStartup>) -> Self {
+        Self::with_selection(destination, SelectedBackup::Picker(None))
+    }
+
     pub(crate) fn new(destination: Box<ProtectedStartup>, selected: File) -> Self {
         Self::with_selection(destination, SelectedBackup::Portable(selected))
     }
 
-    pub(crate) fn new_automatic(destination: Box<ProtectedStartup>, selected: OsString) -> Self {
+    pub(crate) fn new_automatic(
+        destination: Box<ProtectedStartup>,
+        selected: AutomaticSnapshot,
+    ) -> Self {
         Self::with_selection(destination, SelectedBackup::Automatic(selected))
     }
 
     fn with_selection(destination: Box<ProtectedStartup>, selected: SelectedBackup) -> Self {
         Self {
+            can_reselect: matches!(&selected, SelectedBackup::Picker(_)),
+            trust_startup: false,
             selected,
             step: Step::Choose(destination),
             factor: SecretField::default(),
@@ -82,6 +95,7 @@ impl ColdRestorePanel {
         ui.label("Restore a supported encrypted backup while the launcher is not running.");
 
         match &self.step {
+            Step::Choose(_) if matches!(self.selected, SelectedBackup::Picker(_)) => self.pick(ui),
             Step::Choose(_) => {
                 ui.label("Choose what to restore");
                 ui.radio_value(
@@ -95,8 +109,10 @@ impl ColdRestorePanel {
                     "Replace all settings",
                 );
                 let source_ready = match &self.selected {
+                    SelectedBackup::Picker(_) => return,
                     SelectedBackup::Portable(_) => {
-                        self.factor.show(ui, "cold_restore_factor", "Backup passphrase");
+                        self.factor
+                            .show(ui, "cold_restore_factor", "Backup passphrase");
                         !self.factor.secret().is_empty()
                     }
                     SelectedBackup::Automatic(_) => {
@@ -121,6 +137,11 @@ impl ColdRestorePanel {
                     self.finish(RestoreOutcome::Cancelled);
                 } else if review {
                     self.stage();
+                } else if self.can_reselect && ui.button("Choose another backup").clicked() {
+                    self.selected = SelectedBackup::Picker(None);
+                    self.factor.clear();
+                    self.operation = None;
+                    self.notice = None;
                 }
             }
             Step::Review(review) => {
@@ -136,17 +157,35 @@ impl ColdRestorePanel {
                     ),
                 };
                 ui.label(help);
-                ui.label(format!(
-                    "Servers: {} current, {} in backup, {} after restore.",
-                    preview.servers_before, preview.servers_in_source, preview.servers_after,
-                ));
+                for (label, counts) in [
+                    ("Current", &preview.current),
+                    ("Backup", &preview.incoming),
+                    ("After restore", &preview.result),
+                ] {
+                    ui.label(format!(
+                        "{label}: {} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands, {} autostart items.",
+                        counts.servers, counts.ssh_hosts, counts.adb_devices, counts.scripts,
+                        counts.saved_commands, counts.autostart_items
+                    ));
+                }
+                let starts = preview.result.autostart_items > 0;
+                if starts {
+                    ui.checkbox(
+                        &mut self.trust_startup,
+                        "I trust these commands to run after unlock",
+                    );
+                }
                 ui.label("An encrypted rollback copy will be verified before any change.");
                 // Focus from the previous step must not carry into confirmation.
                 let (confirm, back) = ui
                     .push_id("cold_restore_confirm_step", |ui| {
                         ui.horizontal_wrapped(|ui| {
                             (
-                                ui.button(label).clicked(),
+                                ui.add_enabled(
+                                    !starts || self.trust_startup,
+                                    egui::Button::new(label),
+                                )
+                                .clicked(),
                                 ui.button("Back to review options").clicked(),
                             )
                         })
@@ -180,12 +219,83 @@ impl ColdRestorePanel {
         }
     }
 
+    fn pick(&mut self, ui: &mut egui::Ui) {
+        let (Step::Choose(destination), SelectedBackup::Picker(choices)) =
+            (&self.step, &mut self.selected)
+        else {
+            return;
+        };
+        ui.label("Choose a private .slbackup or .slvault file, or a verified automatic copy. Backups containing saved login credentials are not supported.");
+        if ui.button("Open encrypted file").clicked() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(
+                    "Encrypted Server Launcher backups",
+                    &["slbackup", "slvault"],
+                )
+                .pick_file()
+            {
+                match ProtectedRestoreSource::open_selected(&path) {
+                    Ok(file) => {
+                        self.selected = SelectedBackup::Portable(file);
+                        self.notice = None;
+                        return;
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+        }
+        let refresh = if choices.is_none() {
+            "Show automatic backups"
+        } else {
+            "Refresh automatic backups"
+        };
+        if ui.button(refresh).clicked() {
+            self.notice = None;
+            *choices = match destination.automatic_snapshots() {
+                Ok(list) => Some(list),
+                Err(error) => {
+                    self.notice = Some(error);
+                    None
+                }
+            };
+        }
+        if let Some(notice) = &self.notice {
+            ui.label(notice);
+        }
+        if ui.button("Cancel restore").clicked() {
+            self.finish(RestoreOutcome::Cancelled);
+            return;
+        }
+        if let Some(list) = choices {
+            if list.is_empty() {
+                ui.label("No automatic backups yet.");
+            }
+            for (index, copy) in list.iter().enumerate() {
+                let modified: chrono::DateTime<chrono::Local> = copy.modified().into();
+                let select = ui
+                    .horizontal_wrapped(|ui| {
+                        let clicked = ui.button(format!("Backup {}", index + 1)).clicked();
+                        ui.label(modified.format("%Y-%m-%d %H:%M:%S %Z").to_string());
+                        clicked
+                    })
+                    .inner;
+                if select {
+                    self.selected = SelectedBackup::Automatic(list.remove(index));
+                    self.notice = None;
+                    break;
+                }
+            }
+        }
+    }
+
     fn stage(&mut self) {
+        self.trust_startup = false;
         let Some(operation) = self.operation else {
             return;
         };
         if let Step::Choose(destination) = self.take_step() {
             let result = match &self.selected {
+                SelectedBackup::Picker(_) => return,
                 SelectedBackup::Portable(selected) => {
                     let Ok(selected) = selected.try_clone() else {
                         self.finish(RestoreOutcome::Refused(

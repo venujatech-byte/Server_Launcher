@@ -1,7 +1,6 @@
 //! A separate, disposable cold restore fixture; no LauncherApp is created.
 
-#[path = "../../../../shared/ui_kit/settings/protected_restore.rs"]
-mod panel;
+use crate::app::protected_restore as panel;
 
 use super::{
     admit, blocked, prepare_credential_free_settings, private_dir, publish_fixture, require,
@@ -63,7 +62,9 @@ pub(super) fn run(automatic: bool) -> Result<(), Box<dyn std::error::Error>> {
         let archived = entries.next().transpose()?
             .ok_or_else(|| io::Error::other("Synthetic automatic backup is missing."))?;
         require(entries.next().is_none(), "Expected one synthetic automatic backup.")?;
-        (ColdRestorePanel::new_automatic(destination, archived.file_name()), archived.path())
+        let selected = destination.automatic_snapshots().map_err(io::Error::other)?
+            .pop().ok_or_else(|| io::Error::other("No authenticated automatic backup."))?;
+        (ColdRestorePanel::new_automatic(destination, selected), archived.path())
     } else {
         let archive = home.path().join("fixed-synthetic-backup.slbackup");
         let payload = prepare_credential_free_settings(ARCHIVE).map_err(io::Error::other)?;

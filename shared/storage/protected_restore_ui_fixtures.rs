@@ -214,10 +214,12 @@ fn reviewed_automatic_source_restores_after_password_change_without_older_factor
     let (f, selected, before) = automatic_fixture();
     let source = fs::read(&selected).unwrap();
     let ctx = egui::Context::default();
-    let mut panel = ColdRestorePanel::new_automatic(
-        active_for_save(&f, NEW_FACTOR),
-        selected.file_name().unwrap().to_owned(),
-    );
+    let mut panel = ColdRestorePanel::select(active_for_save(&f, NEW_FACTOR));
+    let start = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&start, "Review backup").is_none());
+    assert!(text_rect(&start, "Backup 1").is_none());
+    click(&ctx, &mut panel, "Show automatic backups");
+    click(&ctx, &mut panel, "Backup 1");
 
     let choose = draw(&ctx, &mut panel, true, vec![]);
     assert!(text_rect(&choose, "Backup passphrase").is_none());
@@ -249,4 +251,41 @@ fn reviewed_automatic_source_restores_after_password_change_without_older_factor
     let config = reopened.config().unwrap();
     assert_eq!(config.servers[0].key, "new");
     assert_eq!(config.ssh_hosts.len(), 1);
+}
+
+#[test]
+fn ordinary_export_order_and_autostart_consent_are_checked_before_replace() {
+    use crate::app::storage_backup::PortableBackup;
+    use launcher_core::vault::profile::ProtectedRestoreSource;
+
+    let f = Fixture::new(VALID);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let before = fs::read(f.active()).unwrap();
+    let canonical = prepare_credential_free_settings(br#"{"servers":[{"key":"svc","name":"Svc","command":"not executed","autostart":true}],"ssh_hosts":[]}"#).unwrap();
+    // Older portable exports serialize the DTO directly, not in sorted key order.
+    let export = serde_json::to_vec(&PortableBackup::from_bytes(&canonical).unwrap()).unwrap();
+    assert_ne!(export.as_slice(), canonical.as_slice());
+    let input = backup(&f, "manual.slbackup", &export);
+    let link = f.profile().join("alias.slbackup");
+    std::os::unix::fs::symlink(&input, &link).unwrap();
+    assert!(ProtectedRestoreSource::open_selected(&link).is_err());
+
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new(
+        active_for_save(&f, PHRASE),
+        ProtectedRestoreSource::open_selected(&input).unwrap(),
+    );
+    click(&ctx, &mut panel, "Replace all settings");
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    click(&ctx, &mut panel, "Confirm replacement");
+    assert_eq!(panel.outcome(), None);
+    assert_eq!(rollback_count(&f), 0);
+    pristine(&f, &before);
+    click(&ctx, &mut panel, "I trust these commands to run after unlock");
+    click(&ctx, &mut panel, "Confirm replacement");
+    assert!(matches!(panel.outcome(), Some(RestoreOutcome::Restored { .. })));
+    assert_eq!(rollback_count(&f), 1);
+    assert_eq!(load(&f.active(), PHRASE), canonical);
+    assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
 }

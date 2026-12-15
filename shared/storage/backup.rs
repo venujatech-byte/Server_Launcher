@@ -1,6 +1,7 @@
 use super::*;
 
 /// A preview contains counts only. Never retain a decrypted backup in egui state.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BackupPreview {
     pub servers: usize,
     pub ssh_hosts: usize,
@@ -263,5 +264,8 @@ mod restore_plan;
 
 #[cfg(target_os = "linux")]
 #[path = "protected_restore.rs"]
-#[allow(dead_code)] // No production app start, restart, or restore route yet.
 pub(super) mod protected_restore;
+
+#[cfg(target_os = "linux")]
+#[path = "../ui_kit/settings/protected_restore.rs"]
+pub(crate) mod restore_panel;

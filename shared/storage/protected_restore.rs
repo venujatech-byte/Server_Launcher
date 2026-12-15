@@ -5,10 +5,11 @@ use super::{
     admission,
     cold_startup::{admitted_config, encode_candidate, ProtectedStartup, RestoreWriteFailure},
     restore_plan::add_new_servers,
+    BackupPreview, PortableBackup,
 };
 use crate::config::ConfigFile;
-use launcher_core::vault::profile::{ProtectedRestoreSource, ProtectedRollback};
-use std::{ffi::OsStr, fs::File};
+use launcher_core::vault::profile::{AutomaticSnapshot, ProtectedRestoreSource, ProtectedRollback};
+use std::fs::File;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +21,9 @@ pub(crate) enum RestoreOperation {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RestorePreview {
     pub operation: RestoreOperation,
-    pub servers_before: usize,
-    pub servers_in_source: usize,
-    pub servers_after: usize,
+    pub current: BackupPreview,
+    pub incoming: BackupPreview,
+    pub result: BackupPreview,
 }
 
 pub(crate) struct ProtectedRestoreReview {
@@ -56,7 +57,7 @@ impl ProtectedRestoreReview {
 
     pub(crate) fn stage_automatic_recoverable(
         destination: Box<ProtectedStartup>,
-        selected: &OsStr,
+        selected: &AutomaticSnapshot,
         operation: RestoreOperation,
     ) -> Result<Self, (Box<ProtectedStartup>, String)> {
         Self::stage_source(destination, operation, |destination| {
@@ -129,10 +130,18 @@ fn plan(
     let current = destination
         .config()
         .ok_or("Reopen the protected vault before restoring.")?;
-    // Same exact canonical runtime schema used by authenticated startup,
-    // including complete credential refusal and exact portable re-encoding.
-    let incoming = admitted_config(source.recheck()?)?;
-    let servers_in_source = incoming.servers.len();
+    // Manual exports use ordinary serde order. Normalize object order only
+    // after rejecting duplicates and data the typed decoder would lose.
+    let data = source.recheck()?;
+    let admission::StrictJson(raw) =
+        serde_json::from_slice(data).map_err(|_| admission::INVALID)?;
+    let backup = PortableBackup::from_bytes(data)?;
+    let typed = serde_json::to_value(&backup).map_err(|_| admission::INVALID)?;
+    if !admission::preserves_source(&raw, &typed) {
+        return Err(admission::LOSSY.into());
+    }
+    let incoming = admitted_config(&admission::encode(&backup)?)?;
+    let counts = BackupPreview::new(&incoming, true);
     let candidate = match operation {
         RestoreOperation::Replace => incoming,
         RestoreOperation::MergeServers => {
@@ -145,9 +154,9 @@ fn plan(
     };
     let preview = RestorePreview {
         operation,
-        servers_before: current.servers.len(),
-        servers_in_source,
-        servers_after: candidate.servers.len(),
+        current: BackupPreview::new(current, true),
+        incoming: counts,
+        result: BackupPreview::new(&candidate, true),
     };
     let (candidate, bytes) =
         encode_candidate(&candidate).map_err(|_| "The reviewed settings are invalid.")?;

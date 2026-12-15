@@ -1,5 +1,7 @@
 #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
 pub(crate) mod protected_startup_lab;
+#[cfg(target_os = "linux")]
+pub(crate) use storage_backup::restore_panel as protected_restore;
 use crate::theme::CompactTooltip;
 mod workspace;
 #[path = "../../shared/app/servers.rs"]

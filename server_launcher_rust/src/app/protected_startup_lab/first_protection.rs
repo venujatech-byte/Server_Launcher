@@ -1,8 +1,13 @@
-//! The same reviewed transaction a future first-protection UI must use.
+//! The reviewed Linux first-use transaction through its setup controls.
 //! Runs only inside the existing startup lab's disposable profile.
 
 use super::{private_dir, require, ColdStartup, ColdStartupBlock, FACTOR, FIXTURE};
-use crate::app::storage_backup::review_protection;
+use crate::app::{
+    first_protection::fixtures::confirm_ui,
+    runtime_settings::RuntimeSettings,
+    storage_backup::{inspect_first_protection, review_first_protection},
+    ConfigFile,
+};
 use launcher_core::vault::{
     profile::{ConfigRoot, ConfigRootResolution, LegacyAccess},
     Vault,
@@ -28,14 +33,20 @@ pub(super) fn review_and_publish(config_home: &Path, legacy: &Path) -> io::Resul
         .ok_or_else(|| io::Error::other("No fixture profile."))?;
     let held = LegacyAccess::reserve(legacy)?
         .ok_or_else(|| io::Error::other("The fixture legacy lease was not held."))?;
+    let mut snapshot = serde_json::from_slice::<ConfigFile>(FIXTURE)?;
+    (snapshot.theme, snapshot.journal_refresh_interval) =
+        RuntimeSettings::load(&snapshot).saved_fields();
+    let stamp =
+        inspect_first_protection(&resolve(config_home)?, &snapshot).map_err(io::Error::other)?;
     require(
-        review_protection(resolve(config_home)?).is_err(),
+        review_first_protection(resolve(config_home)?, &stamp).is_err(),
         "Review ran while the legacy fixture lease was still held.",
     )?;
     only_legacy(profile)?;
     drop(held);
 
-    let (cancel, preview) = review_protection(resolve(config_home)?).map_err(io::Error::other)?;
+    let (cancel, preview) =
+        review_first_protection(resolve(config_home)?, &stamp).map_err(io::Error::other)?;
     require(
         !preview.encrypted && preview.servers == 0 && preview.ssh_hosts == 0,
         "Fixture protection reviewed an unexpected settings generation.",
@@ -43,12 +54,12 @@ pub(super) fn review_and_publish(config_home: &Path, legacy: &Path) -> io::Resul
     drop(cancel);
     only_legacy(profile)?;
     let (review, fresh_preview) =
-        review_protection(resolve(config_home)?).map_err(io::Error::other)?;
+        review_first_protection(resolve(config_home)?, &stamp).map_err(io::Error::other)?;
     require(
         fresh_preview == preview,
         "Protection review changed after cancellation.",
     )?;
-    review.confirm(FACTOR).map_err(io::Error::other)?;
+    confirm_ui(legacy, config_home, review, fresh_preview, FACTOR)?;
     require(
         matches!(
             ColdStartup::admit(&resolve(config_home)?, None),
@@ -157,7 +168,7 @@ fn refuse_saved_reference(parent: &Path) -> io::Result<()> {
         .mode(0o600)
         .open(&legacy)?
         .write_all(UNSUPPORTED)?;
-    let refused = review_protection(resolve(home.path())?).err();
+    let refused = review_first_protection(resolve(home.path())?, &[0; 32]).err();
     require(
         refused.as_deref() == Some("Settings with saved credentials need a separate migration.")
             && fs::read(legacy)? == UNSUPPORTED

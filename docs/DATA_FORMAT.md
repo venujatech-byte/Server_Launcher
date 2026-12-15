@@ -4,7 +4,13 @@
 
 Legacy profiles use `servers.json`: Linux prefers `$XDG_CONFIG_HOME/server-launcher/` or `~/.config/server-launcher/`; Windows prefers `%LOCALAPPDATA%\Server Launcher`. Legacy search paths remain available to unprotected profiles. JSON is **not encrypted**. Commands, scripts, environment values, headers and extensions may carry secrets even when saved SSH/RDP/VNC passwords use the OS store.
 
-An **already protected Linux profile** uses `.launcher-vault/settings.slvault`. Unlock and restore require a healthy, authenticated destination. A failed unlock never falls back to JSON. The guarded first-protection transaction creates an independent, password-encrypted copy of the exact original bytes at `.launcher-vault/before-protection.slarchive`. It deliberately retains the original plaintext file. Protect it and any earlier copies separately. Exporting a backup does not enable protection.
+A **protected Linux profile** uses `.launcher-vault/settings.slvault`. Unlock and restore require a healthy, authenticated destination. A failed unlock never falls back to JSON. Exporting a backup does not enable protection.
+
+For an eligible Linux profile, use **Settings → Security → Restart to review protection**. Save any changes and finish running tasks first. The launcher must be able to restart safely and use an existing per-user profile directory (mode `0700`) and single-link regular `servers.json` (mode `0600`). This first-use flow is limited to local profiles without saved external credentials, SSH/RDP/VNC, remote trust files, ADB or automatic startup. It does not migrate those features, change permissions or turn them off. Windows does not offer this setup.
+
+Review the counts after restart, enter a new password twice, and confirm encryption. Nothing is published before confirmation. You then need a fresh password entry in the normal unlock window. The transaction creates an independently encrypted copy of the exact original at `.launcher-vault/before-protection.slarchive`. Both encrypted files initially use the same password but have independent encryption keys. Changing the vault password does not change the original archive password. The original plaintext file and any earlier copies remain on disk; protect them separately. Logs and unrelated files are not encrypted by setup.
+
+An interrupted setup can leave `.launcher-vault.preparing`. The launcher preserves that evidence and blocks a plaintext fallback; it does not erase the stage or tell you that protection succeeded. Keep the original and have the profile checked before continuing.
 
 The typed model preserves unknown fields on the root, individual servers and global Remote Desktop settings. Protected admission refuses unsupported saved login credentials and known lossy conversions. Unprotected profiles retain their existing JSON import and export tools; these do not provide encrypted rollback.
 

@@ -16,7 +16,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::{fs::MetadataExt, fs::PermissionsExt, process::CommandExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     rc::Rc,
     thread,
@@ -29,6 +29,9 @@ const STAMP_SIZE: usize = 32;
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
 type Stamp = [u8; STAMP_SIZE];
 
+#[cfg(any(test, all(feature = "protected-startup-lab", debug_assertions)))]
+pub(super) mod fixtures;
+
 /// A receipt is released only after the normal desktop loop certified its
 /// shutdown. A killed parent cannot hand one off, and no file remembers it.
 #[derive(Clone, Default)]
@@ -40,27 +43,32 @@ impl Handoff {
             return Ok(());
         };
         let ticket = ticket_file(&stamp).map_err(window_error)?;
-        let fd = ticket.as_raw_fd();
-        if fd < 3 {
-            return Err(window_error(UNAVAILABLE));
-        }
         let mut launch = Command::new("/proc/self/exe");
+        let fd = transfer_ticket(&mut launch, ticket).map_err(window_error)?;
         launch.arg(MODE).arg(fd.to_string());
-        // The only extra inherited descriptor believes nothing about password
-        // or authorization. The child owns and closes it before opening a UI.
-        // SAFETY: fcntl with fixed arguments is async-signal-safe, and ticket
-        // remains live until self-exec either takes over or reports failure.
-        unsafe {
-            launch.pre_exec(move || {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
         Err(window_error(launch.exec()))
     }
+}
+
+fn transfer_ticket(launch: &mut Command, ticket: File) -> io::Result<i32> {
+    let fd = ticket.as_raw_fd();
+    if fd < 3 {
+        return Err(invalid_ticket());
+    }
+    // No credential or setup approval is transferred. The child owns and
+    // closes the descriptor before its review. The closure owns the file
+    // so a failure cannot reopen an unrelated descriptor.
+    // SAFETY: fcntl with fixed arguments is an async-signal-safe syscall.
+    unsafe {
+        launch.pre_exec(move || {
+            if libc::fcntl(ticket.as_raw_fd(), libc::F_SETFD, 0) == -1 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    Ok(fd)
 }
 
 fn ticket_file(stamp: &Stamp) -> io::Result<File> {
@@ -114,37 +122,50 @@ fn read_stamp(mut ticket: File) -> io::Result<Stamp> {
     Ok(stamp)
 }
 
-fn root_and_environment(path: &Path) -> Result<ConfigRoot, String> {
-    let resolved = ConfigRoot::resolve(
-        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
-        std::env::var_os("HOME").as_deref(),
-    )
-    .map_err(|_| UNAVAILABLE)?;
-    let ConfigRootResolution::Resolved(root) = resolved else {
-        return Err(UNAVAILABLE.into());
-    };
-    check_unsupported_local_state(path)?;
-    Ok(root)
-}
-
-fn check_unsupported_local_state(path: &Path) -> Result<(), String> {
-    if !matches!(
-        fs::symlink_metadata(path.with_file_name("rdp-trust")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound
-    ) {
-        return Err("A legacy remote desktop trust store is present or cannot be verified. First-time protection was not started.".into());
-    }
+fn root_and_environment(path: &Path) -> Result<(ConfigRoot, LocalDependencies), String> {
     let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .filter(|home| home.is_absolute())
         .ok_or(UNAVAILABLE)?;
-    if !matches!(
-        fs::symlink_metadata(home.join(".config/autostart/server_launcher.desktop")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound
-    ) {
-        return Err("Turn off Start at login and check that the startup entry is accessible before reviewing protection.".into());
+    let selected = ConfigRoot::resolve(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        Some(home.as_os_str()),
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    let ConfigRootResolution::Resolved(root) = selected else {
+        return Err(UNAVAILABLE.into());
+    };
+    let dependencies = LocalDependencies::new(path, &home);
+    dependencies.check()?;
+    Ok((root, dependencies))
+}
+
+#[derive(Clone)]
+struct LocalDependencies {
+    trust: PathBuf,
+    autostart: PathBuf,
+}
+
+impl LocalDependencies {
+    fn new(legacy: &Path, home: &Path) -> Self {
+        Self {
+            trust: legacy.with_file_name("rdp-trust"),
+            autostart: home.join(".config/autostart/server_launcher.desktop"),
+        }
     }
-    Ok(())
+
+    fn check(&self) -> Result<(), String> {
+        fn absent(path: &Path) -> bool {
+            matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        }
+        if !absent(&self.trust) {
+            return Err("A legacy remote desktop trust store is present or cannot be verified. First-time protection was not started.".into());
+        }
+        if !absent(&self.autostart) {
+            return Err("Turn off Start at login and check that the startup entry is accessible before reviewing protection.".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -195,7 +216,7 @@ impl LauncherApp {
             return Err(UNAVAILABLE.into());
         }
         self.idle_desktop(ctx)?;
-        let root = root_and_environment(&self.config_path)?;
+        let (root, _) = root_and_environment(&self.config_path)?;
         let stamp =
             inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))?;
         self.seal_desktop(ctx)?;
@@ -223,7 +244,10 @@ pub(crate) fn run(
     }
     let stamp = read_ticket(args).map_err(window_error)?;
     let path = ConfigFile::default_path();
-    let review = root_and_environment(&path).and_then(|root| review_first_protection(root, &stamp));
+    let review = root_and_environment(&path).and_then(|(root, dependencies)| {
+        let (review, preview) = review_first_protection(root, &stamp)?;
+        Ok(Review::new(review, preview, dependencies))
+    });
     let output = Rc::new(Cell::new(false));
     let accepted = output.clone();
     let scratch = tempfile::tempdir().map_err(window_error)?;
@@ -240,19 +264,10 @@ pub(crate) fn run(
         options,
         Box::new(move |_| {
             let phase = match review {
-                Ok((review, preview)) => Phase::Review(Box::new(Review {
-                    review,
-                    preview,
-                    password: None,
-                    expires: Instant::now() + REVIEW_TIMEOUT,
-                })),
+                Ok(review) => Phase::Review(Box::new(review)),
                 Err(reason) => Phase::Refused(reason),
             };
-            Ok(Box::new(SetupWindow {
-                path,
-                phase,
-                accepted,
-            }))
+            Ok(Box::new(SetupWindow { phase, accepted }))
         }),
     )?;
     Ok(output.get())
@@ -263,6 +278,23 @@ struct Review {
     preview: BackupPreview,
     password: Option<NewPassword>,
     expires: Instant,
+    dependencies: LocalDependencies,
+}
+
+impl Review {
+    fn new(
+        review: ReviewedMigration,
+        preview: BackupPreview,
+        dependencies: LocalDependencies,
+    ) -> Self {
+        Self {
+            review,
+            preview,
+            dependencies,
+            password: None,
+            expires: Instant::now() + REVIEW_TIMEOUT,
+        }
+    }
 }
 
 enum Phase {
@@ -273,7 +305,6 @@ enum Phase {
 }
 
 struct SetupWindow {
-    path: std::path::PathBuf,
     phase: Phase,
     accepted: Rc<Cell<bool>>,
 }
@@ -288,16 +319,16 @@ impl SetupWindow {
         let Review {
             review,
             password: Some(password),
+            dependencies,
             ..
         } = *form
         else {
             return;
         };
-        let path = self.path.clone();
         self.phase = match thread::Builder::new()
             .name("First protection".into())
             .spawn(move || {
-                check_unsupported_local_state(&path)?;
+                dependencies.check()?;
                 review.confirm(password.value().ok_or(UNAVAILABLE)?)
             }) {
             Ok(thread) => Phase::Saving(thread),
@@ -306,14 +337,14 @@ impl SetupWindow {
     }
 
     fn show(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx();
+        let ctx = ui.ctx().clone();
         let close = |ctx: &Context| ctx.send_viewport_cmd(ViewportCommand::Close);
         ui.heading("Protect Server Launcher settings");
         match &mut self.phase {
             Phase::Review(form) => {
                 if ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape))
                 {
-                    close(ctx);
+                    close(&ctx);
                     return;
                 }
                 let paused = ui
@@ -388,7 +419,7 @@ impl SetupWindow {
                 ui.label("Enter your new password on the normal unlock screen. Setup did not sign you in.");
                 if ui.button("Continue to unlock").clicked() {
                     self.accepted.set(true);
-                    close(ctx);
+                    close(&ctx);
                 }
             }
             Phase::Refused(reason) => {
@@ -397,7 +428,7 @@ impl SetupWindow {
                     "The original settings were retained. Check the profile before reopening.",
                 );
                 if ui.button("Close").clicked() {
-                    close(ctx);
+                    close(&ctx);
                 }
             }
         }

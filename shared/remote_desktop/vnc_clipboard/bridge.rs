@@ -182,6 +182,30 @@ done
                         if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
                             return Err("Could not access the VNC X11 clipboard. SSH must use the VNC desktop user.".to_owned());
                         }
+                        // A ready image must not wait for the separate URI lookup.
+                        let image_result = match output.stdout.as_slice() {
+                            b"unchanged\n" => Ok(()),
+                            [] => {
+                                previous = None;
+                                Ok(())
+                            }
+                            bytes if images && receive_images.load(Ordering::Acquire) => {
+                                let digest = Sha256::digest(bytes);
+                                if previous == Some(digest) {
+                                    Ok(())
+                                } else {
+                                    decode_clipboard_image(bytes, limit).map(|image| {
+                                        previous = Some(digest);
+                                        worker_mailbox.lock().unwrap().incoming = Some(image);
+                                        ctx.request_repaint();
+                                    })
+                                }
+                            }
+                            _ => Ok(()),
+                        };
+                        if images && worker_mailbox.lock().unwrap().received_image_bytes.take().is_some() {
+                            ctx.request_repaint();
+                        }
                         let file_output = if images && receive_files {
                             let command = format!(
                                 "{prefix}{}",
@@ -204,32 +228,13 @@ done
                         }
                         if !images && files.is_some() {
                             previous = None;
-                            return Ok(());
                         }
-                        if output.stdout == b"unchanged\n" {
-                            return Ok(());
-                        }
-                        if output.stdout.is_empty() {
-                            previous = None;
-                            return Ok(());
-                        }
-                        if !images || !receive_images.load(Ordering::Acquire) {
-                            return Ok(());
-                        }
-                        let digest = Sha256::digest(&output.stdout);
-                        if previous != Some(digest) {
-                            let image = decode_clipboard_image(&output.stdout, limit)?;
-                            previous = Some(digest);
-                            worker_mailbox.lock().unwrap().incoming = Some(image);
-                            ctx.request_repaint();
-                        }
-                        Ok(())
+                        image_result
                     })
                 } else {
                     Ok(())
                 };
-                // Keep progress visible through file lookup, hash and decode. A
-                // completed image stays pending until handed to the native worker.
+                // Clear the byte phase on photo handoff or transport failure.
                 if worker_mailbox.lock().unwrap().received_image_bytes.take().is_some() {
                     ctx.request_repaint();
                 }

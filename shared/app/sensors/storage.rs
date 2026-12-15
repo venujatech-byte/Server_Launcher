@@ -1,4 +1,71 @@
 use super::*;
+use crate::sensors::{DiskInfo, PhysicalDiskInfo};
+use std::borrow::Cow;
+
+// Physical inventory already contains every field a card needs. Allocate only
+// when the host exposed mounted volumes but no physical devices.
+fn storage_rows<'a>(
+    physical: &'a [PhysicalDiskInfo],
+    mounts: &[DiskInfo],
+) -> Cow<'a, [PhysicalDiskInfo]> {
+    if !physical.is_empty() || mounts.is_empty() {
+        return Cow::Borrowed(physical);
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for d in mounts {
+        let name = if cfg!(windows) { d.mount_point.as_str() } else { d.name.trim_start_matches("/dev/") };
+        if !seen.insert(name) {
+            continue;
+        }
+        let model = if d.fs_type.is_empty() {
+            format!("Volume ({})", d.mount_point)
+        } else {
+            format!("{} Storage ({})", d.fs_type.to_uppercase(), d.mount_point)
+        };
+        rows.push(PhysicalDiskInfo {
+            name: name.to_owned(), model,
+            total_bytes: d.total_bytes,
+            read_rate_bps: d.read_rate_bps,
+            write_rate_bps: d.write_rate_bps,
+            disk_rates_available: d.disk_rates_available,
+            ..Default::default()
+        });
+    }
+    Cow::Owned(rows)
+}
+
+#[cfg(test)]
+mod storage_row_tests {
+    use super::*;
+
+    #[test]
+    fn borrows_inventory_even_with_mounts_and_handles_empty_hosts() {
+        let physical = [PhysicalDiskInfo { name: "sda".into(), ..Default::default() }];
+        let rows = storage_rows(&physical, &[DiskInfo::default()]);
+        assert!(matches!(rows, Cow::Borrowed(_)));
+        assert!(std::ptr::eq(&rows[0], &physical[0]));
+        assert!(storage_rows(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn volume_fallback_preserves_first_sample_without_inventing_hardware() {
+        let first = DiskInfo {
+            name: "/dev/sda1".into(), mount_point: "/var".into(), fs_type: "ext4".into(),
+            read_rate_bps: 42.0, write_rate_bps: 7.5, disk_rates_available: true,
+            ..Default::default()
+        };
+        let duplicate = DiskInfo { read_rate_bps: 0.0, ..first.clone() };
+        let rows = storage_rows(&[], &[first, duplicate]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, if cfg!(windows) { "/var" } else { "sda1" });
+        assert_eq!(rows[0].model, "EXT4 Storage (/var)");
+        assert_eq!((rows[0].read_rate_bps, rows[0].write_rate_bps), (42.0, 7.5));
+        assert!(rows[0].disk_rates_available);
+        assert_eq!((rows[0].is_ssd, rows[0].partition_count), (None, None));
+    }
+}
 
 impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
@@ -181,49 +248,28 @@ impl LauncherApp {
                 ui.add_space(8.0);
 
                 // 3. Drives Grid (Storage 1, Storage 2, Storage 3... in 2-column paired layout)
-                let drives_list: Vec<(String, String, u64, Option<bool>, Option<usize>, f64, f64, bool)> = if !snap.physical_disks.is_empty() {
-                    snap.physical_disks
-                        .iter()
-                        .map(|d| (d.name.clone(), d.model.clone(), d.total_bytes, d.is_ssd, d.partition_count, d.read_rate_bps, d.write_rate_bps, d.disk_rates_available))
-                        .collect()
-                } else if !snap.disks.is_empty() {
-                    let mut seen = std::collections::HashSet::new();
-                    let mut synthesized = Vec::new();
-                    for d in &snap.disks {
-                        let clean = if cfg!(windows) { d.mount_point.clone() } else { d.name.trim_start_matches("/dev/").to_string() };
-                        if seen.insert(clean.clone()) {
-                            let is_ssd = None;
-                            let model = if !d.fs_type.is_empty() {
-                                format!("{} Storage ({})", d.fs_type.to_uppercase(), d.mount_point)
-                            } else {
-                                format!("Volume ({})", d.mount_point)
-                            };
-                            synthesized.push((clean, model, d.total_bytes, is_ssd, None, d.read_rate_bps, d.write_rate_bps, d.disk_rates_available));
-                        }
-                    }
-                    synthesized
-                } else {
-                    Vec::new()
-                };
+                let drives_list = storage_rows(&snap.physical_disks, &snap.disks);
 
                 if self.selected_disk_idx >= drives_list.len() {
                     self.selected_disk_idx = 0;
                 }
                 let d1_phys = snap.physical_disks.get(self.selected_disk_idx);
-                let primary_drive_name = drives_list.first().map(|d| d.0.clone()).unwrap_or_else(|| "Unavailable".to_string());
+                let primary_drive_name = drives_list.first().map_or("Unavailable", |d| d.name.as_str());
 
                 let current_selected_idx = self.selected_disk_idx;
                 let mut clicked_drive_idx: Option<usize> = None;
 
-                let render_drive_card = |ui: &mut Ui, idx: usize, d_name: &str, d_model: &str, d_bytes: u64, d_is_ssd: Option<bool>, d_part_count: Option<usize>, d_read_bps: f64, d_write_bps: f64, rates_available: bool, is_selected: bool, clicked_slot: &mut Option<usize>| {
-                    let d_phys_gb = d_bytes as f64 / 1e9;
+                let mut render_drive_card = |ui: &mut Ui, idx: usize, drive: &PhysicalDiskInfo| {
+                    let is_selected = idx == current_selected_idx;
+                    let d_name = drive.name.as_str();
+                    let d_phys_gb = drive.total_bytes as f64 / 1e9;
                     let physical_disk = snap.physical_disks.iter()
                         .find(|disk| disk.name.trim_start_matches("/dev/") == d_name.trim_start_matches("/dev/"));
                     let partitions = physical_disk.map(|disk| disk.partitions.as_slice()).unwrap_or(&[]);
                     let d_mount = snap.disks.iter().find(|disk| disk.mount_point == d_name || disk_owns_mount(d_name, partitions, &disk.name));
 
-                    let d_read_str = rates_available.then(|| crate::sensors::format_rate(d_read_bps)).unwrap_or_else(|| "—".to_string());
-                    let d_write_str = rates_available.then(|| crate::sensors::format_rate(d_write_bps)).unwrap_or_else(|| "—".to_string());
+                    let d_read_str = drive.disk_rates_available.then(|| crate::sensors::format_rate(drive.read_rate_bps)).unwrap_or_else(|| "—".to_string());
+                    let d_write_str = drive.disk_rates_available.then(|| crate::sensors::format_rate(drive.write_rate_bps)).unwrap_or_else(|| "—".to_string());
 
                     let (d_used, d_tot, d_pct, d_fs, is_mounted, mount_pt) = if let Some(m) = d_mount {
                         let u = m.used_bytes as f64 / 1e9;
@@ -254,7 +300,7 @@ impl LauncherApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(if d_is_ssd == Some(true) { crate::lucide::STORAGE } else { crate::lucide::HARD_DRIVE }).size(15.0).color(accent));
+                                ui.label(RichText::new(if drive.is_ssd == Some(true) { crate::lucide::STORAGE } else { crate::lucide::HARD_DRIVE }).size(15.0).color(accent));
                                 ui.add_space(4.0);
 
                                 ui.vertical(|ui| {
@@ -270,8 +316,8 @@ impl LauncherApp {
                                         let dot_col = if is_selected { accent } else { p.text_muted };
                                         ui.painter().circle_filled(dot_rect.center(), 2.8, dot_col);
                                     });
-                                    let media_label = if physical_disk.is_none() { "Volume" } else { match d_is_ssd { Some(true) => "SSD", Some(false) => "HDD", None => "Disk" } };
-                                    ui.add(egui::Label::new(RichText::new(format!("{} • {} {:.1} GB", media_label, d_model, d_phys_gb)).size(9.5).monospace().color(p.text_muted)).truncate());
+                                    let media_label = if physical_disk.is_none() { "Volume" } else { match drive.is_ssd { Some(true) => "SSD", Some(false) => "HDD", None => "Disk" } };
+                                    ui.add(egui::Label::new(RichText::new(format!("{} • {} {:.1} GB", media_label, drive.model, d_phys_gb)).size(9.5).monospace().color(p.text_muted)).truncate());
                                 });
 
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -292,7 +338,7 @@ impl LauncherApp {
                                         });
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             let partition_label = if physical_disk.is_none() { "VOLUME".to_string() } else {
-                                                d_part_count.map_or_else(|| "PARTITIONS N/A".to_string(), |count| format!("{count} PARTITION{}", if count == 1 { "" } else { "S" }))
+                                                drive.partition_count.map_or_else(|| "PARTITIONS N/A".to_string(), |count| format!("{count} PARTITION{}", if count == 1 { "" } else { "S" }))
                                             };
                                             ui.label(RichText::new(partition_label).size(9.0).monospace().color(p.text_muted));
                                         });
@@ -372,7 +418,7 @@ impl LauncherApp {
 
                     let interact = ui.interact(resp.response.rect, ui.make_persistent_id(format!("drive_card_sel_{}", idx)), egui::Sense::click());
                     if interact.clicked() {
-                        *clicked_slot = Some(idx);
+                        clicked_drive_idx = Some(idx);
                     }
                 };
 
@@ -445,16 +491,12 @@ impl LauncherApp {
 
                 for (chunk_idx, chunk) in drives_list.chunks(2).enumerate() {
                     ui.columns(2, |cols| {
-                        let d1 = &chunk[0];
-                        let idx1 = chunk_idx * 2;
-                        render_drive_card(&mut cols[0], idx1, &d1.0, &d1.1, d1.2, d1.3, d1.4, d1.5, d1.6, d1.7, idx1 == current_selected_idx, &mut clicked_drive_idx);
-
-                        if chunk.len() > 1 {
-                            let d2 = &chunk[1];
-                            let idx2 = chunk_idx * 2 + 1;
-                            render_drive_card(&mut cols[1], idx2, &d2.0, &d2.1, d2.2, d2.3, d2.4, d2.5, d2.6, d2.7, idx2 == current_selected_idx, &mut clicked_drive_idx);
+                        let idx = chunk_idx * 2;
+                        render_drive_card(&mut cols[0], idx, &chunk[0]);
+                        if let Some(second) = chunk.get(1) {
+                            render_drive_card(&mut cols[1], idx + 1, second);
                         } else {
-                            render_unpopulated_card(&mut cols[1], idx1 + 2);
+                            render_unpopulated_card(&mut cols[1], idx + 2);
                         }
                     });
                     ui.add_space(8.0);
@@ -467,9 +509,9 @@ impl LauncherApp {
                 // 4. Live Throughput Activity (60s Window)
                 let active_disk_idx = if drives_list.is_empty() { 0 } else { self.selected_disk_idx.min(drives_list.len() - 1) };
                 let (active_disk_name, active_read_mb, active_write_mb, active_rates_available) = if let Some(d) = drives_list.get(active_disk_idx) {
-                    (d.0.clone(), d.5 / 1_000_000.0, d.6 / 1_000_000.0, d.7)
+                    (d.name.as_str(), d.read_rate_bps / 1_000_000.0, d.write_rate_bps / 1_000_000.0, d.disk_rates_available)
                 } else {
-                    (primary_drive_name.clone(), read_mb, write_mb, snap.total_disk_rates_available)
+                    (primary_drive_name, read_mb, write_mb, snap.total_disk_rates_available)
                 };
 
                 Frame::none()
@@ -485,7 +527,7 @@ impl LauncherApp {
                             if drives_list.len() > 1 {
                                 for (i, d) in drives_list.iter().enumerate() {
                                     let is_active = i == active_disk_idx;
-                                    let pill_txt = format!("Disk {} • {}", i + 1, d.0);
+                                    let pill_txt = format!("Disk {} • {}", i + 1, d.name);
                                     let pill_bg = if is_active {
                                         accent_with_alpha(accent, 35)
                                     } else {
@@ -542,8 +584,8 @@ impl LauncherApp {
                             (&self.disk_write_history, &self.disk_read_history)
                         } else {
                             (
-                                self.per_disk_write_history.get(&active_disk_name).unwrap_or(&empty_history),
-                                self.per_disk_read_history.get(&active_disk_name).unwrap_or(&empty_history),
+                                self.per_disk_write_history.get(active_disk_name).unwrap_or(&empty_history),
+                                self.per_disk_read_history.get(active_disk_name).unwrap_or(&empty_history),
                             )
                         };
                         draw_disk_waveform(ui, 130.0, w_hist, r_hist, accent);

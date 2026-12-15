@@ -146,9 +146,7 @@ fn plan(
         RestoreOperation::Replace => incoming,
         RestoreOperation::MergeServers => {
             let mut current = current.clone();
-            let defaults =
-                admission::admit_for_runtime(br#"{"servers":[],"ssh_hosts":[]}"#)?.config;
-            add_new_servers(&mut current, incoming, &defaults)?;
+            add_new_servers(&mut current, incoming)?;
             current
         }
     };

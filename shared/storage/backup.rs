@@ -8,6 +8,7 @@ pub(crate) struct BackupPreview {
     pub adb_devices: usize,
     pub scripts: usize,
     pub saved_commands: usize,
+    pub downloads: usize,
     pub autostart_items: usize,
     pub encrypted: bool,
 }
@@ -163,6 +164,7 @@ impl BackupPreview {
             adb_devices: cfg.adb_devices.len(),
             scripts: cfg.scripts.len(),
             saved_commands: cfg.saved_commands.len(),
+            downloads: cfg.package_downloads.values().map(Vec::len).sum(),
             autostart_items: cfg.servers.iter().filter(|s| s.autostart).count()
                 + cfg.scripts.iter().filter(|s| s.autostart).count(),
             encrypted,

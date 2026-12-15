@@ -4,7 +4,7 @@
 use super::{
     admission::{self, admit, preserves_source, StrictJson},
     restore_plan::{add_new_servers, UNSUPPORTED_MERGE},
-    ConfigFile, PortableBackup,
+    PortableBackup,
 };
 use launcher_core::vault::{self, UnlockedVault, Vault};
 use std::path::{Path, PathBuf};
@@ -107,7 +107,7 @@ fn plan(
     let candidate = match operation {
         Operation::Replace => incoming,
         Operation::Merge => {
-            add_new_servers(&mut current.config, incoming.config, &ConfigFile::default())?;
+            add_new_servers(&mut current.config, incoming.config)?;
             current
         }
     };
@@ -359,15 +359,17 @@ fn stale_generation_or_blocked_rollback_does_not_publish() {
 }
 
 #[test]
-fn fixture_merge_declines_existing_keys_and_settings_outside_server_records() {
+fn fixture_merge_declines_a_noop_even_if_other_settings_differ() {
     for input in [
         ORIGINAL,
         br#"{"servers":[{"key":"a","name":"Changed","command":"unused"}],"ssh_hosts":[]}"#,
-        br#"{"servers":[{"key":"b","name":"New","command":"unused"}],"ssh_hosts":[],"theme":"dark"}"#,
+        br#"{"servers":[],"ssh_hosts":[],"theme":"dark"}"#,
     ] {
         let result = plan(admit(ORIGINAL).unwrap(), admit(input).unwrap(), Operation::Merge, Format::Legacy);
         assert!(matches!(result, Err(reason) if reason == UNSUPPORTED_MERGE));
     }
+    let ambiguous = br#"{"servers":[{"key":" a","name":"Other","command":"unused"}],"ssh_hosts":[]}"#;
+    assert!(plan(admit(ORIGINAL).unwrap(), admit(ambiguous).unwrap(), Operation::Merge, Format::Legacy).is_err());
 }
 
 #[test]

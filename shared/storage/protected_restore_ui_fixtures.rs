@@ -289,3 +289,46 @@ fn ordinary_export_order_and_autostart_consent_are_checked_before_replace() {
     assert_eq!(load(&f.active(), PHRASE), canonical);
     assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
 }
+
+#[test]
+fn merge_full_backup_preserves_existing_records_settings_and_opaque_fields() {
+    let current = br#"{
+        "servers":[{"key":"keep","name":"Keep","command":"original","opaque":42}],
+        "ssh_hosts":[],"theme":"dark","future":{"keep":true},
+        "saved_commands":[{"id":"local","name":"Here","command":"untouched"}]
+    }"#;
+    let incoming = br#"{
+        "servers":[{"key":"keep","name":"Conflict","command":"different","autostart":true},
+                   {"key":"add","name":"Add","command":"new","opaque":11}],
+        "ssh_hosts":[{"id":"other","name":"Elsewhere","host":"offline.invalid"}],
+        "theme":"light","app_autostart":true,"future":{"replace":true},
+        "scripts":[{"id":"skip","name":"Other","script":"unused","autostart":true}]
+    }"#;
+    let f = Fixture::new(current);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let before = fs::read(f.active()).unwrap();
+    let bytes = prepare_credential_free_settings(incoming).unwrap();
+    let input = backup(&f, "mixed.slbackup", &bytes);
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
+    click(&ctx, &mut panel, "Merge new servers");
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    let review = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&review, "Servers to add: 1. Matching keys skipped: 1. Other records skipped: 2.").is_some());
+    assert!(text_rect(&review, "I trust these commands to run after unlock").is_none());
+    assert_eq!(fs::read(f.active()).unwrap(), before);
+    assert_eq!(rollback_count(&f), 0);
+    click(&ctx, &mut panel, "Confirm merge");
+    let Some(RestoreOutcome::Restored { rollback_name, .. }) = panel.outcome() else {
+        panic!("mixed merge failed");
+    };
+    assert_eq!(fs::read(f.stage().join(rollback_name)).unwrap(), before);
+    let mut expected: serde_json::Value = serde_json::from_slice(current).unwrap();
+    let source: serde_json::Value = serde_json::from_slice(incoming).unwrap();
+    expected["servers"].as_array_mut().unwrap().push(source["servers"][1].clone());
+    let expected = prepare_credential_free_settings(&serde_json::to_vec(&expected).unwrap()).unwrap();
+    assert_eq!(load(&f.active(), PHRASE), expected);
+    assert_eq!(load(&input, SOURCE_PHRASE), bytes);
+    assert_eq!(fs::read(f.legacy()).unwrap(), current);
+}

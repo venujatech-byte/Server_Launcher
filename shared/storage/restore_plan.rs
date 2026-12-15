@@ -1,23 +1,29 @@
 //! The additive server-only rule shared by cold and ordinary review fixtures.
-use crate::config::ConfigFile;
+use crate::config::{validate_ids, ConfigFile};
+use std::collections::HashSet;
 
 pub(super) const UNSUPPORTED_MERGE: &str =
-    "Merge can only add new servers; existing records and other settings are unchanged.";
+    "No new server keys to add. Existing servers and settings are unchanged.";
 
 pub(super) fn add_new_servers(
     current: &mut ConfigFile,
     mut incoming: ConfigFile,
-    defaults: &ConfigFile,
 ) -> Result<(), String> {
-    let servers = std::mem::take(&mut incoming.servers);
-    let value = |cfg: &ConfigFile| serde_json::to_value(cfg).map_err(|_| UNSUPPORTED_MERGE);
-    if value(&incoming)? != value(defaults)?
-        || servers
-            .iter()
-            .any(|server| current.servers.iter().any(|entry| entry.key == server.key))
-    {
+    for config in [&*current, &incoming] {
+        validate_ids(config)?;
+        // The server editor trims keys. Never create two records that would
+        // become the same identity as soon as one is edited.
+        if config.servers.iter().any(|s| s.key.trim() != s.key) {
+            return Err("Resolve whitespace in server keys before merging.".into());
+        }
+    }
+    let existing: HashSet<_> = current.servers.iter().map(|s| s.key.as_str()).collect();
+    incoming
+        .servers
+        .retain(|s| !existing.contains(s.key.as_str()));
+    if incoming.servers.is_empty() {
         return Err(UNSUPPORTED_MERGE.into());
     }
-    current.servers.extend(servers);
+    current.servers.extend(incoming.servers);
     Ok(())
 }

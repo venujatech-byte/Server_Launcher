@@ -147,10 +147,23 @@ impl ColdRestorePanel {
             Step::Review(review) => {
                 let preview = review.preview();
                 let (label, help) = match preview.operation {
-                    RestoreOperation::MergeServers => (
-                        "Confirm merge",
-                        "Add new servers. Existing servers and all other settings stay unchanged.",
-                    ),
+                    RestoreOperation::MergeServers => {
+                        let incoming = &preview.incoming;
+                        let added = preview.result.servers - preview.current.servers;
+                        let skipped = incoming.servers - added;
+                        let others = incoming.ssh_hosts
+                            + incoming.adb_devices
+                            + incoming.scripts
+                            + incoming.saved_commands
+                            + incoming.downloads;
+                        ui.label(format!(
+                            "Servers to add: {added}. Matching keys skipped: {skipped}. Other records skipped: {others}."
+                        ));
+                        (
+                            "Confirm merge",
+                            "Keep existing servers and all app settings. Add only new servers.",
+                        )
+                    }
                     RestoreOperation::Replace => (
                         "Confirm replacement",
                         "Replace all settings with the backup, not just its servers.",
@@ -163,9 +176,9 @@ impl ColdRestorePanel {
                     ("After restore", &preview.result),
                 ] {
                     ui.label(format!(
-                        "{label}: {} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands, {} autostart items.",
+                        "{label}: {} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands, {} downloads, {} autostart items.",
                         counts.servers, counts.ssh_hosts, counts.adb_devices, counts.scripts,
-                        counts.saved_commands, counts.autostart_items
+                        counts.saved_commands, counts.downloads, counts.autostart_items
                     ));
                 }
                 let starts = preview.result.autostart_items > 0;

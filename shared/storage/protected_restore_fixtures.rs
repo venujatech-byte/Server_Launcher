@@ -103,7 +103,10 @@ fn wrong_factor_lossy_schema_credentials_and_merge_policy_never_prepare_rollback
     let valid = prepare_credential_free_settings(INCOMING).unwrap();
     let selected = backup(&f, "legitimate.slbackup", &valid);
     let lossy = backup(&f, "lossy.slbackup", br#"{"backup_version":1,"config":{"servers":[],"ssh_hosts":[],"ssh_idle":{"unknown":true}},"credentials":{}}"#);
-    let credentials = backup(&f, "credentials.slbackup", br#"{"backup_version":1,"config":{"servers":[],"ssh_hosts":[{"id":"synthetic","name":"fixture","host":"offline.invalid"}]},"credentials":{"synthetic":{"ssh":"synthetic authentication","rdp":"","vnc":""}}}"#);
+    let credentials = backup(&f, "credentials.slbackup", br#"{"backup_version":1,"config":{"servers":[{"key":"add","name":"No","command":"unused"}],"ssh_hosts":[{"id":"synthetic","name":"fixture","host":"offline.invalid"}]},"credentials":{"synthetic":{"ssh":"synthetic authentication","rdp":"","vnc":""}}}"#);
+    let duplicates = backup(&f, "dupe.slbackup", br#"{"backup_version":1,"config":{"servers":[
+        {"key":"same","name":"Old","command":"a"},{"key":"same","name":"New","command":"b"}
+    ],"ssh_hosts":[]},"credentials":{}}"#);
     let settings = backup(
         &f,
         "other-settings.slbackup",
@@ -112,7 +115,9 @@ fn wrong_factor_lossy_schema_credentials_and_merge_policy_never_prepare_rollback
     for (path, factor, operation) in [
         (selected, WRONG, RestoreOperation::Replace),
         (lossy, SOURCE_PHRASE, RestoreOperation::Replace),
-        (credentials, SOURCE_PHRASE, RestoreOperation::Replace),
+        (credentials.clone(), SOURCE_PHRASE, RestoreOperation::Replace),
+        (credentials, SOURCE_PHRASE, RestoreOperation::MergeServers),
+        (duplicates, SOURCE_PHRASE, RestoreOperation::MergeServers),
         (settings, SOURCE_PHRASE, RestoreOperation::MergeServers),
     ] {
         let source = fs::read(&path).unwrap();

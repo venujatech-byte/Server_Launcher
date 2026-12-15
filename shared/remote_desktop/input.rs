@@ -36,9 +36,8 @@ pub(crate) struct Capture {
     wheel: Vec2,
     left_handed_mouse: bool,
     disable_smooth_scrolling: bool,
-    #[cfg(windows)]
+    // The Windows hook can own modifiers; the egui path owns them otherwise.
     native_modifiers: bool,
-    #[cfg(windows)]
     paste_from_ui: bool,
 }
 
@@ -112,7 +111,6 @@ impl Capture {
                 Event::Copy | Event::Cut | Event::Paste(_)
                     if self.active || self.keyboard_capture =>
                 {
-                    #[cfg(windows)]
                     if matches!(event, Event::Paste(_)) {
                         self.paste_from_ui = true;
                     }
@@ -196,11 +194,11 @@ impl Capture {
                     modifiers,
                     ..
                 } if self.active || self.keyboard_capture => {
-                    #[cfg(windows)]
                     if !pressed && matches!(key, Key::V | Key::Insert) {
                         let paste_from_ui = std::mem::take(&mut self.paste_from_ui);
-                        // egui drops the V press when its local text clipboard is empty.
-                        if key == Key::V && modifiers.ctrl && !modifiers.alt
+                        // egui-winit consumes Ctrl+V on press, but emits Paste only for text.
+                        // An image-only clipboard leaves just the release on Linux as well.
+                        if key == Key::V && modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd
                             && !self.native_modifiers && !paste_from_ui && !self.held.contains_key(&key)
                         {
                             self.sync_modifiers(modifiers, &mut send);
@@ -290,10 +288,7 @@ impl Capture {
     }
 
     fn release_keys(&mut self, mut send: impl FnMut(Input)) {
-        #[cfg(windows)]
-        {
-            self.paste_from_ui = false;
-        }
+        self.paste_from_ui = false;
         for (_, (keysym, physical_key)) in self.held.drain() {
             send(Input::Key {
                 keysym,
@@ -529,11 +524,10 @@ mod tests {
         assert_eq!(keys, [(0x63, true), (0x63, false), (0xffe1, false), (0xffe3, false)]);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn ctrl_shift_paste_is_forwarded_once_with_or_without_local_text() {
-        let modifiers = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
-        for has_local_text in [false, true] {
+    fn paste_is_forwarded_once_with_or_without_local_text() {
+        for (shift, has_local_text) in [(false, false), (false, true), (true, false), (true, true)] {
+            let modifiers = Modifiers { ctrl: true, shift, command: true, ..Modifiers::NONE };
             let mut capture = Capture::new(false, false);
             let mut events = Vec::new();
             if has_local_text {
@@ -553,7 +547,35 @@ mod tests {
                         keys.push((keysym, pressed));
                     }
                 });
-            assert_eq!(keys, [(0xffe1, true), (0xffe3, true), (0x76, true), (0x76, false)]);
+            let mut expected = vec![(0xffe3, true), (0x76, true), (0x76, false)];
+            if shift { expected.insert(0, (0xffe1, true)); }
+            assert_eq!(keys, expected);
+        }
+    }
+
+    #[test]
+    fn paste_release_respects_focus_native_ownership_and_real_key_down() {
+        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        for (focused, hook, modifiers, down, expected) in [
+            (false, false, ctrl, false, 0),
+            (true, true, ctrl, false, 0),
+            (true, false, Modifiers::NONE, false, 0),
+            (true, false, Modifiers { alt: true, ..ctrl }, false, 0),
+            (true, false, ctrl, true, 2),
+        ] {
+            let mut capture = Capture::new(false, false);
+            capture.native_modifiers = hook;
+            let key = |pressed| Event::Key {
+                key: Key::V, physical_key: Some(Key::V), pressed, repeat: false, modifiers,
+            };
+            let mut forwarded = Vec::new();
+            for event in down.then(|| key(true)).into_iter().chain([key(false)]) {
+                capture.events([&event], modifiers, focused, Rect::NOTHING, Rect::NOTHING,
+                    [0, 0], None, |e| {
+                        if let Input::Key { keysym: 0x76, pressed, .. } = e { forwarded.push(pressed); }
+                    });
+            }
+            assert_eq!(forwarded, [true, false][..expected]);
         }
     }
 

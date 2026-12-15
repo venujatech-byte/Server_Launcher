@@ -19,6 +19,10 @@ const POLL: Duration = Duration::from_millis(25);
 const IDLE_POLL: Duration = Duration::from_millis(500);
 const MAX_LINE: usize = 64 * 1024;
 
+// Optional bounded receipt/control polls are owned by the same supervisor
+// as the child. The poll receives the actual spawned child PID.
+pub(super) type ChildObserver = Box<dyn FnMut(u32) -> io::Result<()> + Send>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ViewerRetirement {
     Open,
@@ -75,6 +79,18 @@ impl OwnedViewers {
         errors: impl FnOnce(ChildStderr) -> bool + Send + 'static,
         notice: impl FnOnce(Option<ExitStatus>, bool) + Send + 'static,
     ) -> io::Result<Control> {
+        self.start_observed(spawn, frame, None, output, errors, notice)
+    }
+
+    pub(super) fn start_observed(
+        &mut self,
+        spawn: impl FnOnce() -> io::Result<Child>,
+        frame: Option<Zeroizing<Vec<u8>>>,
+        observer: Option<ChildObserver>,
+        output: impl FnOnce(ChildStdout) -> bool + Send + 'static,
+        errors: impl FnOnce(ChildStderr) -> bool + Send + 'static,
+        notice: impl FnOnce(Option<ExitStatus>, bool) + Send + 'static,
+    ) -> io::Result<Control> {
         self.ensure_admission()?;
         self.collect();
         let mut child = spawn()?;
@@ -105,7 +121,7 @@ impl OwnedViewers {
         let errors = thread::spawn(move || errors(stderr));
         let (stop_child, show_closed) = (stop.clone(), closed.clone());
         let worker = thread::spawn(move || {
-            let (exit, killed) = supervise(&mut child, &stop_child, &ready, &input);
+            let (exit, killed) = supervise(&mut child, &stop_child, &ready, &input, observer);
             show_closed.store(true, Ordering::Release);
             notice(exit, killed);
             // A row may close before its streams do. Join all known workers,
@@ -166,6 +182,7 @@ fn supervise(
     stop: &AtomicBool,
     ready: &AtomicBool,
     input: &JoinHandle<()>,
+    mut observer: Option<ChildObserver>,
 ) -> (Option<ExitStatus>, bool) {
     let bootstrap_limit = Instant::now() + BOOTSTRAP_TIMEOUT;
     while !stop.load(Ordering::Acquire)
@@ -177,13 +194,24 @@ fn supervise(
                 stop.store(true, Ordering::Release);
                 return (Some(exit), false);
             }
-            Ok(None) => thread::park_timeout(IDLE_POLL),
+            Ok(None) => {
+                if let Some(tick) = &mut observer {
+                    if tick(child.id()).is_err() {
+                        break;
+                    }
+                    thread::park_timeout(POLL);
+                } else {
+                    thread::park_timeout(IDLE_POLL);
+                }
+            }
             Err(_) => break,
         }
     }
     // Closing a row requests stdin EOF; the supervisor still owns the Child
     // while waiting for a graceful close or killing the same local process.
     stop.store(true, Ordering::Release);
+    // Revoke the extra control descriptor before waiting for graceful exit.
+    drop(observer);
     let close_limit = Instant::now() + CLOSE_GRACE;
     loop {
         match child.try_wait() {

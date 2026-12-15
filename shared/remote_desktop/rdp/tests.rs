@@ -3,6 +3,111 @@ mod tests {
     use super::*;
 
     #[test]
+    fn protected_negotiation_config_is_account_free_and_legacy_keeps_its_cookie() {
+        let host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"fixture","name":"Fixture","host":"certificate.invalid","user":"fixture-account"}"#,
+        ).unwrap();
+        let profile = RdpProfile {
+            same_username_as_ssh: true,
+            domain: "fixture-domain".into(),
+            ..Default::default()
+        };
+        let before_auth = config_before_login(&profile, None, None);
+        assert!(before_auth.domain.is_none());
+        assert!(matches!(
+            &before_auth.credentials,
+            connector::Credentials::UsernamePassword { username, password }
+                if username.is_empty() && password.is_empty()
+        ));
+        let initial_pdu = |config| {
+            let mut connector = connector::ClientConnector::new(config, SocketAddr::from(([127, 0, 0, 1], 0)));
+            let mut message = WriteBuf::new();
+            connector.step(&[], None, &mut message).unwrap();
+            message.filled().to_vec()
+        };
+        let cleartext = initial_pdu(before_auth);
+        let ordinary = initial_pdu(config(&host, &profile, "fixture-secret-input", None, None));
+        let contains = |wire: &[u8], key: &[u8]| wire.windows(key.len()).any(|part| part == key);
+        assert!(contains(&ordinary, b"mstshash="));
+        for hidden in [&b"mstshash="[..], b"fixture-account", b"fixture-domain", b"fixture-secret-input"] {
+            assert!(!contains(&cleartext, hidden));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn actual_x224_and_tls_do_not_release_login_before_pin_and_fresh_approval() {
+        use crate::remote_desktop::trust::fixture_key::{LEAF, TEST_KEY};
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ironrdp::{core::{decode, encode_vec}, pdu::{nego::{ConnectionConfirm, ConnectionRequest, ResponseFlags, SecurityProtocol}, x224::X224}};
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+        use sha2::{Digest, Sha256};
+        use std::{cell::Cell, os::unix::net::UnixStream};
+
+        let host: SshRemoteHost = serde_json::from_str(r#"{"id":"fixture","name":"Fixture","host":"certificate.invalid","user":"fixture-account"}"#).unwrap();
+        let profile = RdpProfile { same_username_as_ssh: true, domain: "fixture-domain".into(), ..Default::default() };
+        let der = STANDARD.decode(LEAF).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&der));
+        let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![der.into()], PrivateKeyDer::from(PrivatePkcs8KeyDer::from(STANDARD.decode(TEST_KEY).unwrap())))
+            .unwrap();
+        let server = Arc::new(server);
+        for case in ["approved", "mismatch", "stale"] {
+            let (stream, mut peer) = UnixStream::pair().unwrap();
+            for socket in [&stream, &peer] {
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+            }
+            let server = server.clone();
+            let peer = std::thread::spawn(move || {
+                let mut head = [0; 4];
+                peer.read_exact(&mut head).unwrap();
+                let len = usize::from(u16::from_be_bytes([head[2],head[3]]));
+                assert!((4..=1024).contains(&len));
+                let mut message = vec![0;len]; message[..4].copy_from_slice(&head);
+                peer.read_exact(&mut message[4..]).unwrap();
+                let initial: X224<ConnectionRequest> = decode(&message).unwrap();
+                assert!(initial.0.nego_data.is_none(), "no pre-TLS username cookie");
+                for secret in [b"fixture-domain".as_slice(), b"fixture-secret-input"] {
+                    assert!(!message.windows(secret.len()).any(|bytes| bytes == secret));
+                }
+                let confirmation = X224(ConnectionConfirm::Response { flags: ResponseFlags::empty(), protocol: SecurityProtocol::HYBRID });
+                peer.write_all(&encode_vec(&confirmation).unwrap()).unwrap();
+                let mut tls = rustls::ServerConnection::new(server).unwrap();
+                while tls.is_handshaking() {
+                    // The fixture stops before CredSSP and may close before
+                    // this peer consumes the last client TLS record.
+                    if tls.complete_io(&mut peer).is_err() { break; }
+                }
+                if let Ok(bytes) = rustls::StreamOwned::new(tls, peer).read(&mut [0]) {
+                    assert_eq!(bytes, 0, "no application login bytes should leave this fixture");
+                }
+            });
+            let mut connector = connector::ClientConnector::new(config_before_login(&profile, None, None), SocketAddr::from(([127,0,0,1],0)));
+            let pin = if case == "mismatch" { "a".repeat(64) } else { digest.clone() };
+            let callbacks = Cell::new(0);
+            let result = tls::negotiate(Framed::new(stream), &mut connector, ServerName::try_from(host.host.clone()).unwrap(), |provider| {
+                Ok(Arc::new(Verifier::with_policy(ExactPin(pin), None, provider, |_,_| panic!("pinned attempts cannot fall back to prompting"))))
+            }, |config| {
+                callbacks.set(callbacks.get() + 1);
+                assert!(config.domain.is_none());
+                if case == "stale" { return Err(error("Synthetic parent withdrew its live approval.")); }
+                set_connector_login(config, &host, &profile, "fixture-secret-input");
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), case == "approved");
+            assert_eq!(callbacks.get(), if case == "mismatch" { 0 } else { 1 });
+            let connector::Credentials::UsernamePassword { username, password } = &connector.config.credentials else { panic!("wrong login type") };
+            assert_eq!((username.as_str(), connector.config.domain.as_deref(), password.as_str()), if case == "approved" {
+                ("fixture-account", Some("fixture-domain"), "fixture-secret-input")
+            } else { ("", None, "") });
+            drop(result);
+            peer.join().unwrap();
+        }
+    }
+
+    #[test]
     fn local_pointer_mode_disables_server_cursor_rendering() {
         let host = SshRemoteHost {
             id: "test".into(),

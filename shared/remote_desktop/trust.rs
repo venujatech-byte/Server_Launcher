@@ -30,6 +30,7 @@ pub(crate) struct Prompt {
     pub subject: String,
     pub fingerprint: String,
     pub answer: mpsc::Sender<Choice>,
+    pub vault_endpoint: Option<String>,
 }
 
 pub(crate) struct SavedPin {
@@ -92,6 +93,8 @@ pub(crate) fn remove_saved_pin(path: &Path) -> io::Result<()> {
 pub(crate) trait PinStore: Send + Sync {
     fn lookup(&self) -> io::Result<Option<String>>;
     fn persist(&self, fingerprint: &str) -> io::Result<()>;
+    fn stage_review(&self, _: &str) -> io::Result<()> { Err(io::ErrorKind::Unsupported.into()) }
+    fn cancel_review(&self) {}
 }
 
 pub(crate) struct LegacyPinStore(PathBuf);
@@ -139,6 +142,7 @@ pub(crate) struct Verifier {
     permanent: Mutex<Option<String>>,
     failure: Mutex<Option<&'static str>>,
     ask: Box<dyn Fn(String, String) -> Choice + Send + Sync>,
+    vault_candidate: Option<Mutex<Option<(String, String)>>>,
 }
 
 impl std::fmt::Debug for Verifier {
@@ -160,24 +164,35 @@ impl Verifier {
         let system = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
             .build()
             .ok();
-        Self::with_policy(pins, system, provider, move |subject, fingerprint| {
+        Self::with_policy(pins, system, provider, Self::viewer_prompt(state, ctx, None))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn with_vault_review(
+        pins: impl PinStore + 'static,
+        provider: Arc<CryptoProvider>,
+        state: Arc<Mutex<Connection>>,
+        ctx: egui::Context,
+        endpoint: String,
+    ) -> Self {
+        let mut verifier = Self::with_policy(pins, None, provider, Self::viewer_prompt(state, ctx, Some(endpoint)));
+        verifier.vault_candidate = Some(Mutex::new(None));
+        verifier
+    }
+
+    fn viewer_prompt(state: Arc<Mutex<Connection>>, ctx: egui::Context, vault_endpoint: Option<String>) -> impl Fn(String, String) -> Choice + Send + Sync {
+        move |subject, fingerprint| {
             let (answer, reply) = mpsc::channel();
-            state.lock().unwrap().trust_prompt = Some(Prompt {
-                subject,
-                fingerprint,
-                answer,
-            });
+            state.lock().unwrap().trust_prompt = Some(Prompt { subject, fingerprint, answer, vault_endpoint: vault_endpoint.clone() });
             ctx.request_repaint();
-            let choice = reply
-                .recv_timeout(Duration::from_secs(90))
-                .unwrap_or(Choice::Cancel);
+            let choice = reply.recv_timeout(Duration::from_secs(90)).unwrap_or(Choice::Cancel);
             state.lock().unwrap().trust_prompt = None;
             ctx.request_repaint();
             choice
-        })
+        }
     }
 
-    fn with_policy(
+    pub(super) fn with_policy(
         pins: impl PinStore + 'static,
         system: Option<Arc<WebPkiServerVerifier>>,
         provider: Arc<CryptoProvider>,
@@ -191,6 +206,7 @@ impl Verifier {
             permanent: Mutex::new(None),
             failure: Mutex::new(None),
             ask: Box::new(ask),
+            vault_candidate: None,
         }
     }
 
@@ -202,11 +218,31 @@ impl Verifier {
     }
 
     pub(crate) fn finish(&self) -> io::Result<()> {
+        if self.vault_candidate.is_some() {
+            return Err(io::Error::other("A protected certificate review needs a completed TLS proof."));
+        }
         let fingerprint = self.permanent.lock().unwrap().take();
         if let Some(fingerprint) = fingerprint {
             self.pins.persist(&fingerprint)?;
         }
         Ok(())
+    }
+
+    pub(super) fn needs_vault_review(&self) -> bool { self.vault_candidate.is_some() }
+
+    // Called only for the leaf of the completed, signature-verified TLS handshake.
+    pub(super) fn finish_vault_review(&self, verified_peer_der: &[u8]) -> io::Result<()> {
+        let (subject, fingerprint) = self.vault_candidate.as_ref().and_then(|slot| slot.lock().ok()?.take())
+            .ok_or_else(|| io::Error::other("The protected RDP certificate review is not available."))?;
+        if fingerprint != format!("{:x}", Sha256::digest(verified_peer_der)) {
+            return Err(io::Error::other("The protected RDP certificate changed during verification."));
+        }
+        self.pins.stage_review(&fingerprint)?;
+        if !matches!((self.ask)(subject, fingerprint.clone()), Choice::Always) {
+            self.pins.cancel_review();
+            return Err(io::Error::other("The protected RDP certificate was not saved."));
+        }
+        self.pins.persist(&fingerprint)
     }
 
     fn reject(&self, message: &'static str) -> Error {
@@ -289,9 +325,13 @@ fn read_pin(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(value.to_ascii_lowercase()))
 }
 
+#[cfg(any(test, all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
+#[path = "trust_fixture_key.rs"]
+pub(super) mod fixture_key;
+
 #[cfg(test)]
 #[path = "trust_certificate_fixtures.rs"]
-mod certificate_fixtures;
+pub(crate) mod certificate_fixtures;
 
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
@@ -320,6 +360,16 @@ impl ServerCertVerifier for Verifier {
             } else {
                 Err(self.reject("The RDP certificate changed. Verify the new fingerprint with the server administrator before changing trust."))
             };
+        }
+        if let Some(candidate) = &self.vault_candidate {
+            let mut saved = candidate.lock().unwrap();
+            if saved.as_ref().is_some_and(|(_, pin)| pin != &fingerprint) {
+                return Err(self.reject("The protected RDP certificate changed during verification."));
+            }
+            // Permit only the rest of the TLS proof here, not a login or
+            // persistence. Rustls still verifies the peer signature.
+            *saved = Some((cert.tbs_certificate.subject.to_string().chars().take(512).collect(), fingerprint));
+            return Ok(ServerCertVerified::assertion());
         }
         if let Some(system) = &self.system {
             match system.verify_server_cert(certificate, intermediates, name, ocsp, now) {

@@ -28,11 +28,27 @@ mod args;
 mod cold_close;
 mod lock;
 mod restore;
+mod viewer_ownership;
+mod viewer_direct;
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let arguments: Vec<_> = env::args_os().skip(1).collect();
+    let askpass = env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some();
+    if env::var_os(crate::remote_desktop::session::protected_direct::AUTH_FD).is_some() {
+        if askpass || !crate::remote_desktop::rdp::launch_fixture::active() {
+            return Err(io::Error::other("The disposable protected RDP case is not active.").into());
+        }
+        launcher_core::disable_process_dumps()?;
+        crate::run_owned_protected_viewer()?;
+        return Ok(());
+    }
+    if !askpass && arguments.first().is_some_and(|arg| arg == "--remote-session-stdin") {
+        launcher_core::disable_process_dumps()?;
+        return crate::remote_desktop::session::lab_owner::child(&arguments).map_err(Into::into);
+    }
     let mode = args::mode(
-        env::args_os().skip(1),
-        env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some(),
+        arguments.into_iter(),
+        askpass,
     )
     .ok_or_else(|| io::Error::other(
         "Lab accepts one exact startup, restore or lock lab flag, not helper or other arguments.",
@@ -42,6 +58,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         args::Mode::Lock => return lock::run(),
         args::Mode::Restore => return restore::run(false),
         args::Mode::RestoreAutomatic => return restore::run(true),
+        args::Mode::Startup if env::var_os("SERVER_LAUNCHER_LAB_CASE").is_some_and(|case| case == "viewer-ownership") =>
+            return viewer_ownership::run(),
+        args::Mode::Startup if crate::remote_desktop::rdp::launch_fixture::active() => return viewer_direct::run(),
         args::Mode::Startup => {}
     }
     let home = tempfile::Builder::new()

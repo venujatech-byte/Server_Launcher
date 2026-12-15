@@ -144,6 +144,8 @@ impl LauncherApp {
             saved_host_credential_refs,
             ssh_host_modal,
             desktop_sessions: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+            lab_rdp_trust: None,
             remote_listeners,
             remote_scanning,
             remote_terminal_logs,

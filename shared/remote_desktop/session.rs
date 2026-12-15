@@ -5,6 +5,12 @@ use crate::config::{RemoteDesktopSettings, SshRemoteHost};
 pub(crate) mod bootstrap;
 #[path = "session/owned.rs"]
 mod owned;
+#[cfg(target_os = "linux")]
+#[path = "session/protected_direct.rs"]
+pub(crate) mod protected_direct;
+#[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+#[path = "session/lab_owner.rs"]
+pub(crate) mod lab_owner;
 
 use crate::launcher_logs::{Run, Source, Stream};
 pub(crate) use owned::ViewerRetirement;
@@ -23,11 +29,19 @@ use std::{
 pub(crate) struct Sessions {
     open: HashMap<(String, DesktopProtocol), Session>,
     owned: owned::OwnedViewers,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    direct_fixture_trace: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    lab_readback: Option<Arc<lab_owner::Readback>>,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    lab_pin_jobs: Option<std::sync::mpsc::Receiver<lab_owner::PinJob>>,
 }
 
 struct Session {
     control: owned::Control,
     edit: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    protected: Option<protected_direct::Requests>,
 }
 
 pub(super) const EDIT_SETTINGS: &str = "server-launcher:edit-remote-desktop";
@@ -104,7 +118,11 @@ impl Sessions {
                 finished.request_repaint();
             },
         )?;
-        self.open.insert(key, Session { control, edit });
+        self.open.insert(key, Session {
+            control, edit,
+            #[cfg(target_os = "linux")]
+            protected: None,
+        });
         Ok(())
     }
 

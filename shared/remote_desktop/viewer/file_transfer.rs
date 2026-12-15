@@ -277,7 +277,9 @@ impl Viewer {
                 }
             }
         }
-        if start_upload {
+        if start_upload && self.connection_source.legacy_path().is_none() {
+            self.transfer_result = Some(Err("SSH clipboard file upload is unavailable in protected direct RDP.".into()));
+        } else if start_upload {
             let paths = self.clipboard_upload_offer.clone();
             if paths.is_empty() {
                 self.transfer_result = Some(Err(

@@ -92,11 +92,34 @@ fn config(
     monitor_size: Option<[u32; 2]>,
     fit_window_size: Option<[u32; 2]>,
 ) -> connector::Config {
+    let mut result = config_before_login(profile, monitor_size, fit_window_size);
+    set_connector_login(&mut result, host, profile, password);
+    result
+}
+
+fn set_connector_login(
+    config: &mut connector::Config,
+    host: &SshRemoteHost,
+    profile: &RdpProfile,
+    password: &str,
+) {
     let username = if profile.same_username_as_ssh {
         &host.user
     } else {
         &profile.username
     };
+    config.credentials = connector::Credentials::UsernamePassword {
+        username: username.clone(),
+        password: password.to_owned(),
+    };
+    config.domain = (!profile.domain.trim().is_empty()).then(|| profile.domain.clone());
+}
+
+fn config_before_login(
+    profile: &RdpProfile,
+    monitor_size: Option<[u32; 2]>,
+    fit_window_size: Option<[u32; 2]>,
+) -> connector::Config {
     let (enable_tls, enable_credssp) = match profile.security {
         RdpSecurity::Auto => (true, true),
         RdpSecurity::Nla => (false, true),
@@ -117,10 +140,12 @@ fn config(
     performance.set(PerformanceFlags::DISABLE_THEMING, !profile.themes);
     connector::Config {
         credentials: connector::Credentials::UsernamePassword {
-            username: username.clone(),
-            password: password.to_owned(),
+            // With no account, IronRDP also omits the cleartext mstshash
+            // cookie that would otherwise contain the configured username.
+            username: String::new(),
+            password: String::new(),
         },
-        domain: (!profile.domain.trim().is_empty()).then(|| profile.domain.clone()),
+        domain: None,
         enable_tls,
         enable_credssp,
         enable_standard_rdp_security: false,

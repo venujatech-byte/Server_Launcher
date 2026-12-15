@@ -2,6 +2,8 @@
 pub(crate) mod protected_startup_lab;
 #[cfg(target_os = "linux")]
 pub(crate) use storage_backup::restore_panel as protected_restore;
+#[cfg(target_os = "linux")]
+pub(crate) use storage_backup::cold_startup::ProtectedPinReview;
 use crate::theme::CompactTooltip;
 mod workspace;
 #[path = "../../shared/app/servers.rs"]
@@ -425,6 +427,8 @@ pub struct LauncherApp {
     saved_host_credential_refs: BTreeSet<String>,
     ssh_host_modal: SshHostModalState,
     desktop_sessions: crate::remote_desktop::session::Sessions,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    lab_rdp_trust: Option<storage_backup::cold_startup::LabRdpTrust>,
     remote_listeners: Arc<Mutex<HashMap<String, RemoteListenerSnapshot>>>,
     remote_scanning: Arc<Mutex<HashMap<String, Option<(Instant, u32)>>>>,
     remote_terminal_logs: Arc<Mutex<HashMap<String, Arc<Mutex<VecDeque<crate::service::LogEntry>>>>>>,

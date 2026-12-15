@@ -20,6 +20,30 @@ struct LegacyConnectionSource<'a> {
     config_path: &'a Path,
 }
 
+enum ConnectionSource {
+    Legacy(PathBuf),
+    #[cfg(target_os = "linux")]
+    ProtectedDirect(Arc<super::session::protected_direct::Client>),
+}
+
+impl ConnectionSource {
+    fn legacy_path(&self) -> Option<&Path> {
+        match self {
+            Self::Legacy(path) => Some(path),
+            #[cfg(target_os = "linux")]
+            Self::ProtectedDirect(_) => None,
+        }
+    }
+}
+
+fn monitor_dimensions(ctx: &egui::Context) -> Option<[u32; 2]> {
+    ctx.input(|input| {
+        let viewport = input.viewport();
+        let scale = viewport.native_pixels_per_point.unwrap_or(1.0);
+        viewport.monitor_size.map(|size| size * scale)
+    }).map(|size| super::rdp::display_dimensions(size.x.round() as u32, size.y.round() as u32))
+}
+
 enum ConnectionAttempt {
     Fresh,
     SessionPassword,
@@ -56,19 +80,11 @@ impl LegacyConnectionSource<'_> {
         let config_path = self.config_path.to_owned();
         match protocol {
             DesktopProtocol::Rdp => {
-                let monitor_pixels = ctx.input(|input| {
-                    let viewport = input.viewport();
-                    let scale = viewport.native_pixels_per_point.unwrap_or(1.0);
-                    viewport.monitor_size.map(|size| size * scale)
-                });
-                let monitor_size = monitor_pixels.map(|size| {
-                    super::rdp::display_dimensions(size.x.round() as u32, size.y.round() as u32)
-                });
                 super::rdp::start(
                     host,
                     config_path,
                     rdp_options.clone(),
-                    monitor_size,
+                    monitor_dimensions(ctx),
                     fit_window_size,
                     session_password,
                     ctx.clone(),
@@ -85,18 +101,24 @@ impl Viewer {
         attempt: ConnectionAttempt,
         ctx: &egui::Context,
     ) -> Option<Arc<Mutex<Connection>>> {
-        let source = LegacyConnectionSource {
-            host: self.session_host.as_ref()?,
-            config_path: &self.config_path,
-        };
+        let host = self.session_host.as_ref()?;
         let (fit_size, password) = attempt.options(
             self.dynamic_resize,
             self.last_window_size,
-            self.session_password.as_ref(),
+            self.session_password.as_deref(),
         );
-        Some(source.start(
-            &self.rdp_options, self.protocol, fit_size, password.cloned(), ctx,
-        ))
+        match &self.connection_source {
+            ConnectionSource::Legacy(config_path) => Some(LegacyConnectionSource { host, config_path }.start(
+                &self.rdp_options, self.protocol, fit_size, password.cloned(), ctx,
+            )),
+            #[cfg(target_os = "linux")]
+            ConnectionSource::ProtectedDirect(authority) if self.protocol == DesktopProtocol::Rdp => Some(
+                super::rdp::start_protected(host.clone(), authority.clone(), self.rdp_options.clone(),
+                    monitor_dimensions(ctx), fit_size, password.and_then(|_| self.session_password.clone()), ctx.clone())
+            ),
+            #[cfg(target_os = "linux")]
+            ConnectionSource::ProtectedDirect(_) => None,
+        }
     }
 
     fn reconnect(&mut self, ctx: &egui::Context) {

@@ -14,6 +14,7 @@ use std::{
     fs::{File, Metadata},
     io::{self, Seek},
     os::fd::AsRawFd,
+    sync::Arc,
 };
 use zeroize::Zeroizing;
 
@@ -55,11 +56,25 @@ impl Proof {
 /// root and profile leases and the zeroizing data key, not the password.
 pub struct ProtectedProfileSession {
     scope: ProtectedProfileLease,
+    incarnation: Arc<()>,
     key: Key,
     header: Header,
     generation: Metadata,
     proof: Proof,
     last_snapshot: Option<std::time::Instant>,
+}
+
+/// Equality means the same authenticated revision of the same live session.
+/// An observation alone grants no permission to read or write protected data.
+pub struct ProtectedRevision {
+    incarnation: Arc<()>,
+    header: [u8; 32],
+}
+
+impl ProtectedRevision {
+    pub fn matches(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.incarnation, &other.incarnation) && self.header == other.header
+    }
 }
 
 /// One authenticated encrypted input bound to the selected descriptor.
@@ -74,6 +89,12 @@ pub struct ProtectedRestoreSource {
 }
 
 impl ProtectedRestoreSource {
+    /// Only snapshots authenticated by the owning active session have this
+    /// provenance; a password-authenticated external file never has it.
+    pub fn is_managed_snapshot(&self) -> bool {
+        self.managed_name.is_some()
+    }
+
     pub fn open_selected(path: &std::path::Path) -> Result<File> {
         let file = crate::vault::file::input_file(path)?;
         private_file(&file).map_err(|_| "Select a private, single-link backup file (mode 0600).")?;
@@ -174,6 +195,7 @@ impl ProtectedProfileLease {
         Ok((
             ProtectedProfileSession {
                 scope: self,
+                incarnation: Arc::new(()),
                 key,
                 header: encrypted.header,
                 generation,
@@ -334,6 +356,16 @@ impl ProtectedProfileSession {
             return Err(REOPEN.into());
         }
         root.recheck().map_err(|_| REOPEN.into())
+    }
+
+    pub fn selected_revision(&self, home: &std::path::Path) -> Result<ProtectedRevision> {
+        let root = self.selected_root(home)?;
+        self.verify_current()?;
+        root.recheck().map_err(|_| REOPEN)?;
+        Ok(ProtectedRevision {
+            incarnation: self.incarnation.clone(),
+            header: self.proof.header,
+        })
     }
 
     fn verify_current(&self) -> Result<()> {

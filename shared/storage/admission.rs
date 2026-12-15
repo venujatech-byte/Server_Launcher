@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use std::fmt;
 use zeroize::Zeroizing;
 
-const MAX_BYTES: usize = 64 * 1024 * 1024; // Existing vault payload limit.
+pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024; // Existing vault payload limit.
 const TOO_LARGE: &str = "Settings exceed the vault payload limit.";
 pub(super) const INVALID: &str = "Expected complete, unambiguous launcher settings.";
 pub(super) const SECRETS: &str = "Settings with saved credentials need a separate migration.";
@@ -188,9 +188,17 @@ fn admit_with(
 // Config includes HashMaps; a reviewed generation needs deterministic bytes.
 pub(super) fn encode(backup: &PortableBackup) -> Result<Zeroizing<Vec<u8>>, String> {
     backup.validate()?;
-    let mut canonical = serde_json::to_value(backup).map_err(|_| INVALID)?;
+    canonical_json(backup, b"")
+}
+
+pub(super) fn canonical_json(
+    value: &impl serde::Serialize,
+    prefix: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut canonical = serde_json::to_value(value).map_err(|_| INVALID)?;
     canonical.sort_all_objects();
-    let bytes = Zeroizing::new(serde_json::to_vec(&canonical).map_err(|_| INVALID)?);
+    let mut bytes = Zeroizing::new(prefix.to_vec());
+    serde_json::to_writer(&mut *bytes, &canonical).map_err(|_| INVALID)?;
     if bytes.len() > MAX_BYTES {
         return Err(TOO_LARGE.into());
     }

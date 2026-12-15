@@ -29,7 +29,7 @@ pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransit
 mod startup;
 pub use startup::{
     AutomaticSnapshot, ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession,
-    ProtectedRestoreSource, ProtectedRollback, ProtectedSnapshotOutcome,
+    ProtectedRestoreSource, ProtectedRevision, ProtectedRollback, ProtectedSnapshotOutcome,
 };
 
 /// Advisory Linux lease on an existing private profile directory object.

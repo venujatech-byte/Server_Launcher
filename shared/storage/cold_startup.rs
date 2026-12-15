@@ -1,4 +1,4 @@
-use super::{admission, PortableBackup};
+use super::{active_payload::{self, LocalAuthority}, admission};
 use crate::config::ConfigFile;
 use launcher_core::vault::profile::{
     AutomaticSnapshot, ColdProfile, ConfigRoot, InactiveProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
@@ -26,6 +26,7 @@ pub(crate) enum ColdStartupBlock {
 /// together. A failed storage operation retires this protected app state.
 pub(crate) struct ProtectedStartup {
     config: ConfigFile,
+    authority: LocalAuthority,
     storage: Option<ProtectedProfileSession>,
     snapshot: ProtectedSnapshotOutcome,
 }
@@ -36,7 +37,108 @@ pub(crate) enum ProtectedSaveFailure {
     ReopenRequired,
 }
 
+#[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+pub(crate) struct LabRdpGrant<'a> {
+    owner: &'a ProtectedProfileSession,
+    home: &'a std::path::Path,
+    trust: LabRdpTrust,
+    frame: Zeroizing<Vec<u8>>,
+}
+
+#[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+impl LabRdpGrant<'_> {
+    pub(crate) fn handoff<T>(self, spawn: impl FnOnce(Zeroizing<Vec<u8>>) -> std::io::Result<T>) -> std::io::Result<(T, LabRdpTrust)> {
+        if !self.owner.selected_revision(self.home).map_err(std::io::Error::other)?.matches(&self.trust.revision) {
+            return Err(std::io::Error::other("The protected lab settings changed before viewer launch."));
+        }
+        Ok((spawn(self.frame)?, self.trust))
+    }
+}
+
 impl ProtectedStartup {
+    pub(crate) fn direct_rdp_launch(
+        &self,
+        home: &std::path::Path,
+        requested: &crate::config::SshRemoteHost,
+        preferences: &crate::config::RemoteDesktopSettings,
+    ) -> std::io::Result<crate::remote_desktop::session::protected_direct::Launch> {
+        use crate::remote_desktop::{credentials::DesktopProtocol, session::protected_direct::{self, Binding, Launch}};
+        let refuse = || std::io::Error::other("Protected direct RDP needs the exact saved, unlocked host profile.");
+        let owner = self.storage.as_ref().ok_or_else(refuse)?;
+        if self.config.remote_desktop != *preferences || !self.config.ssh_hosts.iter().any(|saved| saved == requested) {
+            return Err(refuse());
+        }
+        let scope = protected_direct::scope(requested)?;
+        let revision = owner.selected_revision(home).map_err(std::io::Error::other)?;
+        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, vacancy: false, review: None };
+        // Read only this encrypted authority; a legacy pin or ambient
+        // credential reference cannot make an otherwise unavailable route valid.
+        self.direct_rdp_pin(&binding).ok_or_else(refuse)?;
+        let frame = self.credential_free_viewer_frame(&requested.id, DesktopProtocol::Rdp)?;
+        Ok(Launch { binding, frame })
+    }
+
+    fn direct_rdp_pin(&self, binding: &crate::remote_desktop::session::protected_direct::Binding) -> Option<Option<String>> {
+        use crate::remote_desktop::session::protected_direct;
+        let storage = self.storage.as_ref()?;
+        let host = self.config.ssh_hosts.iter().find(|h| h.id == binding.id)?;
+        if !storage.selected_revision(&binding.home).ok()?.matches(&binding.revision)
+            || protected_direct::scope(host).ok()? != binding.scope {
+            return None;
+        }
+        let scope = active_payload::Digest::try_from(binding.scope.clone()).ok()?;
+        Some(self.authority.rdp_pins.get(&scope).cloned().map(Into::into))
+    }
+
+    pub(crate) fn serve_direct_rdp_review(
+        &mut self,
+        binding: &mut crate::remote_desktop::session::protected_direct::Binding,
+        request: crate::remote_desktop::session::protected_direct::PinRequest,
+    ) -> crate::remote_desktop::session::protected_direct::PinReply {
+        use crate::remote_desktop::session::protected_direct::{Approval, PinReply, PinRequest};
+        use protected_rdp_authority_proof::{Route, TrustReview};
+
+        let eligible = std::mem::take(&mut binding.vacancy);
+        let review = binding.review.take();
+        // Cancel never reads or writes storage, including after expiry.
+        if let PinRequest::Cancel(ticket) = request {
+            return if review.is_some_and(|(expected, _)| expected == ticket) { PinReply::Cancelled } else { PinReply::Denied };
+        }
+        let Some(current) = self.direct_rdp_pin(binding) else { return PinReply::Denied };
+        match request {
+            PinRequest::Lookup(scope) if scope == binding.scope => match current {
+                Some(pin) => PinReply::Stored(pin),
+                None => { binding.vacancy = true; PinReply::Missing }
+            },
+            PinRequest::Stage(fingerprint) if eligible && current.is_none() => {
+                let Ok(plan) = TrustReview::stage(self, &binding.home, &binding.id, Route::Direct, &fingerprint) else { return PinReply::Denied };
+                let mut ticket: Approval = [0; 16];
+                if getrandom::fill(&mut ticket).is_err() { return PinReply::Denied; }
+                binding.review = Some((ticket, plan));
+                PinReply::Staged(ticket)
+            }
+            PinRequest::Confirm(ticket) if current.is_none() => {
+                let Some((expected, plan)) = review else { return PinReply::Denied };
+                if expected != ticket { return PinReply::Denied; }
+                let write = |storage: ProtectedProfileSession, data: &[u8]| {
+                    #[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+                    if crate::remote_desktop::rdp::launch_fixture::active()
+                        && std::env::var_os("SL_DIRECT_FIXTURE_CASE").is_some_and(|case| case == "save-failed") {
+                        return Err("Disposable encrypted write was refused.".into());
+                    }
+                    storage.save(data)
+                };
+                if plan.confirm_staged(self, &binding.home, write).is_err() { return PinReply::Denied; }
+                let Some(revision) = self.storage.as_ref().and_then(|storage| storage.selected_revision(&binding.home).ok()) else { return PinReply::Denied };
+                // This explicitly reviewed child may use the new generation.
+                // Other sessions still hold their old authority.
+                binding.revision = revision;
+                PinReply::Saved
+            }
+            _ => PinReply::Denied,
+        }
+    }
+
     pub(crate) fn config(&self) -> Option<&ConfigFile> {
         self.storage.as_ref().map(|_| &self.config)
     }
@@ -52,7 +154,7 @@ impl ProtectedStartup {
     /// Compare the actual runtime snapshot, including unknown fields, with
     /// the exact acknowledged, authenticated generation. This never saves.
     pub(crate) fn can_close(&self, home: &std::path::Path, snapshot: &ConfigFile) -> bool {
-        let (Some(storage), Ok((_, payload))) = (&self.storage, encode_candidate(snapshot)) else {
+        let (Some(storage), Ok((_, payload))) = (&self.storage, self.encode_candidate(snapshot)) else {
             return false;
         };
         storage.confirms_saved_settings(home, &payload).is_ok()
@@ -86,6 +188,25 @@ impl ProtectedStartup {
         )
     }
 
+    #[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+    pub(crate) fn lab_rdp_grant<'a>(
+        &'a self,
+        home: &'a std::path::Path,
+        requested: &crate::config::SshRemoteHost,
+        preferences: &crate::config::RemoteDesktopSettings,
+    ) -> std::io::Result<LabRdpGrant<'a>> {
+        use crate::remote_desktop::{credentials::DesktopProtocol, session::lab_owner};
+        let owner = self.storage.as_ref().ok_or_else(|| std::io::Error::other("No authenticated lab profile."))?;
+        if !lab_owner::admits(requested) || !self.config.ssh_hosts.iter().any(|host| host == requested)
+            || self.config.remote_desktop != *preferences
+        {
+            return Err(std::io::Error::other("The selected desktop is not the saved direct RDP lab fixture."));
+        }
+        let revision = owner.selected_revision(home).map_err(std::io::Error::other)?;
+        let frame = self.credential_free_viewer_frame(&requested.id, DesktopProtocol::Rdp)?;
+        Ok(LabRdpGrant { owner, home, trust: LabRdpTrust::new(home, requested, revision)?, frame })
+    }
+
     pub(crate) fn last_snapshot_outcome(&self) -> ProtectedSnapshotOutcome {
         self.snapshot
     }
@@ -95,7 +216,7 @@ impl ProtectedStartup {
         if self.storage.is_none() {
             return Err(ReopenRequired);
         }
-        let (admitted, payload) = encode_candidate(candidate)?;
+        let (admitted, payload) = self.encode_candidate(candidate)?;
         let storage = self.storage.take().ok_or(ReopenRequired)?;
         let (storage, outcome) = storage.save_with_snapshot(&payload).map_err(|_| ReopenRequired)?;
         self.storage = Some(storage);
@@ -115,7 +236,8 @@ impl ProtectedStartup {
         password: &str,
     ) -> Result<(), String> {
         let storage = self.storage.as_ref().ok_or("Reopen the protected vault before exporting.")?;
-        super::write_verified_backup(path, password, &storage.backup_payload()?)
+        let saved = active_payload::decode(&storage.backup_payload()?)?;
+        super::write_verified_backup(path, password, &admission::encode(&saved.settings)?)
     }
 
     pub(crate) fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>, String> {
@@ -140,7 +262,7 @@ impl ProtectedStartup {
         source: &ProtectedRestoreSource,
         rollback_id: [u8; 16],
     ) -> Result<ProtectedRollback, RestoreWriteFailure> {
-        let (admitted, payload) = encode_candidate(candidate).map_err(|_| {
+        let (admitted, payload) = self.encode_candidate(candidate).map_err(|_| {
             RestoreWriteFailure::Refused("The reviewed settings are invalid.".into())
         })?;
         if payload.as_slice() != reviewed {
@@ -170,6 +292,23 @@ impl ProtectedStartup {
         self.config = admitted;
         Ok(rollback)
     }
+
+    pub(super) fn encode_candidate(
+        &self,
+        candidate: &ConfigFile,
+    ) -> Result<(ConfigFile, Zeroizing<Vec<u8>>), ProtectedSaveFailure> {
+        use ProtectedSaveFailure::InvalidSettings;
+        // Inline SSH passwords deliberately do not serialize. Refuse them
+        // before serialization rather than accepting a silently lossy save.
+        if candidate.ssh_hosts.iter().any(|host| !host.password.is_empty()) {
+            return Err(InvalidSettings);
+        }
+        let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
+        let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+        let payload = active_payload::encode(&admitted, &self.authority)
+            .map_err(|_| InvalidSettings)?;
+        Ok((admitted.config, payload))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -179,25 +318,6 @@ pub(crate) enum RestoreWriteFailure {
     Unconfirmed {
         rollback_name: String,
     },
-}
-
-pub(super) fn encode_candidate(
-    candidate: &ConfigFile,
-) -> Result<(ConfigFile, Zeroizing<Vec<u8>>), ProtectedSaveFailure> {
-    use ProtectedSaveFailure::InvalidSettings;
-    // Inline SSH passwords deliberately do not serialize. Refuse them
-    // before serialization rather than accepting a silently lossy save.
-    if candidate
-        .ssh_hosts
-        .iter()
-        .any(|host| !host.password.is_empty())
-    {
-        return Err(InvalidSettings);
-    }
-    let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
-    let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
-    let payload = admission::encode(&admitted).map_err(|_| InvalidSettings)?;
-    Ok((admitted.config, payload))
 }
 
 impl ColdStartup {
@@ -228,9 +348,10 @@ impl ColdStartup {
             Ok(open) => open,
             Err(_) => return Self::Blocked(ColdStartupBlock::Authentication),
         };
-        match admitted_config(&data) {
-            Ok(config) => Self::Active(Box::new(ProtectedStartup {
-                config,
+        match active_payload::decode(&data) {
+            Ok(payload) => Self::Active(Box::new(ProtectedStartup {
+                config: payload.settings.config,
+                authority: payload.authority,
                 storage: Some(storage),
                 snapshot: ProtectedSnapshotOutcome::NotDue,
             })),
@@ -240,26 +361,22 @@ impl ColdStartup {
 }
 
 pub(super) fn admitted_config(authenticated: &[u8]) -> Result<ConfigFile, String> {
-    let portable = PortableBackup::from_bytes(authenticated)?;
-    if portable
-        .credentials
-        .values()
-        .any(|entry| !entry.ssh.is_empty() || !entry.rdp.is_empty() || !entry.vnc.is_empty())
-    {
-        return Err(admission::SECRETS.into());
-    }
-    let encoded =
-        Zeroizing::new(serde_json::to_vec(&portable.config).map_err(|_| admission::INVALID)?);
-    drop(portable);
-    let admitted = admission::admit_for_runtime(&encoded)?;
-    // Exact canonical comparison rejects ignored fields, duplicate keys,
-    // unsupported credential material, and defaults the live app would
-    // silently normalize. This is the schema produced by cold activation.
-    if admission::encode(&admitted)?.as_slice() != authenticated {
-        return Err(admission::LOSSY.into());
-    }
-    Ok(admitted.config)
+    Ok(active_payload::decode(authenticated)?.settings.config)
 }
 
 #[path = "protected_factors.rs"]
 mod protected_factors;
+
+#[path = "protected_rdp_authority_proof.rs"]
+pub(super) mod protected_rdp_authority_proof;
+pub(crate) use protected_rdp_authority_proof::TrustReview as ProtectedPinReview;
+
+#[cfg(test)]
+#[path = "protected_rdp_broker_proof.rs"]
+pub(super) mod protected_rdp_broker_proof;
+
+#[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+#[path = "protected_rdp_lab_owner.rs"]
+mod protected_rdp_lab_owner;
+#[cfg(all(feature = "protected-startup-lab", debug_assertions))]
+pub(crate) use protected_rdp_lab_owner::{LabRdpTrust, LabTrustApproval};

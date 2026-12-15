@@ -75,6 +75,11 @@ impl Viewer {
         let status = &frame.status;
         let finished = frame.finished;
         let password_retry = frame.password_retry;
+        #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+        if super::rdp::launch_fixture::active() && self.connection_source.legacy_path().is_none()
+            && self.drive_protected_fixture(ctx, password_retry, finished, status) {
+            return;
+        }
         let remote_clipboard_revision = frame.remote_clipboard_offer.0;
         if self.connection.is_some() && self.last_logged_status.as_deref() != Some(status) {
             self.last_logged_status = Some(status.clone());
@@ -154,5 +159,33 @@ impl Viewer {
         self.show_connection_overlay(ctx, &frame, resizing);
         self.screenshot_notification(ctx);
         self.show_canvas(ctx, &frame, resizing, transfer_overlay);
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+impl Viewer {
+    fn drive_protected_fixture(&mut self, ctx: &egui::Context, retry: bool, finished: bool, status: &str) -> bool {
+        use super::rdp::launch_fixture::{event, INERT, STOP};
+        if self.fixture_phase == 0 && retry {
+            self.fixture_phase = 1;
+            event("retry");
+            self.password_entry = Zeroizing::new(INERT.into());
+            self.retry_session_login(ctx);
+            return true;
+        }
+        if !finished || self.fixture_phase >= 3 { return false; }
+        if status == STOP && self.fixture_phase == 1 {
+            self.fixture_phase = 2;
+            event("reconnect");
+            self.reconnect(ctx);
+            return true;
+        }
+        self.fixture_phase = 3;
+        if status == STOP { event("done"); }
+        else if status.contains("certificate changed") { event("mismatch"); }
+        else if status.contains("Protected direct RDP trust is unavailable") { event("stale"); }
+        else if status == "The protected RDP certificate was not saved." { event("declined"); }
+        else { event("failure"); }
+        false
     }
 }

@@ -3,7 +3,7 @@
 
 use super::{
     admission,
-    cold_startup::{admitted_config, encode_candidate, ProtectedStartup, RestoreWriteFailure},
+    cold_startup::{admitted_config, ProtectedStartup, RestoreWriteFailure},
     restore_plan::add_new_servers,
     BackupPreview, PortableBackup,
 };
@@ -160,6 +160,9 @@ fn plan(
         // The independent migration archive contains the original settings,
         // not a portable backup wrapper. Require the same admission as activation.
         RestoreFormat::MigrationArchive => admission::admit_for_runtime(data)?.config,
+        // A same-vault authenticated managed snapshot can carry a private
+        // payload. Extract settings only; the destination keeps its authority.
+        RestoreFormat::Portable if source.is_managed_snapshot() => admitted_config(data)?,
         RestoreFormat::Portable => {
             // Manual exports use ordinary serde order. Normalize object order
             // after rejecting duplicates and data the typed decoder would lose.
@@ -194,7 +197,8 @@ fn plan(
         incoming: counts,
         result: BackupPreview::new(&candidate, true),
     };
-    let (candidate, bytes) =
-        encode_candidate(&candidate).map_err(|_| "The reviewed settings are invalid.")?;
+    let (candidate, bytes) = destination
+        .encode_candidate(&candidate)
+        .map_err(|_| "The reviewed settings are invalid.")?;
     Ok((preview, candidate, bytes))
 }

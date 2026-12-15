@@ -11,7 +11,7 @@ pub use lease::{
     linux_config_home, AutomaticSnapshot, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
     PinnedLegacySource, ProfileLease, ProfileTransitionIntent, ReviewedMigration,
     ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
-    ProtectedRollback, ProtectedSnapshotOutcome, StagedActivation,
+    ProtectedRevision, ProtectedRollback, ProtectedSnapshotOutcome, StagedActivation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

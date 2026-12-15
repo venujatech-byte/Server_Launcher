@@ -12,6 +12,7 @@ impl ProtectedStartup {
         Some(Box::new(Self {
             storage: Some(self.storage.take()?),
             config: std::mem::take(&mut self.config),
+            authority: std::mem::take(&mut self.authority),
             snapshot: self.snapshot,
         }))
     }
@@ -64,6 +65,7 @@ impl ProtectedStartup {
             }
             KeyChangeOutcome::ReopenRequired => {
                 self.config = Default::default();
+                self.authority = Default::default();
                 Err(ReopenRequired)
             }
         }

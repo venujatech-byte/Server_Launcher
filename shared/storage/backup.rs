@@ -230,6 +230,10 @@ mod backup_tests {
 #[path = "admission.rs"]
 mod admission;
 
+#[cfg(target_os = "linux")]
+#[path = "active_payload.rs"]
+mod active_payload;
+
 /// Prepare a strict portable candidate without reading a file or resolving a
 /// credential. This excludes saved SSH/RDP/VNC authentication, not arbitrary
 /// sensitive values in commands, environment variables or opaque extensions.

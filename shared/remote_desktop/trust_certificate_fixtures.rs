@@ -9,9 +9,7 @@ use rustls::{
 };
 
 const ROOT: &str = "MIIBxTCCAWugAwIBAgIUD5MP01xSShEPgTCvTx5/BKXuQdAwCgYIKoZIzj0EAwIwLzEtMCsGA1UEAwwkU2VydmVyIExhdW5jaGVyIERpc3Bvc2FibGUgVGVzdCBSb290MCAXDTI2MTIxNTA4MDgyOVoYDzIwNzYwMzI3MDgwODI5WjAvMS0wKwYDVQQDDCRTZXJ2ZXIgTGF1bmNoZXIgRGlzcG9zYWJsZSBUZXN0IFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATn7KA6EsmBVZ2ikkqjIljPLBaxk1S88k4sMEzYilBMpeaFOhjardR2LLEVjnKpGfAd16qJGBSZzrprTCUMXhx8o2MwYTAdBgNVHQ4EFgQU0lwT1ofJSZtEspgOVv1Ae3AU6bwwHwYDVR0jBBgwFoAU0lwT1ofJSZtEspgOVv1Ae3AU6bwwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0EAwIDSAAwRQIgN28fU/MWQBNJ+w4HGVj9zF52LHwjcPqQI4Zq4paeATUCIQC2HuAC3iC3EqWI4FnpChAPaQjyqj74cigszpRA+7Z+Gg==";
-const LEAF: &str = "MIIB1DCCAXugAwIBAgIBATAKBggqhkjOPQQDAjAvMS0wKwYDVQQDDCRTZXJ2ZXIgTGF1bmNoZXIgRGlzcG9zYWJsZSBUZXN0IFJvb3QwIBcNMjYxMjE1MDgwODI5WhgPMjA3NjAzMjcwODA4MjlaMB4xHDAaBgNVBAMME2NlcnRpZmljYXRlLmludmFsaWQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS06N0kybDbF/5Sw+rYYUAJ6nGZM4OhGNUZ3g4qtezmBaYN1Oyi8MjixEPnK3oLxyjPcq6GL5x610EP2OQLsEtCo4GWMIGTMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMB4GA1UdEQQXMBWCE2NlcnRpZmljYXRlLmludmFsaWQwHQYDVR0OBBYEFAINw48glcRiEm+qycgUUptCACq5MB8GA1UdIwQYMBaAFNJcE9aHyUmbRLKYDlb9QHtwFOm8MAoGCCqGSM49BAMCA0cAMEQCID7cH7tW9ewF0s0Z3mnAJmimmRE/JYF1KheYn98V0BEFAiB+VxNDCJ/D/o4Z/QEgVyo5tggSz9VNu5oIWtsywcbeJw==";
-// Public, test-only material. Never use this synthetic key for a real server.
-const TEST_KEY: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgVPIHuvkkzJJ6cqJsQhP15q/V4vQPgW+OsbAWFXV4ehmhRANCAAS06N0kybDbF/5Sw+rYYUAJ6nGZM4OhGNUZ3g4qtezmBaYN1Oyi8MjixEPnK3oLxyjPcq6GL5x610EP2OQLsEtC";
+use super::fixture_key::{LEAF, TEST_KEY};
 const NAME: &str = "certificate.invalid";
 const VALID_TIME: u64 = 2_000_000_000;
 
@@ -130,6 +128,15 @@ fn case(
             choice
         },
     ))
+}
+
+pub(crate) fn test_only_always_through_store(
+    store: impl PinStore + 'static,
+    actual_name: &str,
+) -> io::Result<()> {
+    let verifier = case(store, &TestPins::default(), LEAF, Choice::Always);
+    tls(verifier.clone(), actual_name, VALID_TIME).map_err(io::Error::other)?;
+    verifier.finish()
 }
 
 #[test]

@@ -203,14 +203,30 @@ pub(crate) fn start(
         let password = session_password.lock().unwrap().clone();
         run(
             &host,
-            &config_path,
+            ConnectionLogin::Legacy { path: &config_path, password },
             &options,
             monitor_size,
             fit_window_size,
-            password,
             state,
             ctx,
         )
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn start_protected(
+    host: SshRemoteHost,
+    authority: Arc<super::session::protected_direct::Client>,
+    options: RuntimeOptions,
+    monitor_size: Option<[u32; 2]>,
+    fit_window_size: Option<[u32; 2]>,
+    password: Option<Arc<Zeroizing<String>>>,
+    ctx: egui::Context,
+) -> Arc<Mutex<Connection>> {
+    let reconnect = host.rdp.as_ref().is_some_and(|profile| profile.auto_reconnect);
+    Connection::start_worker("Connecting to RDP…", reconnect, ctx, move |state, ctx| {
+        run(&host, ConnectionLogin::Protected { authority: &authority, password: password.as_deref() },
+            &options, monitor_size, fit_window_size, state, ctx)
     })
 }
 

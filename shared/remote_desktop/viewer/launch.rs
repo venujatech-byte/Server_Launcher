@@ -15,16 +15,26 @@ pub(crate) fn run(
         || ConfigFile::load_from_file(path),
     )
     .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
-    run_selected(selected, host_id, protocol, path, theme, test_pattern)
+    run_selected(selected, host_id, protocol, ConnectionSource::Legacy(path.to_owned()), theme, test_pattern)
 }
 
-// Decoding is separate, but the current runtime still uses legacy paths for
-// transport and window preferences. This is not an admission entry point.
+#[cfg(target_os = "linux")]
+pub(crate) fn run_protected_direct(
+    host: SshRemoteHost,
+    settings: RemoteDesktopSettings,
+    theme: &str,
+    authority: Arc<super::session::protected_direct::Client>,
+) -> eframe::Result<()> {
+    let id = host.id.clone();
+    run_selected((Some(host), settings), &id, DesktopProtocol::Rdp,
+        ConnectionSource::ProtectedDirect(authority), theme, false)
+}
+
 fn run_selected(
     (selected, settings): (Option<SshRemoteHost>, RemoteDesktopSettings),
     host_id: &str,
     protocol: DesktopProtocol,
-    path: &Path,
+    connection_source: ConnectionSource,
     theme: &str,
     test_pattern: bool,
 ) -> eframe::Result<()> {
@@ -87,7 +97,13 @@ fn run_selected(
         viewer_host.as_ref(), protocol, settings.clipboard_images,
     );
     let clipboard_enabled = send_clipboard || receive_clipboard;
-    let config_path = path.to_owned();
+    // eframe otherwise creates storage from its ambient app identifier.
+    // Protected sessions own a disposable window file, never a legacy path.
+    let scratch = if connection_source.legacy_path().is_none() {
+        Some(tempfile::tempdir().map_err(|error| eframe::Error::AppCreation(Box::new(error)))?)
+    } else { None };
+    let persistence_path = connection_source.legacy_path().map(|path| session_persistence_path(path, host_id, protocol))
+        .or_else(|| scratch.as_ref().map(|directory| directory.path().join("viewer.ron")));
     let palette = ThemeMode::from_id_str(theme).palette();
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let (native_shortcut_tx, native_shortcut_rx) = mpsc::channel();
@@ -97,8 +113,8 @@ fn run_selected(
             .with_inner_size([1024.0, 700.0])
             .with_active(true)
             .with_min_inner_size([420.0, 260.0]),
-        persist_window: true,
-        persistence_path: Some(session_persistence_path(path, host_id, protocol)),
+        persist_window: scratch.is_none(),
+        persistence_path,
         ..Default::default()
     };
     eframe::run_native(
@@ -157,7 +173,7 @@ fn run_selected(
                 transfer_result: None,
                 transfer_hidden: false,
                 transfer_upload: false,
-                config_path,
+                connection_source,
                 rdp_options,
                 screenshot_folder,
                 recording_folder,
@@ -243,6 +259,10 @@ fn run_selected(
                 live_fps: 0.0,
                 password_entry: Zeroizing::new(String::new()),
                 session_password: None,
+                #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+                fixture_phase: 0,
+                #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+                fixture_trust_clicked: false,
             }))
         }),
     )
@@ -262,7 +282,7 @@ struct Viewer {
     transfer_result: Option<Result<String, String>>,
     transfer_hidden: bool,
     transfer_upload: bool,
-    config_path: PathBuf,
+    connection_source: ConnectionSource,
     rdp_options: super::rdp::RuntimeOptions,
     screenshot_folder: Option<PathBuf>,
     recording_folder: Option<PathBuf>,
@@ -347,5 +367,9 @@ struct Viewer {
     upload_bytes_per_second: f64,
     live_fps: f64,
     password_entry: Zeroizing<String>,
-    session_password: Option<Zeroizing<String>>,
+    session_password: Option<Arc<Zeroizing<String>>>,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    fixture_phase: u8,
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    fixture_trust_clicked: bool,
 }

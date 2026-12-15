@@ -23,10 +23,18 @@ fn screenshot_copy_error(_: arboard::Error) -> String {
 impl eframe::App for Viewer {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.closed.load(Ordering::Acquire) {
+            #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+            if super::rdp::launch_fixture::active() && self.connection_source.legacy_path().is_none() {
+                super::rdp::launch_fixture::event("eof");
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
         if self.focus.swap(false, Ordering::AcqRel) {
+            #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+            if super::rdp::launch_fixture::active() && self.connection_source.legacy_path().is_none() {
+                super::rdp::launch_fixture::event("focus");
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }

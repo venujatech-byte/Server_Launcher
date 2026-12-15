@@ -32,8 +32,14 @@ impl Viewer {
                 });
             },
         );
-        if retry && self.session_host.is_some() {
-            self.session_password = Some(std::mem::take(&mut self.password_entry));
+        if retry {
+            self.retry_session_login(ctx);
+        }
+    }
+
+    fn retry_session_login(&mut self, ctx: &egui::Context) {
+        if self.session_host.is_some() {
+            self.session_password = Some(Arc::new(std::mem::take(&mut self.password_entry)));
             self.connection = self.start_connection(ConnectionAttempt::SessionPassword, ctx);
             self.texture = None;
             ctx.request_repaint();

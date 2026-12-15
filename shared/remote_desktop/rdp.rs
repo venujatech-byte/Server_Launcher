@@ -59,6 +59,12 @@ use zeroize::Zeroizing;
 
 #[path = "rdp/tls.rs"]
 pub(super) mod tls;
+#[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+#[path = "rdp/launch_fixture.rs"]
+pub(crate) mod launch_fixture;
+#[cfg(target_os = "linux")]
+#[path = "rdp/pin_binding.rs"]
+pub(crate) mod pin_binding;
 
 include!("rdp/audio.rs");
 
@@ -71,11 +77,10 @@ pub(crate) struct RuntimeOptions {
 
 fn run(
     host: &SshRemoteHost,
-    config_path: &Path,
+    mut login: ConnectionLogin<'_>,
     options: &RuntimeOptions,
     monitor_size: Option<[u32; 2]>,
     fit_window_size: Option<[u32; 2]>,
-    session_password: Option<Zeroizing<String>>,
     state: &Arc<Mutex<Connection>>,
     ctx: &egui::Context,
 ) -> io::Result<()> {
@@ -105,20 +110,18 @@ fn run(
         None
     };
     let avc_enabled = h264_decoder.is_some();
-    let password = match session_password {
-        Some(password) => password,
-        None => credentials::load(host, DesktopProtocol::Rdp)
-            .map_err(|message| authentication_error(&message))?
-            .ok_or_else(|| {
-                authentication_error("No saved RDP password is available for this host.")
-            })?,
-    };
+    let claim = login.claim_attempt()?;
+    let config_path = login.legacy_path();
+    let pin = login.pin_for_negotiation(host)?;
+    let enrolled: Option<Arc<std::sync::OnceLock<String>>> = (config_path.is_none() && pin.is_none()).then(Arc::default);
+    let password = login.legacy_password(host)?;
     let hostname = host.host.trim().trim_matches(['[', ']']);
     let server_name = rustls::pki_types::ServerName::try_from(hostname.to_owned())
         .map_err(|_| error("The saved RDP host is not a valid TLS name."))?;
 
     let (socket, local_addr): (Box<dyn DesktopStream>, SocketAddr) =
         if !profile.gateway.trim().is_empty() {
+            let password = password.as_ref().ok_or_else(|| error("The protected session cannot use an RD Gateway."))?;
             if profile.tunnel_via_ssh {
                 return Err(error(
                     "RD Gateway and Tunnel via SSH cannot be used together.",
@@ -134,9 +137,10 @@ fn run(
                     &profile.username
                 },
                 &profile.domain,
-                &password,
+                password,
             )?
         } else if profile.tunnel_via_ssh {
+            let config_path = config_path.ok_or_else(|| error("The protected direct session cannot use an SSH tunnel."))?;
             let target = super::probe::tunnel_target_for_session(
                 host,
                 DesktopProtocol::Rdp,
@@ -153,16 +157,17 @@ fn run(
                 SocketAddr::from(([127, 0, 0, 1], 0)),
             )
         } else {
-            let socket = open_direct(hostname, profile.port)?;
-            let local_addr = socket.local_addr()?;
-            (Box::new(socket), local_addr)
+            direct_transport(hostname, profile.port)?
         };
     let sent_bytes = state.lock().unwrap().sent_bytes.clone();
     let socket = tunnel::count_writes(socket, sent_bytes);
-    let mut framed = Framed::new(socket);
+    let framed = Framed::new(socket);
     let mut connector =
         connector::ClientConnector::new(
-            config(host, profile, &password, monitor_size, fit_window_size),
+            match &password {
+                Some(password) => config(host, profile, password, monitor_size, fit_window_size),
+                None => config_before_login(profile, monitor_size, fit_window_size),
+            },
             local_addr,
         );
     if let Some(cluster_data) = administrative_cluster_data(profile.admin_session) {
@@ -254,26 +259,36 @@ fn run(
     }));
     connector.attach_static_channel(drdynvc);
     drop(password);
-    let upgrade = ironrdp_blocking::connect_begin(&mut framed, &mut connector).map_err(|_| {
-        error("RDP security negotiation failed. Check the server's NLA and TLS settings.")
-    })?;
-    let (socket, unprocessed) = framed.into_inner();
-    if !unprocessed.is_empty() {
-        return Err(error(
-            "The RDP server sent unexpected data before the TLS handshake.",
-        ));
+    let secure = tls::negotiate(
+        framed, &mut connector, server_name,
+        |provider| Ok(Arc::new(match (config_path, pin.as_ref()) {
+            (Some(path), None) => Verifier::new(LegacyPinStore::new(path, host), provider, state.clone(), ctx.clone()),
+            #[cfg(target_os = "linux")]
+            (None, Some(pin)) => Verifier::with_policy(ExactPin(pin.clone()), None, provider, |_, _| super::trust::Choice::Cancel),
+            #[cfg(target_os = "linux")]
+            (None, None) => {
+                let ConnectionLogin::Protected { authority, .. } = &login else { return Err(error("Missing protected RDP owner.")); };
+                let host_label = if hostname.contains(':') { format!("[{hostname}]") } else { hostname.to_owned() };
+                let endpoint = format!("{host_label}:{}", profile.port);
+                let saved = enrolled.as_ref().ok_or_else(|| error("Missing protected RDP enrollment state."))?;
+                Verifier::with_vault_review(VaultPins { authority: Arc::clone(authority), approved: saved.clone(), ticket: Mutex::new(None) }, provider, state.clone(), ctx.clone(), endpoint)
+            }
+            _ => return Err(error("RDP certificate trust is not available for this connection.")),
+        })),
+        |config| login.release_after_tls(config, host, profile,
+            pin.as_deref().or_else(|| enrolled.as_ref()?.get().map(String::as_str))),
+    );
+    if secure.is_err() && enrolled.as_ref().is_some_and(|result| result.get().is_none()) {
+        // A cancelled or failed review is terminal for this attempt. Automatic
+        // reconnect must not keep reopening a trust request the user did not accept.
+        state.lock().unwrap().stop();
     }
-
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let verifier = Arc::new(Verifier::new(
-        LegacyPinStore::new(config_path, host),
-        provider.clone(),
-        state.clone(),
-        ctx.clone(),
-    ));
-    let (tls_stream, binding) = tls::connect(socket, server_name, provider, verifier)?;
-    let upgrade = ironrdp_blocking::mark_as_upgraded(upgrade, &mut connector);
-    let mut framed = Framed::new(tls_stream);
+    let (upgrade, mut framed, binding) = secure?;
+    drop(claim);
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    if launch_fixture::active() {
+        return launch_fixture::stop_before_credssp(&connector.config);
+    }
     let result = ironrdp_blocking::connect_finalize(
         upgrade, connector, &mut framed, &mut NoKdc,
         hostname.to_owned().into(), binding, None,
@@ -839,6 +854,130 @@ fn run(
             ctx.request_repaint();
         }
     }
+}
+
+enum ConnectionLogin<'a> {
+    Legacy { path: &'a Path, password: Option<Zeroizing<String>> },
+    #[cfg(target_os = "linux")]
+    Protected { authority: &'a Arc<super::session::protected_direct::Client>, password: Option<&'a Zeroizing<String>> },
+}
+
+fn direct_transport(hostname: &str, port: u16) -> io::Result<(Box<dyn DesktopStream>, SocketAddr)> {
+    #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+    if launch_fixture::active() {
+        return launch_fixture::dial(hostname, port);
+    }
+    let socket = open_direct(hostname, port)?;
+    let local_addr = socket.local_addr()?;
+    Ok((Box::new(socket), local_addr))
+}
+
+impl<'a> ConnectionLogin<'a> {
+    fn claim_attempt(&self) -> io::Result<Option<std::sync::MutexGuard<'a, ()>>> {
+        match self {
+            Self::Legacy { .. } => Ok(None),
+            #[cfg(target_os = "linux")]
+            Self::Protected { authority, .. } => {
+                let client: &'a Arc<super::session::protected_direct::Client> = *authority;
+                client.claim_attempt().map(Some)
+            }
+        }
+    }
+    fn legacy_path(&self) -> Option<&'a Path> {
+        match self {
+            Self::Legacy { path, .. } => Some(*path),
+            #[cfg(target_os = "linux")]
+            Self::Protected { .. } => None,
+        }
+    }
+
+    fn legacy_password(&mut self, host: &SshRemoteHost) -> io::Result<Option<Zeroizing<String>>> {
+        match self {
+            Self::Legacy { password, .. } => match password.take() {
+                Some(password) => Ok(Some(password)),
+                None => credentials::load(host, DesktopProtocol::Rdp)
+                    .map_err(|message| authentication_error(&message))?
+                    .map(Some)
+                    .ok_or_else(|| authentication_error("No saved RDP password is available for this host.")),
+            },
+            #[cfg(target_os = "linux")]
+            Self::Protected { .. } => Ok(None),
+        }
+    }
+
+    fn pin_for_negotiation(&self, _host: &SshRemoteHost) -> io::Result<Option<String>> {
+        match self {
+            Self::Legacy { .. } => Ok(None),
+            #[cfg(target_os = "linux")]
+            Self::Protected { authority, password } => {
+                super::session::protected_direct::scope(_host)?;
+                let pin = authority.pin()?;
+                if pin.is_some() && password.is_none() {
+                    return Err(authentication_error("Enter a password for this protected RDP session. It will not be saved."));
+                }
+                Ok(pin)
+            }
+        }
+    }
+
+    fn release_after_tls(&self, _config: &mut connector::Config, _host: &SshRemoteHost, _profile: &RdpProfile, _pin: Option<&str>) -> io::Result<()> {
+        match self {
+            Self::Legacy { .. } => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::Protected { authority, password } => {
+                if Some(authority.exact_pin()?.as_str()) != _pin {
+                    return Err(error("The protected RDP certificate pin changed before sign-in."));
+                }
+                let password = password.ok_or_else(|| authentication_error("A session password is required."))?;
+                set_connector_login(_config, _host, _profile, password);
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct VaultPins {
+    authority: Arc<super::session::protected_direct::Client>,
+    approved: Arc<std::sync::OnceLock<String>>,
+    ticket: Mutex<Option<(super::session::protected_direct::Approval, String)>>,
+}
+
+#[cfg(target_os = "linux")]
+impl super::trust::PinStore for VaultPins {
+    fn lookup(&self) -> io::Result<Option<String>> { Ok(None) }
+
+    fn stage_review(&self, fingerprint: &str) -> io::Result<()> {
+        let mut ticket = self.ticket.lock().unwrap();
+        if ticket.is_some() { return Err(error("The protected certificate review is already pending.")); }
+        *ticket = Some((self.authority.stage(fingerprint)?, fingerprint.to_owned()));
+        Ok(())
+    }
+
+    fn cancel_review(&self) {
+        if let Some((ticket, _)) = self.ticket.lock().unwrap().take() {
+            let _ = self.authority.answer(ticket, false);
+        }
+    }
+
+    fn persist(&self, fingerprint: &str) -> io::Result<()> {
+        let (ticket, staged) = self.ticket.lock().unwrap().take().ok_or_else(|| error("The protected certificate review has expired."))?;
+        if fingerprint != staged {
+            let _ = self.authority.answer(ticket, false);
+            return Err(error("The protected certificate no longer matches its review."));
+        }
+        self.authority.answer(ticket, true)?;
+        self.approved.set(staged).map_err(|_| error("The protected RDP certificate approval was reused."))
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct ExactPin(String);
+
+#[cfg(target_os = "linux")]
+impl super::trust::PinStore for ExactPin {
+    fn lookup(&self) -> io::Result<Option<String>> { Ok(Some(self.0.clone())) }
+    fn persist(&self, _: &str) -> io::Result<()> { Err(error("The protected pin must be enrolled by the launcher.")) }
 }
 
 include!("rdp/gateway.rs");

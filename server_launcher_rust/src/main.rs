@@ -198,6 +198,18 @@ X-GNOME-UsesNotifications=true\n",
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_linux_desktop_integration() {}
 
+#[cfg(target_os = "linux")]
+fn run_owned_protected_viewer() -> eframe::Result<()> {
+    if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
+        return Err(eframe::Error::AppCreation("Protected viewer admission refused.".into()));
+    }
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let (host, settings, theme, authority) = remote_desktop::session::protected_direct::admit_child(&arguments)
+        .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+    remote_desktop::prepare_viewer_display_backend();
+    remote_desktop::viewer::run_protected_direct(host, settings, &theme, authority)
+}
+
 #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // There is no fallback to ordinary main in this explicitly different
@@ -212,6 +224,13 @@ fn main() -> eframe::Result<()> {
     let dumps_disabled = launcher_core::disable_process_dumps()
         .inspect_err(|error| eprintln!("Could not disable Linux process dumps: {error}"))
         .is_ok();
+    #[cfg(target_os = "linux")]
+    if std::env::var_os(remote_desktop::session::protected_direct::AUTH_FD).is_some() {
+        if !dumps_disabled {
+            return Err(eframe::Error::AppCreation("Protected viewer admission refused.".into()));
+        }
+        return run_owned_protected_viewer();
+    }
     // Classify before any helper or settings reader. Ambiguous storage
     // can only open the blocked window, never an ambient credential helper.
     #[cfg(target_os = "linux")]

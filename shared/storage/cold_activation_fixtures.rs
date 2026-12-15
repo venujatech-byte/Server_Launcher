@@ -735,6 +735,15 @@ mod app_dispatch;
 #[path = "protected_restore_fixtures.rs"]
 mod protected_restore_fixtures;
 
+#[path = "active_payload_fixtures.rs"]
+mod active_payload_fixtures;
+
+#[path = "protected_rdp_authority_proof_fixtures.rs"]
+mod protected_rdp_authority_proof_fixtures;
+
+#[path = "protected_rdp_broker_fixtures.rs"]
+mod protected_rdp_broker_fixtures;
+
 #[path = "protected_snapshot_fixtures.rs"]
 mod protected_snapshot_fixtures;
 

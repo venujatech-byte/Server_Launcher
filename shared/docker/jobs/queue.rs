@@ -14,13 +14,15 @@ impl Job {
             build: None,
             queue: Weak::new(),
             history: Weak::new(),
+            local_capture: None,
         }
     }
 }
 
 #[derive(Default)]
 pub struct JobQueue {
-    workers: HashMap<JobTarget, Worker>,
+    workers: HashMap<(JobTarget, bool), Worker>,
+    local: retirement::LocalJobs,
     records: VecDeque<Job>,
     next_id: u64,
     revision: Arc<AtomicU64>,
@@ -33,6 +35,7 @@ pub struct JobQueue {
 struct Worker {
     pending: Arc<Mutex<VecDeque<Pending>>>,
     ready: SyncSender<()>,
+    joined: std::thread::JoinHandle<()>,
 }
 
 impl Worker {
@@ -40,7 +43,7 @@ impl Worker {
         let pending = Arc::new(Mutex::new(VecDeque::<Pending>::new()));
         let queue = Arc::clone(&pending);
         let (ready, receive) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let joined = std::thread::Builder::new()
             .name("docker-jobs".into())
             .spawn(move || {
                 for () in receive {
@@ -51,7 +54,7 @@ impl Worker {
                     }
                 }
             })?;
-        Ok(Self { pending, ready })
+        Ok(Self { pending, ready, joined })
     }
 }
 
@@ -168,7 +171,10 @@ impl JobQueue {
         preflight: Option<Preflight>,
         task: Task,
     ) -> io::Result<Job> {
-        let worker = match self.workers.entry(target.clone()) {
+        if !remote {
+            self.local.ensure_admission()?;
+        }
+        let worker = match self.workers.entry((target.clone(), remote)) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
         };
@@ -200,6 +206,9 @@ impl JobQueue {
         job.build = build;
         job.queue = Arc::downgrade(&worker.pending);
         job.history = self.history.as_ref().map_or_else(Weak::new, Arc::downgrade);
+        if !remote {
+            job.local_capture = Some(self.local.captures.clone());
+        }
         // A pending wake-up covers every item in the queue.
         if matches!(
             worker.ready.try_send(()),
@@ -219,6 +228,38 @@ impl JobQueue {
         drop(pending);
         job.wake();
         Ok(job)
+    }
+
+    pub(super) fn check_submission(
+        &mut self,
+        remote: bool,
+        audited_direct_command: bool,
+    ) -> io::Result<()> {
+        if !remote {
+            self.local.ensure_admission()?;
+            if !audited_direct_command {
+                // Preparation can itself start a password/input writer. Do
+                // not certify this generation even if enqueue later fails.
+                self.local.captures.unconfirmed();
+            }
+        }
+        Ok(())
+    }
+
+    /// Close only new local admissions. Already accepted jobs retain their
+    /// ordinary execution/cancellation, including the queue's current order.
+    #[allow(dead_code)] // The ordinary app lock is not routed to this seam.
+    pub(crate) fn fence_local_runner(&mut self) {
+        self.local.fence();
+        for (_, worker) in self.workers.extract_if(|(_, remote), _| !*remote) {
+            drop(worker.ready);
+            self.local.wait_for(worker.joined);
+        }
+    }
+
+    #[allow(dead_code)] // The eventual lock caller owns its deadline.
+    pub(crate) fn local_runner_retirement(&mut self) -> LocalJobRetirement {
+        self.local.poll()
     }
 
     fn track(&mut self, job: Job) {

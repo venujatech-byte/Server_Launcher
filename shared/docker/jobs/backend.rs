@@ -19,6 +19,13 @@ pub(in crate::docker) fn unused_name(
 }
 
 impl JobEngine<'_> {
+    fn prepare_submission(&self, queue: &mut JobQueue, direct: bool) -> io::Result<(JobTarget, bool)> {
+        let destination = self.destination();
+        let audited = direct && matches!(self, Self::Local(target) if target.access == crate::docker::sudo::Access::Direct);
+        queue.check_submission(destination.1, audited)?;
+        Ok(destination)
+    }
+
     fn destination(&self) -> (JobTarget, bool) {
         (self.job_target(), matches!(self, Self::Ssh(_)))
     }
@@ -36,12 +43,13 @@ impl JobQueue {
         if environment.is_empty() {
             return self.submit_checked(engine.job_engine(), "container", &argv, timeout, JobOutput::Hidden, None);
         }
+        let destination = engine.job_engine().prepare_submission(self, false)?;
         let details = JobDetails::from_args("container", &argv);
         let request = super::super::create::EnvironmentCreate {
             engine: engine.clone(), args, environment,
         };
         self.enqueue_prepared(
-            engine.job_engine().destination(), "create", details, timeout, JobOutput::Hidden, None, Task::Create(request),
+            destination, "create", details, timeout, JobOutput::Hidden, None, Task::Create(request),
         )
     }
 
@@ -54,13 +62,14 @@ impl JobQueue {
         output: JobOutput,
         preflight: Option<Preflight>,
     ) -> io::Result<Job> {
+        let destination = engine.prepare_submission(self, preflight.is_none())?;
         let label = if matches!(operation, "container" | "image" | "volume" | "network") {
             args.first().copied().unwrap_or(operation)
         } else {
             operation
         };
         self.enqueue_prepared(
-            engine.destination(), label, JobDetails::from_args(operation, args), timeout, output, preflight,
+            destination, label, JobDetails::from_args(operation, args), timeout, output, preflight,
             Task::Command(engine.prepare(operation, args)),
         )
     }
@@ -71,8 +80,9 @@ impl JobQueue {
         args: &[&str],
         secret: zeroize::Zeroizing<String>,
     ) -> io::Result<Job> {
+        let destination = engine.prepare_submission(self, false)?;
         self.enqueue_prepared(
-            engine.destination(), "login", JobDetails::from_args("login", args), Duration::from_secs(45),
+            destination, "login", JobDetails::from_args("login", args), Duration::from_secs(45),
             JobOutput::Hidden, None,
             Task::Login(engine.prepare("login", args), secret, engine.target().access.clone()),
         )
@@ -83,8 +93,9 @@ impl JobQueue {
         engine: JobEngine<'_>,
         archive: super::super::archives::Archive,
     ) -> io::Result<Job> {
+        let destination = engine.prepare_submission(self, false)?;
         self.enqueue_prepared(
-            engine.destination(), archive.operation(), archive.job_details(), Duration::from_secs(1200),
+            destination, archive.operation(), archive.job_details(), Duration::from_secs(1200),
             JobOutput::Redact(Vec::new()), None, Task::Archive(archive),
         )
     }
@@ -94,8 +105,9 @@ impl JobQueue {
         request: super::super::builds::Request,
         check: bool,
     ) -> io::Result<Job> {
+        let destination = request.engine.job_engine().prepare_submission(self, false)?;
         self.enqueue_prepared(
-            request.engine.job_engine().destination(), if check { "check Dockerfile" } else { "build" }, request.job_details(),
+            destination, if check { "check Dockerfile" } else { "build" }, request.job_details(),
             Duration::from_secs(1800), JobOutput::Redact(Vec::new()), None, Task::Build(request),
         )
     }
@@ -103,14 +115,15 @@ impl JobQueue {
     pub(in crate::docker) fn submit_compose(
         &mut self,
         engine: &super::super::Engine,
-        command: Command,
+        make_command: impl FnOnce() -> Command,
         operation: &str,
         project: &super::super::compose::Project,
         timeout: Duration,
         preflight: Preflight,
     ) -> io::Result<Job> {
+        let destination = engine.job_engine().prepare_submission(self, false)?;
         self.enqueue_prepared(
-            engine.job_engine().destination(),
+            destination,
             operation,
             JobDetails::new(
                 format!("{operation} · {}", project.name),
@@ -119,7 +132,7 @@ impl JobQueue {
             timeout,
             JobOutput::Hidden,
             Some(preflight),
-            Task::Command(command),
+            Task::Command(make_command()),
         )
     }
 }

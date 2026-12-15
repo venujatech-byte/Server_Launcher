@@ -16,7 +16,7 @@ an app lock. Windows-native shutdown/runtime evidence is separate.
 | RDP/VNC viewer internals, setup and probes: `shared/remote_desktop/{viewer,setup,probe,tunnel,recording}.rs` | Viewer has private parent stdin and some direct child supervisors. Existing close/screen state is not a receipt for every tunnel, clipboard or recorder. | Prove ownership of all detached descendants and cleanup/output. Host-side setup/install scripts are separately authorized remote work, not kill targets. |
 | Ordinary server services and Systemd: `server_launcher_rust/src/app/{startup,services,systemd}.rs`, `shared/app/services`, `shared/service` | Launcher can start/reconnect; close offers keep/stop and some local tools distinguish an owned child. | Respect keep/stop authorization; independent user/remote services must not be silently killed. Retire launcher-side observers, port monitors, log readers and mutation helpers separately. |
 | SSH controls and discovery: `server_launcher_rust/src/app/ssh`, `shared/app/{ssh/listeners.rs,ssh/terminal.rs,popups}` | SSH is delegated to existing command/auth helpers and some request-local workers. | Known-host/credential readers, SSH sessions/tunnels, listener queries, host setup, remote power and PID mutations are not collectively fenced or certified; no remote kill to claim lock. |
-| Docker: `shared/docker/{jobs,transport,page,containers/preview,compose,context_upload}` | Per-engine jobs and cancellation, capture/output tracking for individual tasks. | Closing a job row or reaching a job result is not joined-worker/engine-mutation evidence. Fence queue, retries, preflights/reconciliations, streaming/logs, preview forwards, and sidecar history; engine/containers may deliberately continue. |
+| Docker: `shared/docker/{jobs,transport,page,containers/preview,compose,context_upload}` | F925 fences the actual local queue before work preparation and independently tracks its worker and reader joins for direct single-command jobs. | Extra helpers and pending/uncertain local receipts block certification. SSH workers, retries/reconciliation, unrelated Compose and Buildx/Dockerize/context preparation, streaming/logs, preview forwards, sidecar history, and all daemon/engine work are outside this proof. |
 | ADB: `shared/adb` and both editions' ADB entrypoints | Separate window/runtime and independently controlled devices; some app/child paths already fenced for protection. | Owning a window is not owning the ADB daemon, device or all plug-in/API tasks. Opted-in child/runtime tasks need their own admission and receipts. |
 | Packages, viewers and external apps: `shared/apps`, `server_launcher_rust/src/app/workspace.rs`, detached editor/terminal launchers | Package/workspace tasks may produce a result; external programs are separately launched. | Fence package mutations, verifiers/loggers and protect app-owned data passed to external tools; no general authority over detached programs. |
 | Background refresh, logging, updates, native integrations: `server_launcher_rust/src/app/{runtime,listeners,sensors}.rs`, `shared/app/{listeners,sensors}`, `shared/launcher_logs*`, updater/startup/native integration | Several separate periodic workers and adapter paths, not one task owner. | Stop admissions before refresh, logs and writes mutate a retired generation. Distinguish device queries, embedded listeners, desktop/session helpers, update/restart, telemetry and callbacks; drain or prove independence. |
@@ -43,6 +43,31 @@ confirmed stdout/stderr EOF and joined pipe workers also isn't a receipt.
 The fence is monotonic for this owner; resume requires a new authenticated
 application generation. Real remote viewers, tunnel descendants, native
 Windows close behavior and whole-app lock were not exercised.
+
+## F925: actual local Docker Jobs runner
+
+The queue admission fence is dormant. It rejects new local submissions
+before command preparation, including Compose's delayed command construction;
+it disconnects only local queue wake senders. Already accepted jobs can finish
+in their usual order and still obey ordinary cancel and grace handling. This
+fence does not issue cancellation or stop an engine or container, and does
+not establish an engine outcome. SSH job admission is a separate boundary.
+
+For a local direct command without a separate preflight, a receipt needs an
+observed local child exit, joined output reader with true EOF (when captured),
+and joined per-target queue worker. Normal row publication still has its
+existing short output deadline; a published or cleared success can coexist
+with a pending reader or queue worker. An interrupted/uncertain wait, failed
+reader or panic cannot become a confirmed receipt. A caller must impose its
+own finite deadline and must not treat `Waiting` as locked.
+
+A local task with unaudited preparation keeps retirement unconfirmed for the
+generation rather than implying a complete fence: elevated input writers,
+arbitrary preflights, Buildx/archiving, login and create payloads can have
+separate source/transport actions that this runner cannot certify. Context
+upload, previews, probes/streams and sidecar history outside the runner
+need their own explicit ownership. No native Windows or actual engine
+shutdown was tested.
 
 ## Practical release order
 

@@ -9,13 +9,13 @@ pub enum JobOutput {
 }
 
 impl JobOutput {
-    pub(super) fn read_tail(&self, mut reader: impl Read, job: &Job) -> String {
+    pub(super) fn read_tail(&self, mut reader: impl Read, job: &Job) -> (String, bool) {
         let mut tail = Tail::default();
         let mut block = Zeroizing::new([0; 8192]);
         let mut published = None;
         loop {
             match reader.read(&mut *block) {
-                Ok(0) => return self.render(tail.complete(true)),
+                Ok(0) => return (self.render(tail.complete(true)), true),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => {
                     // A partial record may still be missing its sensitive marker.
@@ -23,7 +23,7 @@ impl JobOutput {
                     let warning = "Docker output capture was interrupted.\n";
                     text.truncate(text.floor_char_boundary(OUTPUT_LIMIT - warning.len()));
                     text.push_str(warning);
-                    return text;
+                    return (text, false);
                 }
                 Ok(size) => tail.append(&block[..size]),
             }
@@ -229,15 +229,29 @@ pub(in crate::docker) fn capture_job(
     drop(command);
     let (sent, received) = mpsc::channel();
     if let Some(reader) = reader {
-        let job = job.clone();
-        if let Err(error) = std::thread::Builder::new()
+        let mut progress = job.clone();
+        // The worker owns a presentation handle, not the tracker that joins it.
+        progress.local_capture = None;
+        match std::thread::Builder::new()
             .name("docker-job-output".into())
             .spawn(move || {
-                let _ = sent.send(policy.read_tail(reader, &job));
+                let (output, eof) = policy.read_tail(reader, &progress);
+                let _ = sent.send(output);
+                eof
             })
         {
-            super::super::stop_stream(&mut child);
-            return Err(error);
+            Ok(reader) => {
+                if let Some(receipts) = &job.local_capture {
+                    receipts.track(reader);
+                }
+            }
+            Err(error) => {
+                if let Some(receipts) = &job.local_capture {
+                    receipts.unconfirmed();
+                }
+                super::super::stop_stream(&mut child);
+                return Err(error);
+            }
         }
     } else {
         let _ = sent.send(String::new());
@@ -250,6 +264,11 @@ pub(in crate::docker) fn capture_job(
                 std::thread::sleep(Duration::from_millis(50))
             }
             result => {
+                // Existing cancellation/timeout cleanup keeps its result.
+                // It is not the independently observed exit receipt.
+                if let Some(receipts) = &job.local_capture {
+                    receipts.unconfirmed();
+                }
                 super::super::stop_stream(&mut child);
                 return Err(result.err().unwrap_or_else(|| {
                     if job.cancel_requested() {

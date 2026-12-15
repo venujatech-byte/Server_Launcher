@@ -9,12 +9,14 @@ mod history;
 mod output;
 mod mutations;
 mod queue;
+mod retirement;
 #[cfg(test)]
 mod tests;
 
 pub use output::JobOutput;
 pub(super) use {backend::unused_name, mutations::Mutations};
 pub use queue::JobQueue;
+pub(crate) use retirement::LocalJobRetirement;
 pub(super) use output::{capture_job, redact, sensitive, Tail};
 use output::OUTPUT_LIMIT;
 
@@ -166,6 +168,7 @@ pub struct Job {
     build: Option<Arc<Mutex<super::builds::Progress>>>,
     queue: Weak<Mutex<VecDeque<Pending>>>,
     history: Weak<history::History>,
+    local_capture: Option<Arc<retirement::Captures>>,
 }
 
 #[derive(Default)]

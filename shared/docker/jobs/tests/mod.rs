@@ -254,3 +254,6 @@ fn late_worker_save_cannot_restore_a_cleared_job() {
     let (_, restored) = history::History::open(&path, &Arc::default()).unwrap();
     assert!(restored.is_empty());
 }
+
+#[cfg(target_os = "linux")]
+mod retirement;

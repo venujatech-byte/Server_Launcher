@@ -35,7 +35,8 @@ pub(super) fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) 
         return Err("Review project identity before proceeding.".into());
     };
     let reviewed = reviewed.clone();
-    let command = compose_command(
+    // Gate local admission before preparing an elevated input helper.
+    let command = || compose_command(
         engine,
         docker(engine, &confirm.project, confirm.action, &confirm.options),
     );

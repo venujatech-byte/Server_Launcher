@@ -128,6 +128,7 @@ fn failed_capture_withholds_the_unfinished_record() {
     }
     let job = fixture_job(JobState::Running);
     let reader = b"ready\nprivate fragment".as_slice().chain(Broken);
-    let text = JobOutput::Redact(Vec::new()).read_tail(reader, &job);
+    let (text, eof) = JobOutput::Redact(Vec::new()).read_tail(reader, &job);
     assert_eq!(text, "ready\nDocker output capture was interrupted.\n");
+    assert!(!eof);
 }

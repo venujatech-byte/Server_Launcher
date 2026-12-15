@@ -26,6 +26,7 @@ const FIXTURE: &[u8] =
     br#"{"servers":[],"ssh_hosts":[],"theme":"dark","journal_refresh_interval":17}"#;
 mod args;
 mod cold_close;
+mod first_protection;
 mod lock;
 mod restore;
 mod viewer_ownership;
@@ -104,7 +105,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .mode(0o600)
         .open(&legacy)?
         .write_all(FIXTURE)?;
-    publish_fixture(&config_home)?;
+    let first_protection = first_protection::review_and_publish(&config_home, &legacy)?;
     require(
         matches!(
             admit(&config_home, "wrong synthetic factor"),
@@ -178,6 +179,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !vault.join(".settings-save-pending").exists(),
         "Native frame/save/fresh encrypted reopen did not match the fixture.",
     )?;
+    first_protection.verify_after_rotation(&legacy, cold_close::UPDATED)?;
     println!("Protected startup lab: rejected unsafe and wrong-factor starts; native LauncherApp rejected unsaved and busy exits, confirmed the recovery key, changed the password, verified retirement and reopened with only the new password; legacy unchanged.");
     Ok(())
 }

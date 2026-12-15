@@ -16,6 +16,9 @@ pub use askpass::{check_local_sudo_needs_password, script_requires_sudo, validat
 
 #[path = "../../shared/script_remote_auth.rs"]
 mod remote_auth;
+#[cfg(target_os = "linux")]
+#[path = "scripts/local_output.rs"]
+mod local_output;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptRunStatus {
@@ -39,6 +42,23 @@ pub struct ScriptExecution {
 use crate::script_drain;
 
 include!("../../shared/script_run_state.rs");
+
+#[allow(dead_code)]
+pub(crate) fn fence_local_script_shells() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        LOCAL_SCRIPTS.fence_and_request_owned_stop()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        LOCAL_SCRIPTS.fence()
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "scripts/local_owned_fixtures.rs"]
+mod local_owned_fixtures;
+
 
 impl ScriptExecution {
     pub fn new(script_id: String) -> Self {
@@ -149,6 +169,8 @@ fn execute_local_script_on(
             let child_arc = Arc::new(Mutex::new(None));
             execution.local_child = Some(Arc::clone(&child_arc));
 
+            #[cfg(target_os = "linux")]
+            drain.attach_owned_child(&completion, &child);
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
 
@@ -160,41 +182,51 @@ fn execute_local_script_on(
                 ));
             }
 
-            // Spawn thread to read stdout
-            let logs_out = Arc::clone(&logs_arc);
-            let stdout = stdout.map(|out| {
-                let output_run = run.clone();
-                thread::spawn(move || {
-                    let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
-                    for line in reader.lines() {
-                        if let Ok(l) = line {
-                            let mut queue = logs_out.lock().unwrap();
-                            queue.push_back(LogEntry::new(l, LogKind::Stdout));
-                            if queue.len() > 10000 {
-                                queue.pop_front();
+            #[cfg(target_os = "linux")]
+            let (stdout, stderr) = (
+                stdout.map(|out| spawn_local_script_reader(out, logs_arc.clone(), run.clone(), LogKind::Stdout)),
+                stderr.map(|err| spawn_local_script_reader(err, logs_arc.clone(), run.clone(), LogKind::Stderr)),
+            );
+            #[cfg(not(target_os = "linux"))]
+            let (stdout, stderr) = {
+                // Spawn thread to read stdout
+                let logs_out = Arc::clone(&logs_arc);
+                let stdout = stdout.map(|out| {
+                    let output_run = run.clone();
+                    thread::spawn(move || {
+                        let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
+                        for line in reader.lines() {
+                            if let Ok(l) = line {
+                                let mut queue = logs_out.lock().unwrap();
+                                queue.push_back(LogEntry::new(l, LogKind::Stdout));
+                                if queue.len() > 10000 {
+                                    queue.pop_front();
+                                }
                             }
                         }
-                    }
-                })
-            });
+                    })
+                });
 
-            // Spawn thread to read stderr
-            let logs_err = Arc::clone(&logs_arc);
-            let stderr = stderr.map(|err| {
-                let output_run = run.clone();
-                thread::spawn(move || {
-                    let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
-                    for line in reader.lines() {
-                        if let Ok(l) = line {
-                            let mut queue = logs_err.lock().unwrap();
-                            queue.push_back(LogEntry::new(l, LogKind::Stderr));
-                            if queue.len() > 10000 {
-                                queue.pop_front();
+                // Spawn thread to read stderr
+                let logs_err = Arc::clone(&logs_arc);
+                let stderr = stderr.map(|err| {
+                    let output_run = run.clone();
+                    thread::spawn(move || {
+                        let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
+                        for line in reader.lines() {
+                            if let Ok(l) = line {
+                                let mut queue = logs_err.lock().unwrap();
+                                queue.push_back(LogEntry::new(l, LogKind::Stderr));
+                                if queue.len() > 10000 {
+                                    queue.pop_front();
+                                }
                             }
                         }
-                    }
-                })
-            });
+                    })
+                });
+
+                (stdout, stderr)
+            };
 
             // Spawn watcher thread for process exit
             let status_clone = Arc::clone(&status_arc);
@@ -242,6 +274,9 @@ fn execute_local_script_on(
                 let cleaned = cleanup_dir.is_none_or(remove_local_askpass);
                 // UI status still reflects shell exit, not eventual reader retirement.
                 drop(run);
+                #[cfg(target_os = "linux")]
+                completion.finish_pipes_with_cleanup(exit, [stdout, stderr], cleaned);
+                #[cfg(not(target_os = "linux"))]
                 completion.finish(exit, [stdout, stderr], cleaned);
             });
         }
@@ -262,6 +297,26 @@ fn execute_local_script_on(
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_local_script_reader(
+    input: impl std::io::Read + Send + 'static,
+    logs: Arc<Mutex<VecDeque<LogEntry>>>,
+    run: Run,
+    kind: LogKind,
+) -> thread::JoinHandle<bool> {
+    let stream = if kind == LogKind::Stderr { Stream::Stderr } else { Stream::Stdout };
+    thread::spawn(move || {
+        let reader = crate::service::LoggedReader::new(input, run, stream);
+        local_output::read_lines(reader, |line| {
+            let mut queue = logs.lock().unwrap();
+            queue.push_back(LogEntry::new(line.to_owned(), kind.clone()));
+            if queue.len() > 10000 {
+                queue.pop_front();
+            }
+        })
+    })
 }
 
 pub fn execute_remote_script(

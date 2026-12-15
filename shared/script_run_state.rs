@@ -2,11 +2,6 @@
 static LOCAL_SCRIPTS: script_drain::ScriptDrain = script_drain::ScriptDrain::new();
 
 #[allow(dead_code)]
-pub(crate) fn fence_local_script_shells() -> bool {
-    LOCAL_SCRIPTS.fence()
-}
-
-#[allow(dead_code)]
 pub(crate) fn wait_for_local_script_shells(budget: std::time::Duration) -> bool {
     LOCAL_SCRIPTS.wait(budget)
 }
@@ -51,10 +46,10 @@ mod local_drain_fixtures {
     use script_drain::ScriptDrain;
     use std::{path::PathBuf, sync::atomic::AtomicUsize, time::Duration};
 
-    struct FixtureDir(PathBuf);
+    pub(super) struct FixtureDir(pub(super) PathBuf);
 
     impl FixtureDir {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "sl-script-drain-fixture-{}-{}",
@@ -72,7 +67,7 @@ mod local_drain_fixtures {
         }
     }
 
-    fn script(dir: &FixtureDir, body: &str) -> CustomScript {
+    pub(super) fn script(dir: &FixtureDir, body: &str) -> CustomScript {
         CustomScript {
             id: "disposable-fixture".into(),
             name: "disposable-fixture".into(),

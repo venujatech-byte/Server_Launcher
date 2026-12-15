@@ -10,20 +10,52 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+use std::{
+    io,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    process::Child,
+    sync::TryLockError,
+};
+
 pub(super) struct ScriptDrain(Mutex<State>);
 
 struct State {
     accepting: bool,
-    pending: Vec<Arc<AtomicBool>>,
+    pending: Vec<Arc<Pending>>,
+    #[cfg(target_os = "linux")]
+    stop_owned: bool,
+    #[cfg(target_os = "linux")]
+    stop_unconfirmed: bool,
 }
 
-pub(super) struct Completion(Arc<AtomicBool>);
+#[derive(Default)]
+struct Pending {
+    done: AtomicBool,
+    #[cfg(target_os = "linux")]
+    control: Mutex<StopHandle>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+enum StopHandle {
+    #[default]
+    Unattached,
+    Unavailable,
+    Owned(OwnedFd),
+}
+
+pub(super) struct Completion(Arc<Pending>);
 
 impl ScriptDrain {
     pub(super) const fn new() -> Self {
         Self(Mutex::new(State {
             accepting: true,
             pending: Vec::new(),
+            #[cfg(target_os = "linux")]
+            stop_owned: false,
+            #[cfg(target_os = "linux")]
+            stop_unconfirmed: false,
         }))
     }
 
@@ -32,11 +64,13 @@ impl ScriptDrain {
         if !state.accepting {
             return None;
         }
-        state.pending.retain(|done| !done.load(Ordering::Acquire));
-        let done = Arc::new(AtomicBool::new(false));
+        state
+            .pending
+            .retain(|pending| !pending.done.load(Ordering::Acquire));
+        let pending = Arc::new(Pending::default());
         // Register before handing work to the OS, independently of the UI row.
-        state.pending.push(Arc::clone(&done));
-        Some(Completion(done))
+        state.pending.push(Arc::clone(&pending));
+        Some(Completion(pending))
     }
 
     pub(super) fn fence(&self) -> bool {
@@ -44,6 +78,66 @@ impl ScriptDrain {
             state.accepting = false;
             true
         })
+    }
+
+    /// Bind only a freshly spawned, still-owned Child before its waiter starts.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Linux local Scripts is the current pidfd producer.
+    pub(super) fn attach_owned_child(&self, receipt: &Completion, child: &Child) {
+        // SAFETY: an owned, unreaped Child's PID cannot have been recycled.
+        // A successful pidfd_open returns a new descriptor binding that child.
+        let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0u32) };
+        let handle = if raw < 0 {
+            StopHandle::Unavailable
+        } else {
+            // SAFETY: the nonnegative descriptor was just returned to us.
+            StopHandle::Owned(unsafe { OwnedFd::from_raw_fd(raw as _) })
+        };
+        let Ok(mut state) = self.0.lock() else { return };
+        if !state
+            .pending
+            .iter()
+            .any(|pending| Arc::ptr_eq(pending, &receipt.0))
+        {
+            return;
+        }
+        match receipt.0.control.lock() {
+            Ok(mut current) => {
+                if state.stop_owned && !request_stop(&handle) {
+                    state.stop_unconfirmed = true;
+                }
+                *current = handle;
+            }
+            Err(_) if state.stop_owned => state.stop_unconfirmed = true,
+            Err(_) => {}
+        }
+    }
+
+    /// Close admission and request graceful stop once. This is not a receipt.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)] // Ordinary App Lock is not wired.
+    pub(super) fn fence_and_request_owned_stop(&self) -> bool {
+        let Ok(mut state) = self.0.try_lock() else {
+            return false;
+        };
+        state.accepting = false;
+        if !state.stop_owned {
+            state.stop_owned = true;
+            state
+                .pending
+                .retain(|pending| !pending.done.load(Ordering::Acquire));
+            let missing = state.pending.iter().fold(false, |missing, pending| {
+                let confirmed = match pending.control.try_lock() {
+                    Ok(handle) => request_stop(&handle),
+                    // The only independent holder clears the handle on finish.
+                    Err(TryLockError::WouldBlock) => true,
+                    Err(TryLockError::Poisoned(_)) => false,
+                };
+                missing | !confirmed
+            });
+            state.stop_unconfirmed |= missing;
+        }
+        true
     }
 
     pub(super) fn wait(&self, budget: Duration) -> bool {
@@ -54,7 +148,13 @@ impl ScriptDrain {
                 if state.accepting {
                     return false;
                 }
-                state.pending.retain(|done| !done.load(Ordering::Acquire));
+                #[cfg(target_os = "linux")]
+                if state.stop_unconfirmed {
+                    return false;
+                }
+                state
+                    .pending
+                    .retain(|pending| !pending.done.load(Ordering::Acquire));
                 if state.pending.is_empty() {
                     return true;
                 }
@@ -71,9 +171,48 @@ impl ScriptDrain {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn request_stop(handle: &StopHandle) -> bool {
+    match handle {
+        // An admitted launch will check the pending request when it binds.
+        StopHandle::Unattached => true,
+        StopHandle::Unavailable => false,
+        StopHandle::Owned(fd) => {
+            // SAFETY: this descriptor refers only to our own unreaped-at-open Child.
+            let result = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    fd.as_raw_fd(),
+                    libc::SIGTERM,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0u32,
+                )
+            };
+            // ESRCH confirms no running target; the actual wait/EOF is still required.
+            result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }
+    }
+}
+
 impl Completion {
     pub(super) fn spawn_failed(self) {
-        self.0.store(true, Ordering::Release);
+        self.confirm();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn clear_child(&self) {
+        let mut control = self
+            .0
+            .control
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *control = StopHandle::Unattached;
+    }
+
+    fn confirm(&self) {
+        #[cfg(target_os = "linux")]
+        self.clear_child();
+        self.0.done.store(true, Ordering::Release);
     }
 
     #[allow(dead_code)] // The Scripts and Cmds registries include this file separately.
@@ -93,7 +232,17 @@ impl Completion {
         exit: Option<ExitStatus>,
         readers: [Option<JoinHandle<bool>>; 2],
     ) {
-        self.complete(exit, readers, true, |reached_eof| reached_eof);
+        self.finish_pipes_with_cleanup(exit, readers, true);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn finish_pipes_with_cleanup(
+        self,
+        exit: Option<ExitStatus>,
+        readers: [Option<JoinHandle<bool>>; 2],
+        cleaned: bool,
+    ) {
+        self.complete(exit, readers, cleaned, |reached_eof| reached_eof);
     }
 
     fn complete<T>(
@@ -109,9 +258,16 @@ impl Completion {
             complete &= reader.is_some_and(|reader| reader.join().is_ok_and(&accept));
         }
         if complete {
-            self.0.store(true, Ordering::Release);
+            self.confirm();
         }
         // Dropping a receipt without proof never counts as completion.
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Completion {
+    fn drop(&mut self) {
+        self.clear_child();
     }
 }
 
@@ -189,3 +345,7 @@ mod tests {
         assert!(!scripts.wait(Duration::ZERO));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "script_drain_owned_fixtures.rs"]
+mod owned_fixtures;

@@ -41,6 +41,12 @@ mod script_drain;
 
 include!("../../shared/script_run_state.rs");
 
+#[allow(dead_code)]
+pub(crate) fn fence_local_script_shells() -> bool {
+    LOCAL_SCRIPTS.fence()
+}
+
+
 impl ScriptExecution {
     pub fn new(script_id: String) -> Self {
         Self {

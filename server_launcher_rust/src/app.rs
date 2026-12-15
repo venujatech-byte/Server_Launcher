@@ -994,11 +994,11 @@ include!("app/tests/layout.rs");
 
 include!("../../shared/app/sensors/stat_cards.rs");
 
-include!("app/layout/notebook_tabs.rs");
+include!("../../shared/app/layout/notebook_tabs.rs");
 
-include!("app/layout/listener_console.rs");
+include!("../../shared/app/layout/listener_console.rs");
 
-include!("app/layout/server_card_controls.rs");
+include!("../../shared/app/layout/server_card_controls.rs");
 
 include!("../../shared/app/sensors/network_thermal_charts.rs");
 

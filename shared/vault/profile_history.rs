@@ -15,6 +15,7 @@ use std::{
 
 #[path = "profile_history_rotation.rs"]
 mod rotation;
+pub use rotation::AutomaticSnapshot;
 use rotation::Published;
 
 const HISTORY: &CStr = c"automatic-backups";

@@ -244,3 +244,30 @@ fn automatic_restore_source_checks_identity_authentication_and_destination() {
     assert_eq!(fs::read(primary).unwrap(), current);
     assert_eq!(fs::read(rollback_path).unwrap(), current);
 }
+
+#[test]
+fn backup_picker_lists_only_owned_copies_and_rejects_replaced_selections() {
+    let (root, session) = fixture();
+    let history = history(root.path());
+    assert!(session.automatic_snapshots().unwrap().is_empty());
+    assert!(!history.exists());
+    let (session, copies) = fill(session, 2);
+    let selected = relative(&history, &copies[1].component);
+    let manual = history.join("my-settings.slvault");
+    fs::copy(&selected, &manual).unwrap();
+    let visible = session.automatic_snapshots().unwrap();
+    assert_eq!(visible.len(), 2);
+    assert!(visible[0].modified() > visible[1].modified());
+    assert_eq!(visible[0].authenticate(&session).unwrap().recheck().unwrap(), &[10]);
+    assert_eq!(visible[1].authenticate(&session).unwrap().recheck().unwrap(), &[0]);
+
+    let moved = history.join("moved-copy.slvault");
+    fs::rename(&selected, &moved).unwrap();
+    fs::copy(&moved, &selected).unwrap();
+    assert!(visible[0].authenticate(&session).is_err());
+    let pending = relative(&history, STAGE);
+    fs::write(&pending, b"unresolved").unwrap();
+    assert!(session.automatic_snapshots().is_err());
+    assert_eq!(fs::read(&pending).unwrap(), b"unresolved");
+    assert_eq!(fs::read(&selected).unwrap(), fs::read(&manual).unwrap());
+}

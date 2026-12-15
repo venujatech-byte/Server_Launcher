@@ -13,13 +13,61 @@ pub(super) struct Published {
 }
 
 #[derive(PartialEq, Eq)]
-struct Candidate {
+pub struct AutomaticSnapshot {
     component: CString,
     stamp: Stamp,
     proof: Proof,
 }
 
+impl AutomaticSnapshot {
+    pub fn modified(&self) -> std::time::SystemTime {
+        self.stamp.modified
+    }
+
+    /// Authenticate again before review. The same name and even the same
+    /// bytes on another inode are not the generation the user selected.
+    pub fn authenticate(
+        &self,
+        session: &ProtectedProfileSession,
+    ) -> Result<ProtectedRestoreSource> {
+        let source = session
+            .authenticate_automatic_snapshot(OsStr::from_bytes(self.component.to_bytes()))?;
+        if self.proof != source.proof
+            || self.stamp != file_stamp(&source.generation).map_err(|_| REOPEN)?
+        {
+            return Err("Automatic backup changed. Refresh the list and review it again.".into());
+        }
+        Ok(source)
+    }
+}
+
 impl ProtectedProfileSession {
+    /// Newest first. Do not create a directory, expose paths, or return a
+    /// partial list if scope, authentication or the bounded scan fails.
+    pub fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>> {
+        self.verify_current()?;
+        let vault = self.vault_directory()?;
+        let directory = match read_history(&vault) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(_) => return Err(REOPEN.into()),
+        };
+        let stamp = directory_stamp(&directory)?;
+        let mut copies = scan(
+            &directory,
+            history_owner(&vault)?,
+            &self.key,
+            Limits::DEFAULT,
+        )?;
+        self.verify_current()?;
+        check_history(&vault, &private_directory(&directory).map_err(|_| REOPEN)?)?;
+        if directory_stamp(&directory)? != stamp {
+            return Err(REOPEN.into());
+        }
+        copies.reverse();
+        Ok(copies)
+    }
+
     /// This runs under the same owned profile/root leases as the save.
     /// Failed/incomplete scans never authorize deletion. An interruption after
     /// deletion begins may leave extra generations, not an unconfirmed save.
@@ -93,7 +141,12 @@ fn directory_stamp(directory: &File) -> Result<Stamp> {
     Stamp::of(&private_directory(directory).map_err(|_| REOPEN)?).map_err(|_| REOPEN.into())
 }
 
-fn scan(directory: &File, owner: [u8; 16], key: &Key, limits: Limits) -> Result<Vec<Candidate>> {
+fn scan(
+    directory: &File,
+    owner: [u8; 16],
+    key: &Key,
+    limits: Limits,
+) -> Result<Vec<AutomaticSnapshot>> {
     let prefix = ManagedSnapshot::prefix(&owner);
     let mut remaining = limits.bytes;
     let mut entries = 0;
@@ -115,7 +168,7 @@ fn scan(directory: &File, owner: [u8; 16], key: &Key, limits: Limits) -> Result<
             continue;
         }
         authenticate_payload(&envelope.header, &envelope.tag, &envelope.body, key)?;
-        eligible.push(Candidate {
+        eligible.push(AutomaticSnapshot {
             component: name.to_owned(),
             stamp,
             proof: Proof::of(&envelope)?,

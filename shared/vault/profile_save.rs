@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 #[path = "profile_history.rs"]
 mod snapshots;
-pub use snapshots::ProtectedSnapshotOutcome;
+pub use snapshots::{AutomaticSnapshot, ProtectedSnapshotOutcome};
 
 const PRIMARY: &CStr = c"settings.slvault";
 const PENDING: &CStr = c".settings-save-pending";

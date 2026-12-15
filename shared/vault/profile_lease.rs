@@ -28,7 +28,7 @@ pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransit
 #[path = "profile_startup.rs"]
 mod startup;
 pub use startup::{
-    ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession,
+    AutomaticSnapshot, ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession,
     ProtectedRestoreSource, ProtectedRollback, ProtectedSnapshotOutcome,
 };
 

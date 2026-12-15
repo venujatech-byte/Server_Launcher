@@ -2,6 +2,8 @@ mod runtime_settings { include!("storage/runtime_settings.rs"); }
 include!("storage/startup.rs");
 #[cfg(target_os = "linux")]
 use storage_backup::cold_startup::{ProtectedSaveFailure, ProtectedStartup};
+#[cfg(target_os = "linux")]
+pub(crate) use storage_backup::cold_startup::ProtectedPinReview;
 include!("storage/settings_write_dispatch.rs");
 
 impl LauncherApp {

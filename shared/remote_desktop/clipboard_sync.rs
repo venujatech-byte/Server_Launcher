@@ -275,6 +275,13 @@ impl ClipboardSync {
                             }
                         }
                     }
+                } else {
+                    // Focus, queued work and Drop all unpark this worker. There
+                    // is no local clipboard work to poll while unfocused.
+                    if !worker_stopped.load(Ordering::Acquire) {
+                        thread::park();
+                    }
+                    continue;
                 }
                 thread::park_timeout(Duration::from_millis(200));
             }

@@ -260,3 +260,6 @@ pub(super) fn admitted_config(authenticated: &[u8]) -> Result<ConfigFile, String
     }
     Ok(admitted.config)
 }
+
+#[path = "protected_factors.rs"]
+mod protected_factors;

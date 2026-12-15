@@ -20,10 +20,10 @@ pub enum KeyChangeError {
 
 /// A live key change takes ownership of the unlocked session.
 #[must_use]
-pub enum KeyChangeOutcome {
-    Changed(UnlockedVault),
+pub enum KeyChangeOutcome<T = UnlockedVault> {
+    Changed(T),
     /// Input or preparation was rejected before the writer ran.
-    Rejected(UnlockedVault),
+    Rejected(T),
     /// No unlocked handle survives. Clear any typed settings and credentials
     /// cached by the caller. Open the vault afresh and authenticate normally;
     /// never fall back to plaintext or retry the key change automatically.
@@ -49,17 +49,43 @@ pub struct RecoveryProposal {
     pending: RecoveryConfirmation,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum RecoveryOwner {
+    File(PathBuf),
+    #[cfg(target_os = "linux")]
+    Profile { device: u64, inode: u64 },
+}
+
 /// No plaintext factor or data key. The prepared wrap only works for this
 /// exact file generation. Neither stage is clonable or loggable.
 pub struct RecoveryConfirmation {
     created: Instant,
-    path: PathBuf,
+    owner: RecoveryOwner,
     tag: [u8; 16],
     body_hash: [u8; 32],
     slot: Slot,
 }
 
 impl RecoveryProposal {
+    pub(super) fn prepare(
+        key: &Key,
+        owner: RecoveryOwner,
+        tag: [u8; 16],
+        body_hash: [u8; 32],
+    ) -> Result<Self> {
+        let secret = Zeroizing::new(random()?);
+        Ok(Self {
+            display: Zeroizing::new(URL_SAFE_NO_PAD.encode(&secret[..])),
+            pending: RecoveryConfirmation {
+                created: Instant::now(),
+                owner,
+                tag,
+                body_hash,
+                slot: wrap(key, &secret, RECOVERY)?,
+            },
+        })
+    }
+
     pub fn visible_key(&self) -> Option<&str> {
         (!self.pending.expired()).then_some(self.display.as_str())
     }
@@ -70,17 +96,37 @@ impl RecoveryProposal {
 }
 
 impl RecoveryConfirmation {
+    pub(super) fn authorize(
+        self,
+        owner: RecoveryOwner,
+        tag: [u8; 16],
+        body_hash: [u8; 32],
+        reentered: &str,
+        verify: impl FnOnce(&Slot, &Key) -> Result<()>,
+    ) -> Result<Slot> {
+        if self.expired() || self.owner != owner || self.tag != tag || self.body_hash != body_hash {
+            return Err(INVALID.into());
+        }
+        // Authenticate all 32 bytes against the proposed wrap and check
+        // the time again after potentially slow current-password KDF work.
+        verify(&self.slot, &decode(reentered)?)?;
+        if self.expired() {
+            return Err(INVALID.into());
+        }
+        Ok(self.slot)
+    }
+
     pub fn expired(&self) -> bool {
         self.created.elapsed() >= LIFETIME
     }
 }
 
-impl Vault {
-    fn password_mode(&self) -> bool {
-        matches!(self.header.key_mode, Mode::Password { argon2id: KDF, .. })
+impl Header {
+    pub(super) fn password_mode(&self) -> bool {
+        matches!(self.key_mode, Mode::Password { argon2id: KDF, .. })
     }
 
-    fn accepts_password(&self, password: &str) -> bool {
+    pub(super) fn accepts_password(&self, password: &str) -> bool {
         if !self.password_mode()
             || password.trim().chars().count() < 12
             || password.chars().any(char::is_control)
@@ -88,12 +134,20 @@ impl Vault {
             return false;
         }
         // Keep the two factors independent without storing a recovery-key hash.
-        match (&self.header.recovery, decode(password.trim())) {
+        match (&self.recovery, decode(password.trim())) {
             (Some(slot), Ok(key)) => unseal(&key, slot.nonce, RECOVERY, &slot.wrapped).is_err(),
             _ => true,
         }
     }
 
+    pub(super) fn new_password(&self, key: &Key, replacement: &str) -> Result<Self> {
+        let mut header = self.clone();
+        (header.key_mode, header.primary) = primary(key, replacement)?;
+        Ok(header)
+    }
+}
+
+impl Vault {
     /// Cold reset. Authenticate the independent recovery slot and require the
     /// application's complete schema check before touching the password slot.
     /// Return no live session: normal sign-in is a separate operation.
@@ -104,7 +158,7 @@ impl Vault {
         validate: impl FnOnce(&[u8]) -> Result<()>,
     ) -> std::result::Result<(), KeyChangeError> {
         use KeyChangeError::Rejected;
-        if recovery.len() != 43 || !self.accepts_password(replacement) {
+        if recovery.len() != 43 || !self.header.accepts_password(replacement) {
             return Err(Rejected);
         }
         let unlocked = self.recover(recovery).map_err(|_| Rejected)?;
@@ -123,7 +177,7 @@ impl UnlockedVault {
     /// For an already validated password profile; takes the unlocked session.
     pub fn change_password(self, current: &str, replacement: &str) -> KeyChangeOutcome {
         if current == replacement
-            || !self.vault.accepts_password(replacement)
+            || !self.vault.header.accepts_password(replacement)
             || self.reauthenticate(current).is_err()
         {
             return KeyChangeOutcome::Rejected(self);
@@ -136,9 +190,7 @@ impl UnlockedVault {
     }
 
     fn password_header(&self, replacement: &str) -> Result<Header> {
-        let mut header = self.vault.header.clone();
-        (header.key_mode, header.primary) = primary(&self.key, replacement)?;
-        Ok(header)
+        self.vault.header.new_password(&self.key, replacement)
     }
 
     fn reauthenticate(&self, current: &str) -> Result<()> {
@@ -150,20 +202,15 @@ impl UnlockedVault {
     }
 
     pub fn propose_recovery_key(&self) -> Result<RecoveryProposal> {
-        if !self.vault.password_mode() {
+        if !self.vault.header.password_mode() {
             return Err(INVALID.into());
         }
-        let secret = Zeroizing::new(random()?);
-        Ok(RecoveryProposal {
-            display: Zeroizing::new(URL_SAFE_NO_PAD.encode(&secret[..])),
-            pending: RecoveryConfirmation {
-                created: Instant::now(),
-                path: self.vault.path.clone(),
-                tag: self.vault.tag,
-                body_hash: Sha256::digest(&self.vault.body).into(),
-                slot: wrap(&self.key, &secret, RECOVERY)?,
-            },
-        })
+        RecoveryProposal::prepare(
+            &self.key,
+            RecoveryOwner::File(self.vault.path.clone()),
+            self.vault.tag,
+            Sha256::digest(&self.vault.body).into(),
+        )
     }
 
     /// Consumes the hidden proposal even on failure. Existing encrypted
@@ -187,23 +234,18 @@ impl UnlockedVault {
         reentered: &str,
         current: &str,
     ) -> Result<Header> {
-        if pending.expired()
-            || pending.path != self.vault.path
-            || pending.tag != self.vault.tag
-            || pending.body_hash != <[u8; 32]>::from(Sha256::digest(&self.vault.body))
-        {
-            return Err(INVALID.into());
-        }
-        // Verify all 32 bytes by authenticating the actual proposed wrap.
-        let candidate = decode(reentered)?;
-        self.vault
-            .verify_slot(&pending.slot, &candidate, RECOVERY)?;
-        self.reauthenticate(current)?;
-        if pending.expired() {
-            return Err(INVALID.into());
-        }
+        let slot = pending.authorize(
+            RecoveryOwner::File(self.vault.path.clone()),
+            self.vault.tag,
+            Sha256::digest(&self.vault.body).into(),
+            reentered,
+            |slot, candidate| {
+                self.vault.verify_slot(slot, candidate, RECOVERY)?;
+                self.reauthenticate(current)
+            },
+        )?;
         let mut header = self.vault.header.clone();
-        header.recovery = Some(pending.slot);
+        header.recovery = Some(slot);
         Ok(header)
     }
 

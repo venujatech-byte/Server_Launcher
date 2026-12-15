@@ -740,3 +740,29 @@ mod protected_snapshot_fixtures;
 
 #[path = "protected_viewer_fixtures.rs"]
 mod protected_viewer_fixtures;
+
+#[test]
+fn active_key_worker_cannot_duplicate_a_session_or_bypass_normal_login() {
+    use launcher_core::vault::KeyChangeError;
+    let fixture = Fixture::new(VALID);
+    let home = fixture.root.path();
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut original = active_for_save(&fixture, PHRASE);
+    let mut worker = original.take_for_key_change().unwrap();
+    assert!(original.config().is_none());
+    assert!(original.take_for_key_change().is_none());
+    assert!(!worker.has_recovery_key());
+    let proposal = worker.propose_recovery_key(home).unwrap();
+    let saved = Zeroizing::new(proposal.visible_key().unwrap().to_owned());
+    worker.confirm_recovery_key(home, proposal.hide(), &saved, PHRASE).unwrap();
+    assert!(worker.has_recovery_key());
+    assert_eq!(worker.change_password(home, WRONG, PHRASE), Err(KeyChangeError::Rejected));
+    assert!(worker.config().is_some());
+    assert!(fixture.ordinary_legacy_settings().is_err());
+    drop(worker);
+    ColdStartup::reset_password_with_recovery(&fixture.resolved_root, &saved, WRONG).unwrap();
+    assert!(matches!(fixture.fixture_start(None), ColdStartup::Blocked(ColdStartupBlock::UnlockRequired)));
+    assert!(matches!(fixture.fixture_start(Some(PHRASE)), ColdStartup::Blocked(ColdStartupBlock::Authentication)));
+    fixture.assert_active_theme(WRONG);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}

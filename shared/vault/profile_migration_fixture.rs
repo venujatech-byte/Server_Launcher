@@ -202,3 +202,6 @@ fn late_destination_collision_never_clobbers_an_existing_directory() {
         .is_file());
     assert_eq!(fs::read(f.path("servers.json")).unwrap(), LEGACY);
 }
+
+#[path = "profile_factor_tests.rs"]
+mod factors;

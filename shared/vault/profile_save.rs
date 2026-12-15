@@ -17,6 +17,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "profile_factors.rs"]
+mod factors;
+
 #[path = "profile_history.rs"]
 mod snapshots;
 pub use snapshots::{AutomaticSnapshot, ProtectedSnapshotOutcome};
@@ -153,10 +156,17 @@ impl ProtectedProfileLease {
     /// Authenticate and bind the exact starting encrypted generation. The
     /// caller must validate the returned DTO before using the session.
     pub fn unlock(self, password: &str) -> Result<(ProtectedProfileSession, Zeroizing<Vec<u8>>)> {
+        self.authenticate(|file| authenticate_password(file, password))
+    }
+
+    fn authenticate(
+        self,
+        read: impl FnOnce(&File) -> Result<(Envelope, Key, Zeroizing<Vec<u8>>)>,
+    ) -> Result<(ProtectedProfileSession, Zeroizing<Vec<u8>>)> {
         owned_directory(&self.root).map_err(|_| INVALID)?;
         let current = profile_at(&self.root).map_err(|_| INVALID)?;
         let (encrypted, key, bytes, generation) = self.active.read_checked(&current, |file| {
-            let (encrypted, key, bytes) = authenticate_password(file, password)?;
+            let (encrypted, key, bytes) = read(file)?;
             let generation = private_file(file).map_err(|_| INVALID)?;
             Ok((encrypted, key, bytes, generation))
         })?;
@@ -298,31 +308,32 @@ impl ProtectedProfileSession {
         Ok(envelope)
     }
 
-    /// Only a checkpoint for a cooperating close. It cannot make an
-    /// untrusted path or a non-cooperating writer safe. Neither overwrite
-    /// unacknowledged changes nor close on the wrong root or a pending save.
-    pub fn confirms_saved_settings(&self, home: &std::path::Path, expected: &[u8]) -> Result<()> {
+    /// Resolve the current selection, not merely the original root inode.
+    /// No close or key ceremony can begin over an unacknowledged write.
+    fn selected_root(&self, home: &std::path::Path) -> Result<super::super::ConfigRoot> {
         use super::super::{ConfigRoot, ConfigRootResolution};
         let ConfigRootResolution::Resolved(root) =
             ConfigRoot::resolve(Some(home.as_os_str()), None).map_err(|_| REOPEN)?
         else {
             return Err(REOPEN.into());
         };
-        let check_root = || {
-            let current = root.current()?;
-            same_inode(&owned_directory(&current)?, &owned_directory(&self.scope.root)?)
-        };
-        check_root().map_err(|_| REOPEN)?;
+        let current = root.current().and_then(|current| owned_directory(&current)).map_err(|_| REOPEN)?;
+        let held = owned_directory(&self.scope.root).map_err(|_| REOPEN)?;
+        same_inode(&current, &held).map_err(|_| REOPEN)?;
         let vault = self.vault_directory()?;
         if !matches!(open_at(&vault, PENDING, libc::O_PATH), Err(error) if error.kind() == io::ErrorKind::NotFound) {
             return Err(REOPEN.into());
         }
-        let disk = self.current_envelope()?;
-        let actual = authenticate_payload(&disk.header, &disk.tag, &disk.body, &self.key)?;
-        if actual.as_slice() != expected {
+        Ok(root)
+    }
+
+    /// This does not make untrusted paths or non-cooperating writers safe.
+    pub fn confirms_saved_settings(&self, home: &std::path::Path, expected: &[u8]) -> Result<()> {
+        let root = self.selected_root(home)?;
+        if self.backup_payload()?.as_slice() != expected {
             return Err(REOPEN.into());
         }
-        check_root().map_err(|_| REOPEN.into())
+        root.recheck().map_err(|_| REOPEN.into())
     }
 
     fn verify_current(&self) -> Result<()> {
@@ -345,13 +356,28 @@ impl ProtectedProfileSession {
         if data.len() > LIMIT {
             return Err("Vault data exceeds 64 MiB.".into());
         }
+        let mut header = self.header.clone();
+        header.body_nonce = random()?;
+        let body = seal(&self.key, header.body_nonce, MAGIC, data)?;
+        self.stage_envelope(header, body, |fresh| {
+            let bytes = authenticate_payload(&fresh.header, &fresh.tag, &fresh.body, &self.key)?;
+            if bytes.as_slice() != data {
+                return Err(REOPEN.into());
+            }
+            Ok(())
+        })
+    }
+
+    fn stage_envelope(
+        &self,
+        mut header: Header,
+        body: Vec<u8>,
+        authenticate: impl FnOnce(&Envelope) -> Result<()>,
+    ) -> Result<Staged> {
         self.verify_current()?;
         let directory = self.vault_directory()?;
-        let mut header = self.header.clone();
         header.header_nonce = random()?;
-        header.body_nonce = random()?;
         header.managed_v1 = None;
-        let body = seal(&self.key, header.body_nonce, MAGIC, data)?;
         // One fixed, no-clobber slot: existing evidence means reconcile by
         // explicit recovery, never create more stages or erase it automatically.
         let mut file = create_private_at(&directory, PENDING).map_err(|_| REOPEN)?;
@@ -363,11 +389,7 @@ impl ProtectedProfileSession {
         let proof = Proof::new(&header, tag, &body)?;
         drop(body);
         let fresh = read_named(&directory, PENDING, &file, &proof)?;
-        if authenticate_payload(&fresh.header, &fresh.tag, &fresh.body, &self.key)?.as_slice()
-            != data
-        {
-            return Err(REOPEN.into());
-        }
+        authenticate(&fresh)?;
         Ok(Staged {
             directory,
             file,

@@ -2,6 +2,7 @@
 set +x
 set +a
 set -eu
+sl_mask=$(umask)
 umask 077
 SL_REMOTE_SUDO=$(command -v sudo)
 case "$SL_REMOTE_SUDO" in
@@ -31,5 +32,6 @@ chmod 700 "$sl_dir/askpass" "$sl_dir/sudo"
 export SL_REMOTE_SUDO
 PATH="$sl_dir:$PATH"
 export PATH
+umask "$sl_mask"
 # The input stream carried only the credential; never expose it to the script.
 "$1" -c "$2" </dev/null

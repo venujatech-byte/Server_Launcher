@@ -15,8 +15,11 @@ pub use listeners::*;
 
 #[path = "../../shared/remote/transport.rs"]
 mod transport;
-pub use transport::is_sshpass_available;
-pub(crate) use transport::{ssh_transport, ssh_transport_with_keepalives};
+pub use transport::{build_ssh_command, is_sshpass_available};
+pub(crate) use transport::{
+    build_ssh_command_with_connect_timeout, build_ssh_pipe_command,
+    ssh_transport, ssh_transport_with_keepalives,
+};
 
 pub(crate) use crate::ssh_credentials::ssh_policy_args;
 
@@ -156,50 +159,6 @@ pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
     }
     crate::commands::hide_console(&mut command);
     command
-}
-
-pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
-    build_ssh_command_with_connect_timeout(host, remote_cmd, 5)
-}
-
-pub(crate) fn build_ssh_command_with_connect_timeout(
-    host: &SshRemoteHost,
-    remote_cmd: &str,
-    connect_timeout_seconds: u64,
-) -> Command {
-    build_ssh_command_impl(host, remote_cmd, connect_timeout_seconds, false)
-}
-
-pub(crate) fn build_ssh_pipe_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
-    let mut verified = host.clone();
-    verified.strict_host_key = true;
-    build_ssh_command_impl(&verified, remote_cmd, 5, true)
-}
-
-fn build_ssh_command_impl(
-    host: &SshRemoteHost,
-    remote_cmd: &str,
-    connect_timeout_seconds: u64,
-    stdin_secret: bool,
-) -> Command {
-    let mut cmd = ssh_transport(host, connect_timeout_seconds);
-    let target = format!("{}@{}", host.user.trim(), host.host.trim());
-    if stdin_secret { cmd.arg("-T"); }
-    cmd.arg("--").arg(&target);
-
-    let full_remote_cmd = if !host.remote_cwd.trim().is_empty() {
-        format!(
-            "cd {} 2>/dev/null || true; {}",
-            shell_quote(host.remote_cwd.trim()),
-            remote_cmd
-        )
-    } else {
-        remote_cmd.to_string()
-    };
-
-    cmd.arg(full_remote_cmd);
-    crate::commands::hide_console(&mut cmd);
-    cmd
 }
 
 pub(crate) use crate::docker::quote_posix as shell_quote;

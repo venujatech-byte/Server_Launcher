@@ -47,3 +47,56 @@ pub(crate) fn ssh_transport_with_keepalives(
 
     cmd
 }
+
+pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
+    build_ssh_command_with_connect_timeout(host, remote_cmd, 5)
+}
+
+pub(crate) fn build_ssh_command_with_connect_timeout(
+    host: &SshRemoteHost,
+    remote_cmd: &str,
+    connect_timeout_seconds: u64,
+) -> Command {
+    finish_command(host, remote_cmd, ssh_transport(host, connect_timeout_seconds))
+}
+
+pub(crate) fn build_ssh_pipe_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
+    let mut verified = host.clone();
+    verified.strict_host_key = true;
+    let mut cmd = ssh_transport(&verified, 5);
+    // Recheck the host on this connection; an existing master uses its own policy.
+    cmd.args(["-T", "-o", "ControlMaster=no", "-S", "none"]);
+    finish_command(host, remote_cmd, cmd)
+}
+
+fn finish_command(host: &SshRemoteHost, remote_cmd: &str, mut cmd: Command) -> Command {
+    cmd.arg("--").arg(format!("{}@{}", host.user.trim(), host.host.trim()));
+    let cwd = host.remote_cwd.trim();
+    if cwd.is_empty() {
+        cmd.arg(remote_cmd);
+    } else {
+        cmd.arg(format!("cd {} 2>/dev/null || true; {}", super::shell_quote(cwd), remote_cmd));
+    }
+    #[cfg(windows)]
+    crate::commands::hide_console(&mut cmd);
+    cmd
+}
+
+#[cfg(test)]
+#[test]
+fn only_credential_input_requires_an_independent_connection() {
+    let host: SshRemoteHost = serde_json::from_str(
+        r#"{"id":"test","name":"test","host":"example.invalid","user":"fixture","remote_cwd":"one two"}"#,
+    ).unwrap();
+    let ordinary = build_ssh_command(&host, "true");
+    let protected = build_ssh_pipe_command(&host, "true");
+    let plain: Vec<_> = ordinary.get_args().collect();
+    let pipe: Vec<_> = protected.get_args().collect();
+    assert!(plain.iter().any(|a| *a == "StrictHostKeyChecking=accept-new"));
+    assert!(pipe.iter().any(|a| *a == "StrictHostKeyChecking=yes"));
+    for flag in ["-T", "ControlMaster=no", "-S", "none"] {
+        assert!(pipe.iter().any(|a| *a == flag));
+        assert!(!plain.iter().any(|a| *a == flag));
+    }
+    assert_eq!(&plain[plain.len() - 3..], &pipe[pipe.len() - 3..]);
+}

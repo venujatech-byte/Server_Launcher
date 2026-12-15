@@ -16,6 +16,8 @@ mod scripts;
 #[path = "../../shared/app/commands.rs"]
 mod commands;
 mod systemd;
+#[cfg(target_os = "linux")]
+mod cold_close;
 mod settings;
 #[cfg(debug_assertions)]
 #[path = "../../shared/frame_trace.rs"]
@@ -447,6 +449,8 @@ pub struct LauncherApp {
     close_confirm_open: bool,
     close_confirmed: bool,
     close_waiting_for_ssh_commands: bool,
+    #[cfg(target_os = "linux")]
+    cold_close: cold_close::State,
 
     // ADB / Android Device Cockpit State
     pub adb_devices: Vec<crate::config::AdbDeviceConfig>,

@@ -589,6 +589,17 @@ fn run_download(
     }
 }
 
+#[cfg(target_os = "linux")]
+impl AppsManagerState {
+    pub(crate) fn idle_for_close(&self) -> bool {
+        !self.loading && !self.checking_updates && !self.task_running
+            && self.confirm_uninstall.is_none() && self.confirm_clear_data.is_none()
+            && !self.package_installer.open && self.package_installer.confirmation.is_none()
+            && self.package_installer.jobs.active.is_none()
+            && self.package_installer.jobs.queued.is_empty()
+    }
+}
+
 pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     let installer = &mut state.package_installer;
     if installer.jobs.active.is_some() || installer.paused || state.task_running || state.loading || state.checking_updates {

@@ -84,6 +84,7 @@ fn completed_and_cleared_job_does_not_certify_capture_reader() {
 fn published_success_cannot_substitute_for_the_actual_queue_worker_join() {
     let tmp = tempfile::tempdir().unwrap();
     let mut queue = JobQueue::default();
+    assert!(queue.untouched());
     let watched = Arc::new(Mutex::new(Weak::<Mutex<Arc<JobSnapshot>>>::new()));
     let watch = watched.clone();
     let (published, seen) = mpsc::sync_channel(1);
@@ -100,6 +101,7 @@ fn published_success_cannot_substitute_for_the_actual_queue_worker_join() {
                 .unwrap();
         }
     });
+    assert!(!queue.untouched());
     let job = local(
         &mut queue,
         shell(

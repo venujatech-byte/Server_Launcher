@@ -43,6 +43,11 @@ use crate::script_drain;
 
 include!("../../shared/script_run_state.rs");
 
+#[cfg(target_os = "linux")]
+pub(crate) fn local_owner() -> &'static crate::script_drain::ScriptDrain {
+    &LOCAL_SCRIPTS
+}
+
 #[allow(dead_code)]
 pub(crate) fn fence_local_script_shells() -> bool {
     #[cfg(target_os = "linux")]

@@ -54,6 +54,8 @@ fn natural_exit_and_dropped_row_do_not_bypass_parent_reader_receipts() {
     assert!(!killed);
     assert!(row.closed());
     drop(row);
+    assert!(!viewers.idle());
+    assert!(viewers.ensure_admission().is_ok());
     assert_eq!(viewers.poll(), ViewerRetirement::Open);
 
     viewers.fence();

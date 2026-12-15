@@ -25,6 +25,7 @@ const FACTOR: &str = "disposable native synthetic settings only";
 const FIXTURE: &[u8] =
     br#"{"servers":[],"ssh_hosts":[],"theme":"dark","journal_refresh_interval":17}"#;
 mod args;
+mod cold_close;
 mod lock;
 mod restore;
 
@@ -125,13 +126,28 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             app.theme = ThemeMode::Dracula;
             require(
+                app.begin_cold_close(&cc.egui_ctx).is_err() && !app.closing_for_lock(),
+                "Cold close accepted an unsaved setting.",
+            )?;
+            require(
                 app.try_persist_config(),
                 "The actual protected save dispatcher refused the synthetic save.",
             )?;
-            Ok(Box::new(OneFrame { _app: app, seen }))
+            let (release, gate) = std::sync::mpsc::channel::<()>();
+            launcher_core::runtime_work::spawn(move || { let _ = gate.recv(); });
+            require(
+                app.begin_cold_close(&cc.egui_ctx).is_err() && !app.closing_for_lock(),
+                "Cold close accepted a live task.",
+            )?;
+            release.send(())?;
+            Ok(Box::new(OneFrame { app, seen, start: std::time::Instant::now() }))
         }),
     )?;
 
+    require(
+        matches!(admit(&config_home, "wrong synthetic factor"), Err(ColdStartupBlock::Authentication)),
+        "A wrong factor unlocked the closed session.",
+    )?;
     let fresh = admit(&config_home, FACTOR).map_err(blocked)?;
     require(
         frame_seen.get()
@@ -142,7 +158,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             && !vault.join(".settings-save-pending").exists(),
         "Native frame/save/fresh encrypted reopen did not match the fixture.",
     )?;
-    println!("Protected startup lab: rejected unsafe and wrong-factor starts; native LauncherApp constructed, saved and reopened its synthetic settings; legacy unchanged.");
+    println!("Protected startup lab: rejected unsafe and wrong-factor starts; native LauncherApp rejected unsaved and busy exits, closed after save and verified retirement, then reopened its synthetic settings; legacy unchanged.");
     Ok(())
 }
 
@@ -193,14 +209,28 @@ fn require(good: bool, message: &'static str) -> io::Result<()> {
 
 struct OneFrame {
     // Keep the actual app and its leases until the native event loop exits.
-    _app: LauncherApp,
+    app: LauncherApp,
+    start: std::time::Instant,
     seen: Rc<Cell<bool>>,
 }
 
 impl eframe::App for OneFrame {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.seen.set(true);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        use std::time::Duration;
+        if self.start.elapsed() > Duration::from_secs(8) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if !self.app.closing_for_lock() {
+            if !launcher_core::runtime_work::idle() {
+                ctx.request_repaint_after(Duration::from_millis(10));
+                return;
+            }
+            cold_close::exercise(&mut self.app);
+        }
+        // Exercise the actual early-return frame, not a simulated receipt.
+        eframe::App::update(&mut self.app, ctx, _frame);
+        self.seen.set(self.app.cold_close.complete);
     }
 
     fn persist_egui_memory(&self) -> bool {

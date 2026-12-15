@@ -242,6 +242,14 @@ pub struct Service {
 }
 
 impl Service {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn idle_for_close(&self) -> bool {
+        matches!(self.state, ServiceState::Stopped | ServiceState::Errored)
+            && self.pid.is_none()
+            && self.child_handle.is_none()
+            && self.restart_at.is_none()
+    }
+
     pub fn new(config: ServerConfig) -> Self {
         Self {
             config,

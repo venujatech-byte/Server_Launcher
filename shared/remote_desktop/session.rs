@@ -126,6 +126,11 @@ impl Sessions {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn idle_for_close(&mut self) -> bool {
+        self.owned.idle()
+    }
+
     /// Close admission before dropping all live focus channels. Removed rows
     /// already sent the same stop request; their owned receipts remain.
     #[allow(dead_code)] // The full app lock is intentionally not routed.

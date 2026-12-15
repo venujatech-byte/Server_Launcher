@@ -73,6 +73,16 @@ impl ScriptDrain {
         Some(Completion(pending))
     }
 
+    /// Non-destructive preflight: observing a busy shell must not send it
+    /// a signal or block the next command after a declined close.
+    #[cfg(target_os = "linux")]
+    pub(super) fn idle(&self) -> bool {
+        self.0.try_lock().is_ok_and(|state| {
+            state.accepting && !state.stop_unconfirmed
+                && state.pending.iter().all(|p| p.done.load(Ordering::Acquire))
+        })
+    }
+
     pub(super) fn fence(&self) -> bool {
         self.0.try_lock().is_ok_and(|mut state| {
             state.accepting = false;
@@ -274,6 +284,20 @@ impl Drop for Completion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn busy_preflight_does_not_fence_or_signal_a_live_owner() {
+        let owner = ScriptDrain::new();
+        assert!(owner.idle());
+        let live = owner.reserve().unwrap();
+        assert!(!owner.idle());
+        owner.reserve().unwrap().spawn_failed();
+        assert!(!owner.idle());
+        live.spawn_failed();
+        assert!(owner.idle());
+        assert!(owner.fence() && !owner.idle() && owner.wait(Duration::ZERO));
+    }
 
     #[test]
     fn admission_is_not_ready_until_the_fence_closes() {

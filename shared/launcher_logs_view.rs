@@ -48,6 +48,11 @@ fn viewport_id() -> egui::ViewportId {
 type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn idle_for_close(&self) -> bool {
+        self.state.try_lock().is_ok_and(|s| !s.open)
+    }
+
     pub(crate) fn open(
         &mut self,
         ctx: &Context,

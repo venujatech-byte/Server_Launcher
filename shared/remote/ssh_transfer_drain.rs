@@ -87,6 +87,14 @@ impl TransferDrain {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn idle(&self) -> bool {
+        self.0.try_lock().is_ok_and(|mut state| {
+            state.collect_completed();
+            state.accepting && state.workers.is_empty() && !state.unconfirmed
+        })
+    }
+
     #[allow(dead_code)]
     pub(crate) fn fence(&self) -> bool {
         self.0.try_lock().is_ok_and(|mut state| {
@@ -128,6 +136,24 @@ impl TransferDrain {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_transfer_probe_preserves_admission_and_waits_for_real_join() {
+        let workers = TransferDrain::new();
+        let (release, wait) = mpsc::channel();
+        assert!(workers.idle());
+        workers.start(move |_| wait.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+        assert!(!workers.idle());
+        workers.start(|_| {}).unwrap();
+        release.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(2);
+        while !workers.idle() {
+            assert!(Instant::now() < end);
+            thread::yield_now();
+        }
+        assert!(workers.fence() && !workers.idle() && workers.wait(Duration::ZERO));
+    }
 
     #[test]
     fn missing_os_exit_keeps_a_joined_worker_unconfirmed() {

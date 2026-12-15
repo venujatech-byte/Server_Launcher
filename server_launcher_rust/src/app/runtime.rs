@@ -4,7 +4,16 @@ impl eframe::App for LauncherApp {
     }
 
 
+    #[cfg(target_os = "linux")]
+    fn persist_egui_memory(&self) -> bool {
+        self.settings_storage.is_legacy()
+    }
+
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        if self.cold_close_frame(ctx) {
+            return;
+        }
         #[cfg(debug_assertions)]
         frame_trace::sample(self, ctx);
         self.local_sudo_password.expire();
@@ -98,6 +107,10 @@ impl eframe::App for LauncherApp {
         // MODALS
         // ═════════════════════════════════════════════════════════════════════
         if let Some(mut review) = self.dockerize_review.take() {
+            #[cfg(target_os = "linux")]
+            {
+                self.cold_close.dockerize_used = true;
+            }
             crate::docker::page::set_theme(ctx, &p);
             if review.render(ctx, &self.ssh_hosts, &mut self.docker_page) {
                 self.dockerize_review = Some(review);
@@ -137,6 +150,10 @@ impl eframe::App for LauncherApp {
         self.render_sensor_permission(ctx, &p);
         self.render_sudo_popup(ctx, &p);
         self.render_settings_modal(ctx, &p);
+        #[cfg(target_os = "linux")]
+        if self.closing_for_lock() {
+            return;
+        }
         self.render_proc_properties_modal(ctx, &p);
         self.render_proc_memory_maps_modal(ctx, &p);
         self.render_proc_open_files_modal(ctx, &p);

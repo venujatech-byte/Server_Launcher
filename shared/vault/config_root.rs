@@ -69,7 +69,7 @@ impl ConfigRoot {
         self.current().map(drop)
     }
 
-    fn current(&self) -> io::Result<File> {
+    pub(super) fn current(&self) -> io::Result<File> {
         let current = open_root(&self.path)?;
         same_inode(
             &owned_directory(&self.directory)?,

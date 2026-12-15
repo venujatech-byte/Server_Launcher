@@ -19,6 +19,11 @@ use crate::script_drain as local_child_drain;
 static LOCAL_TERMINALS: local_child_drain::ScriptDrain = local_child_drain::ScriptDrain::new();
 
 #[cfg(target_os = "linux")]
+pub(crate) fn local_owner() -> &'static crate::script_drain::ScriptDrain {
+    &LOCAL_TERMINALS
+}
+
+#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub(crate) fn fence_local_command_terminals() -> bool {
     LOCAL_TERMINALS.fence_and_request_owned_stop()

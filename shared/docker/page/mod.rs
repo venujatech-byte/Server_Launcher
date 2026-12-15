@@ -248,6 +248,11 @@ impl DockerPage {
         self.recheck = true;
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn cold_close_queue(&mut self) -> Option<&mut super::jobs::JobQueue> {
+        self.jobs.untouched().then_some(&mut self.jobs)
+    }
+
     pub(crate) fn retry_job_history(&mut self, ctx: &egui::Context) {
         self.jobs.retry_history(ctx);
     }

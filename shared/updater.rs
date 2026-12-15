@@ -471,6 +471,15 @@ type Staged = (Package, tempfile::TempDir, PathBuf);
 static PENDING: Mutex<Option<Staged>> = Mutex::new(None);
 const STATE_ID: &str = "server_launcher_update_state";
 
+#[cfg(target_os = "linux")]
+pub(crate) fn idle_for_close(ctx: &egui::Context) -> bool {
+    PENDING.try_lock().is_ok_and(|pending| pending.is_none())
+        && ctx.data(|data| data.get_temp::<Arc<Mutex<State>>>(egui::Id::new(STATE_ID)))
+            .is_none_or(|state| state.try_lock().is_ok_and(|s| {
+                matches!(*s, State::Idle | State::Current | State::Available(..) | State::Failed(_))
+            }))
+}
+
 pub(crate) fn close_for_update(ctx: &egui::Context) {
     let Some(state) = ctx.data(|data| data.get_temp::<Arc<Mutex<State>>>(egui::Id::new(STATE_ID)))
     else {

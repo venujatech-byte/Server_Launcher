@@ -298,6 +298,33 @@ impl ProtectedProfileSession {
         Ok(envelope)
     }
 
+    /// Only a checkpoint for a cooperating close. It cannot make an
+    /// untrusted path or a non-cooperating writer safe. Neither overwrite
+    /// unacknowledged changes nor close on the wrong root or a pending save.
+    pub fn confirms_saved_settings(&self, home: &std::path::Path, expected: &[u8]) -> Result<()> {
+        use super::super::{ConfigRoot, ConfigRootResolution};
+        let ConfigRootResolution::Resolved(root) =
+            ConfigRoot::resolve(Some(home.as_os_str()), None).map_err(|_| REOPEN)?
+        else {
+            return Err(REOPEN.into());
+        };
+        let check_root = || {
+            let current = root.current()?;
+            same_inode(&owned_directory(&current)?, &owned_directory(&self.scope.root)?)
+        };
+        check_root().map_err(|_| REOPEN)?;
+        let vault = self.vault_directory()?;
+        if !matches!(open_at(&vault, PENDING, libc::O_PATH), Err(error) if error.kind() == io::ErrorKind::NotFound) {
+            return Err(REOPEN.into());
+        }
+        let disk = self.current_envelope()?;
+        let actual = authenticate_payload(&disk.header, &disk.tag, &disk.body, &self.key)?;
+        if actual.as_slice() != expected {
+            return Err(REOPEN.into());
+        }
+        check_root().map_err(|_| REOPEN.into())
+    }
+
     fn verify_current(&self) -> Result<()> {
         self.current_envelope().map(drop)
     }

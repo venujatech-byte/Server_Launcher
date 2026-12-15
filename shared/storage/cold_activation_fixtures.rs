@@ -209,6 +209,34 @@ fn review_protection_cancel_and_confirm_keep_legacy_and_reopen_only_after_authen
 }
 
 #[test]
+fn cold_close_requires_exact_saved_snapshot_root_and_active_generation() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut session = active_for_save(&fixture, PHRASE);
+    let root = fixture.root.path();
+    let mut live = session.config().unwrap().clone();
+    let before = fs::read(fixture.active()).unwrap();
+    assert!(session.can_close(root, &live));
+    assert!(!session.can_close(Fixture::new(VALID).root.path(), &live));
+    live.theme = Some("dracula".to_string());
+    assert!(!session.can_close(root, &live));
+    assert_eq!(fs::read(fixture.active()).unwrap(), before);
+    session.save(&live).unwrap();
+    assert!(session.can_close(root, &live));
+    live.ssh_hosts[0].password = "unsaved".to_string();
+    assert!(!session.can_close(root, &live));
+    live.ssh_hosts[0].password.clear();
+    let pending = fixture.stage().join(".settings-save-pending");
+    fs::write(&pending, b"unacknowledged").unwrap();
+    assert!(!session.can_close(root, &live));
+    fs::remove_file(pending).unwrap();
+    assert!(session.can_close(root, &live));
+    fs::write(fixture.active(), before).unwrap();
+    assert!(!session.can_close(root, &live));
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
 fn contention_retries_cleanly_then_authenticates_across_fresh_restart() {
     let fixture = Fixture::new(VALID);
     let competitor = fixture.open_root().unwrap();

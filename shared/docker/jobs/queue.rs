@@ -101,6 +101,14 @@ impl JobQueue {
         }
     }
 
+    // The first Docker page render / Dockerize submission installs a
+    // persistent wake owner. A cleared row or hidden page is not an idle
+    // receipt for SSH workers, streams or other untracked engine helpers.
+    #[cfg(target_os = "linux")]
+    pub(in crate::docker) fn untouched(&self) -> bool {
+        self.wake.is_none() && self.workers.is_empty()
+    }
+
     pub(in crate::docker) fn wake_on_change(
         &mut self,
         callback: impl Fn() + Send + Sync + 'static,

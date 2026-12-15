@@ -49,6 +49,15 @@ impl ProtectedStartup {
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
+    /// Compare the actual runtime snapshot, including unknown fields, with
+    /// the exact acknowledged, authenticated generation. This never saves.
+    pub(crate) fn can_close(&self, home: &std::path::Path, snapshot: &ConfigFile) -> bool {
+        let (Some(storage), Ok((_, payload))) = (&self.storage, encode_candidate(snapshot)) else {
+            return false;
+        };
+        storage.confirms_saved_settings(home, &payload).is_ok()
+    }
+
     /// Prepare one inherited selection from the authenticated owner's
     /// settings. This stays unrouted until protected child lifetime and
     /// metadata paths are explicitly managed by the parent.

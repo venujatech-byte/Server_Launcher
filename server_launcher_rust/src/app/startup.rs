@@ -170,6 +170,8 @@ impl LauncherApp {
             close_confirm_open: false,
             close_confirmed: false,
             close_waiting_for_ssh_commands: false,
+            #[cfg(target_os = "linux")]
+            cold_close: cold_close::State::default(),
 
             script_executions,
             script_modal: ScriptModalState::default(),

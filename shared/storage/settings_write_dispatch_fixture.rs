@@ -46,6 +46,43 @@ fn typed_snapshot(app: &LauncherApp) -> &ConfigFile {
 }
 
 #[test]
+fn key_only_host_changes_round_trip_without_releasing_legacy_access() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut app = protected_app(&fixture);
+    assert_eq!(app.legacy_settings_mode(), Ok(false));
+    assert!(app.require_legacy_settings_access().is_err());
+    let mut draft = typed_snapshot(&app).clone();
+    let mut added = draft.ssh_hosts[0].clone();
+    added.id = "key-only".into();
+    added.key_path = "/unused/private-key".into();
+    added.use_agent = true;
+    draft.ssh_hosts.push(added);
+    app.save_candidate(&mut draft).unwrap();
+    draft.ssh_hosts[1].name = "Updated".into();
+    draft.ssh_hosts.remove(0);
+    app.save_candidate(&mut draft).unwrap();
+    let expected = fs::read(fixture.active()).unwrap();
+
+    draft.ssh_hosts[0].password = "not-allowed".into();
+    assert!(app.save_candidate(&mut draft).is_err());
+    draft.ssh_hosts[0].password.clear();
+    draft.ssh_hosts[0].rdp.as_mut().unwrap().credential_ref = Some("unavailable".into());
+    assert!(app.save_candidate(&mut draft).is_err());
+    assert_eq!(fs::read(fixture.active()).unwrap(), expected);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    assert_eq!(app.legacy_calls, 0);
+    drop(app);
+    let reopened = active_for_save(&fixture, PHRASE);
+    let [host] = reopened.config().unwrap().ssh_hosts.as_slice() else {
+        panic!("Expected only the new SSH host.");
+    };
+    assert_eq!(host.name, "Updated");
+    assert!(host.use_agent && host.password.is_empty());
+    assert!(host.rdp.as_ref().unwrap().credential_ref.is_none());
+}
+
+#[test]
 fn actual_dispatch_acknowledges_and_publishes_only_the_protected_dto() {
     let fixture = Fixture::new(VALID);
     fixture.promote_fixture(PHRASE, PHRASE).unwrap();
@@ -128,6 +165,7 @@ fn actual_dispatch_does_not_retry_or_fall_back_after_unconfirmed_write() {
     assert!(
         matches!(&app.settings_storage, AppSettingsStorage::Protected(settings) if settings.config().is_none())
     );
+    assert_eq!(app.legacy_settings_mode().unwrap_err(), PROTECTED_REOPEN);
     let preserved = fixture.stage().join("test-preserved-evidence");
     fs::rename(&pending, &preserved).unwrap();
     assert_eq!(

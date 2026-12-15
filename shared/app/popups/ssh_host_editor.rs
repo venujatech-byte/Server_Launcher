@@ -1,17 +1,16 @@
 impl LauncherApp {
     fn show_ssh_host_editor_popup(&mut self, ctx: &Context, p: &crate::theme::ThemePalette) -> bool {
         let request = self.desktop_sessions.take_edit_request();
-        if let Err(error) = self.require_legacy_settings_access() {
-            // The editor may start desktop credential staging inside render,
-            // before there is a save candidate for the encrypted writer.
-            if self.ssh_host_modal.open || request.is_some() {
+        let legacy = match self.legacy_settings_mode() {
+            Ok(mode) => mode,
+            Err(error) if self.ssh_host_modal.open || request.is_some() => {
                 self.ssh_host_modal = Default::default();
                 self.import_status_msg = Some((error, true, Instant::now()));
                 ctx.request_repaint();
                 return true;
             }
-            return false;
-        }
+            Err(_) => return false,
+        };
 
         if let Some((host_id, protocol)) = request {
             if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
@@ -27,6 +26,7 @@ impl LauncherApp {
             self.ssh_probe_timeouts.connection_test_seconds,
             &self.remote_desktop_settings,
             &self.config_path,
+            legacy,
         );
         match ssh_modal_action {
             ModalAction::SaveSshHost(mut new_host, old_id, mut staged) => {
@@ -76,6 +76,9 @@ impl LauncherApp {
                 }
             }
             ModalAction::OpenSavedDesktop { target, protocol, verified_listener } => {
+                if !self.legacy_settings_action_allowed() {
+                    return true;
+                }
                 use crate::remote_desktop::credentials::DesktopProtocol;
                 let saved_host = self.ssh_hosts.iter().find(|host| {
                     host.id == target.id

@@ -178,11 +178,13 @@ impl LauncherApp {
     }
 
     pub(in crate::app) fn delete_ssh_host(&mut self, id: &str) {
-        if !self.legacy_settings_action_allowed() {
+        let Some(position) = self.ssh_hosts.iter().position(|host| host.id == id) else { return };
+        let removed = self.ssh_hosts.remove(position);
+        // Never tear down live work if the encrypted (or legacy) save failed.
+        if !self.try_persist_config() {
+            self.ssh_hosts.insert(position, removed);
             return;
         }
-        let Some(position) = self.ssh_hosts.iter().position(|host| host.id == id) else { return };
-        self.ssh_hosts.remove(position);
         self.desktop_sessions.close_host(id);
         self.machine_sidebar_tabs.remove(id);
         self.cancel_remote_commands(id);
@@ -212,6 +214,5 @@ impl LauncherApp {
         if self.selected_machine == id {
             self.selected_machine = "local".into();
         }
-        self.persist_config();
     }
 }

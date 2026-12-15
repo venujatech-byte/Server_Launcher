@@ -28,19 +28,24 @@ impl AppSettingsStorage {
 }
 
 impl LauncherApp {
+    /// A retired session is not an ordinary key-only editor. Even viewing
+    /// an old draft must not give it permission to stage credentials.
+    fn legacy_settings_mode(&self) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
+            return protected.config().map(|_| false).ok_or_else(|| PROTECTED_REOPEN.into());
+        }
+        Ok(true)
+    }
+
     /// Bypass routes must not invoke readable settings I/O, credential
     /// providers, or legacy helpers in either protected session state.
     fn require_legacy_settings_access(&self) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
-            return Err(if protected.config().is_some() {
-                "This operation is not available while settings are protected."
-            } else {
-                PROTECTED_REOPEN
-            }.into());
+        if self.legacy_settings_mode()? {
+            Ok(())
+        } else {
+            Err("This operation is not available while settings are protected.".into())
         }
-
-        Ok(())
     }
 
     // Protected mode never enters the legacy credential or file writer, even

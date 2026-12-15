@@ -6,6 +6,7 @@ fn render_ssh_host_ssh_tab(
     timeout_seconds: u32,
     testing: bool,
     saving: bool,
+    legacy: bool,
 ) {
     kit::card(
         ui,
@@ -103,46 +104,50 @@ fn render_ssh_host_ssh_tab(
             });
 
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(
-                        "SSH Password (optional if using key/agent)",
-                    )
-                    .size(12.0)
-                    .strong()
-                    .color(palette.text_secondary),
-                );
-                ui.with_layout(
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let toggle = if state.show_password {
-                            format!(
-                                "{} Hide",
-                                crate::lucide::EYE_OFF
-                            )
-                        } else {
-                            format!("{} Show", crate::lucide::EYE)
-                        };
-                        if kit::compact_button(
-                            ui,
-                            toggle,
-                            palette,
+            if legacy {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "SSH Password (optional if using key/agent)",
                         )
-                        .clicked()
-                        {
-                            state.show_password =
-                                !state.show_password;
-                        }
-                    },
+                        .size(12.0)
+                        .strong()
+                        .color(palette.text_secondary),
+                    );
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let toggle = if state.show_password {
+                                format!(
+                                    "{} Hide",
+                                    crate::lucide::EYE_OFF
+                                )
+                            } else {
+                                format!("{} Show", crate::lucide::EYE)
+                            };
+                            if kit::compact_button(
+                                ui,
+                                toggle,
+                                palette,
+                            )
+                            .clicked()
+                            {
+                                state.show_password =
+                                    !state.show_password;
+                            }
+                        },
+                    );
+                });
+                kit::text_field(
+                    ui,
+                    &mut state.password,
+                    "Enter SSH password (for password-based authentication)",
+                    !state.show_password,
+                    palette,
                 );
-            });
-            kit::text_field(
-                ui,
-                &mut state.password,
-                "Enter SSH password (for password-based authentication)",
-                !state.show_password,
-                palette,
-            );
+            } else {
+                ui.label("Protected settings use your SSH key or agent. No password is saved.");
+            }
 
             ui.add_space(12.0);
             kit::two_fields(

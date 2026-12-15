@@ -27,10 +27,8 @@ fn open_direct(hostname: &str, port: u16) -> io::Result<TcpStream> {
     let addresses = (hostname, port)
         .to_socket_addrs()
         .map_err(|_| error("Could not resolve the RDP host."))?;
-    let socket = addresses.take(16).find_map(|address| {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        (!remaining.is_zero()).then(|| TcpStream::connect_timeout(&address, remaining.min(Duration::from_secs(3))).ok()).flatten()
-    }).ok_or_else(|| error("Could not connect to the RDP port. Check that Remote Desktop is enabled on the host."))?;
+    let socket = super::tunnel::connect_direct(addresses, deadline, Duration::from_secs(3))
+        .map_err(|_| error("Could not connect to the RDP port. Check that Remote Desktop is enabled on the host."))?;
     super::tunnel::configure_direct_socket(&socket)?;
     socket.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     socket.set_write_timeout(Some(CONNECT_TIMEOUT))?;

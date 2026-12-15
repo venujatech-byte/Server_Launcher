@@ -103,26 +103,18 @@ impl<R: Read> Read for CountReads<R> {
 }
 
 fn open_direct(host: &SshRemoteHost, port: u16, user_timeout_secs: u32) -> io::Result<TcpStream> {
+    let deadline = Instant::now() + TIMEOUT;
     let address = host.host.trim().trim_matches(['[', ']']);
     let addresses = (address, port)
         .to_socket_addrs()
         .map_err(|_| error("Could not resolve the VNC host."))?;
-    let mut last_error = None;
-    let stream = addresses
-        .take(16)
-        .find_map(|addr| match TcpStream::connect_timeout(&addr, TIMEOUT) {
-            Ok(stream) => Some(stream),
-            Err(error) => {
-                last_error = Some(error);
-                None
-            }
-        })
-        .ok_or_else(|| {
-            let hint = match last_error.as_ref().map(io::Error::kind) {
-                Some(io::ErrorKind::ConnectionRefused) => {
+    let stream = super::tunnel::connect_direct(addresses, deadline, TIMEOUT)
+        .map_err(|failure| {
+            let hint = match failure.kind() {
+                io::ErrorKind::ConnectionRefused => {
                     "Check that VNC is listening on this port."
                 }
-                Some(io::ErrorKind::TimedOut) => "Check the network route and firewall.",
+                io::ErrorKind::TimedOut => "Check the network route and firewall.",
                 _ => "Check that the host and VNC port are reachable.",
             };
             error(&format!("Could not reach VNC on TCP port {port}. {hint}"))

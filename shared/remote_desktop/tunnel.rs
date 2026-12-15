@@ -350,6 +350,10 @@ pub(crate) fn kill_on_close_job(child: &Child) -> io::Result<KillOnCloseJob> {
     Ok(KillOnCloseJob(job as isize))
 }
 
+#[path = "tunnel/direct.rs"]
+mod direct;
+pub(super) use direct::connect_direct;
+
 pub(crate) fn configure_direct_socket(stream: &std::net::TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let keepalive = socket2::TcpKeepalive::new()

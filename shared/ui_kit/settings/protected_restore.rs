@@ -96,9 +96,6 @@ impl ColdRestorePanel {
     }
 
     pub(super) fn show_with_clock(&mut self, ui: &mut egui::Ui, now: impl Fn() -> Instant) {
-        if !ui.input(|input| input.focused) {
-            self.factor.clear();
-        }
         if self.outcome().is_none()
             && ui.input(|input| {
                 input.viewport().close_requested() || input.key_pressed(egui::Key::Escape)
@@ -107,6 +104,17 @@ impl ColdRestorePanel {
             self.finish(RestoreOutcome::Cancelled);
         }
         ui.heading("Data & Backup");
+        // A focus change can arrive in the same frame as queued text or a
+        // pointer release. Do not let either reach a field or confirmation.
+        if ui.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false))) {
+            self.factor.clear();
+            self.trust_startup = false;
+            ui.label("Return to this window to continue.");
+            if ui.input(|i| i.focused) {
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         ui.label("Restore a supported encrypted backup while the launcher is not running.");
 
         match &self.step {

@@ -411,3 +411,73 @@ fn migration_archive_requires_explicit_decoder_and_independent_password() {
     assert_eq!(fs::read(source.legacy()).unwrap(), INCOMING);
     assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
 }
+
+#[test]
+fn unfocused_restore_cannot_retain_queued_passphrase_input() {
+    let (f, input, before) = fixture();
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
+    click(&ctx, &mut panel, "Replace all settings");
+    for (focused, events) in [
+        (false, vec![Event::Text(SOURCE_PHRASE.into())]),
+        (
+            true,
+            vec![
+                Event::WindowFocused(false),
+                Event::Paste(SOURCE_PHRASE.into()),
+                Event::WindowFocused(true),
+            ],
+        ),
+    ] {
+        click(&ctx, &mut panel, "Backup passphrase");
+        draw(&ctx, &mut panel, focused, events);
+        let returned = draw(&ctx, &mut panel, true, vec![]);
+        assert!(text_rect(&returned, "Backup passphrase").is_some());
+    }
+    click(&ctx, &mut panel, "Review backup");
+    let output = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&output, "Confirm replacement").is_none());
+    assert_eq!(rollback_count(&f), 0);
+    pristine(&f, &before);
+}
+
+#[test]
+fn unfocused_pointer_release_cannot_confirm_replacement() {
+    let (f, input, before) = fixture();
+    let ctx = egui::Context::default();
+    let mut panel = ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
+    click(&ctx, &mut panel, "Replace all settings");
+    type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    let output = draw(&ctx, &mut panel, true, vec![]);
+    let pos = text_rect(&output, "Confirm replacement").unwrap().center();
+    let event = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for release_on_return in [false, true] {
+        draw(
+            &ctx,
+            &mut panel,
+            true,
+            vec![Event::PointerMoved(pos), event(true)],
+        );
+        if release_on_return {
+            draw(&ctx, &mut panel, false, vec![]);
+        }
+        draw(&ctx, &mut panel, release_on_return, vec![event(false)]);
+        assert_eq!(panel.outcome(), None);
+        assert_eq!(rollback_count(&f), 0);
+        pristine(&f, &before);
+        draw(&ctx, &mut panel, true, vec![]);
+    }
+    // A new focused keyboard action can still confirm the same review.
+    draw(&ctx, &mut panel, true, key(Key::Tab));
+    draw(&ctx, &mut panel, true, key(Key::Enter));
+    assert!(matches!(
+        panel.outcome(),
+        Some(RestoreOutcome::Restored { .. })
+    ));
+}

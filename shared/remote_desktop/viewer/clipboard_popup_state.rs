@@ -6,7 +6,8 @@ pub(super) struct Signals {
     pub rdp_sending: Option<Instant>,
     pub rdp_sent: Option<Instant>,
     pub ssh_sending: bool,
-    pub ssh_received_bytes: u64,
+    pub ssh_received_bytes: Option<u64>,
+    pub writing_image: Option<Instant>,
     pub ssh_sent: Option<Instant>,
     pub copied_to_local_clipboard: Option<Instant>,
 }
@@ -15,6 +16,7 @@ pub(super) struct Signals {
 pub(super) enum Popup {
     Sending,
     Receiving { bytes: u64 },
+    Writing,
     Complete(&'static str),
 }
 
@@ -39,7 +41,7 @@ impl Signals {
             return Some((Popup::Sending, None));
         }
         if receive
-            && (self.ssh_received_bytes > 0
+            && (self.ssh_received_bytes.is_some()
                 || self
                     .rdp_receiving
                     .and_then(|at| remaining(at, 30))
@@ -47,10 +49,13 @@ impl Signals {
         {
             return Some((
                 Popup::Receiving {
-                    bytes: self.ssh_received_bytes,
+                    bytes: self.ssh_received_bytes.unwrap_or_default(),
                 },
                 None,
             ));
+        }
+        if receive && self.writing_image.is_some_and(|offered| offered >= since) {
+            return Some((Popup::Writing, None));
         }
         [
             (
@@ -84,7 +89,7 @@ mod tests {
         let since = now - Duration::from_secs(90);
         let signals = || Signals {
             ssh_sending: true,
-            ssh_received_bytes: 4096,
+            ssh_received_bytes: Some(4096),
             ..Signals::default()
         };
         assert_eq!(

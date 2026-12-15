@@ -7,9 +7,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct FixtureBridge(bool, u64, Option<Instant>);
+struct FixtureSync(Instant);
+impl FixtureSync {
+    fn image_pending_since(&self) -> Option<Instant> {
+        Some(self.0)
+    }
+}
+
+struct FixtureBridge(bool, Option<u64>, Option<Instant>);
 impl FixtureBridge {
-    fn image_progress(&self) -> (bool, u64, Option<Instant>) {
+    fn image_progress(&self) -> (bool, Option<u64>, Option<Instant>) {
         (self.0, self.1, self.2)
     }
 }
@@ -26,6 +33,7 @@ struct Viewer {
     view_only: bool,
     connection: Option<Mutex<FixtureConnection>>,
     vnc_clipboard: Option<(Instant, FixtureBridge)>,
+    clipboard_sync: Option<FixtureSync>,
     clipboard_image_written: Option<(Instant, Instant)>,
 }
 
@@ -50,6 +58,7 @@ fn fixture() -> Viewer {
         view_only: false,
         connection: Some(Mutex::default()),
         vnc_clipboard: None,
+        clipboard_sync: None,
         clipboard_image_written: None,
     }
 }
@@ -149,22 +158,29 @@ fn exact_renderer_shows_both_directions_under_the_icon() {
     assert!(!receive.labels.iter().any(|label| label.contains('%')));
 
     viewer.set_activity(ImageActivity::default());
-    viewer.vnc_clipboard = Some((since, FixtureBridge(false, 4096, None)));
+    viewer.vnc_clipboard = Some((since, FixtureBridge(false, Some(0), None)));
+    assert!(render(&ctx, &viewer, since, 0.45, true).has("Receiving clipboard image"));
+    viewer.vnc_clipboard = Some((since, FixtureBridge(false, Some(4096), None)));
     let bridge = render(&ctx, &viewer, since, 0.5, true);
     assert!(bridge.has("Receiving clipboard image"));
     assert!(bridge.has("4.0 KB"));
 
-    viewer.vnc_clipboard = Some((since, FixtureBridge(true, 0, None)));
+    viewer.vnc_clipboard = Some((since, FixtureBridge(true, None, None)));
     assert!(render(&ctx, &viewer, since, 0.6, true).has("Sending clipboard image"));
-    viewer.vnc_clipboard = Some((since, FixtureBridge(false, 0, Some(Instant::now()))));
+    viewer.vnc_clipboard = Some((since, FixtureBridge(false, None, Some(Instant::now()))));
     assert!(render(&ctx, &viewer, since, 0.7, true).has("Image sent to remote"));
     viewer.view_only = true;
     assert!(render(&ctx, &viewer, since, 0.8, true).labels.is_empty());
     viewer.view_only = false;
     viewer.vnc_clipboard = None;
-    viewer.clipboard_image_written = Some((since, Instant::now()));
+    viewer.clipboard_sync = Some(FixtureSync(Instant::now()));
     render(&ctx, &viewer, since, 0.9, true);
-    assert!(render(&ctx, &viewer, since, 1.1, true).has("Image copied to this PC"));
+    let writing = render(&ctx, &viewer, since, 1.1, true);
+    assert!(writing.has("Copying image to this PC"), "{:?}", writing.labels);
+    assert!(!writing.has("Image copied to this PC"));
+    viewer.clipboard_sync = None;
+    viewer.clipboard_image_written = Some((since, Instant::now()));
+    assert!(render(&ctx, &viewer, since, 1.2, true).has("Image copied to this PC"));
 }
 
 #[test]
@@ -190,8 +206,9 @@ fn exact_renderer_does_not_display_stale_or_disallowed_activity() {
     viewer.set_activity(ImageActivity::default());
     viewer.vnc_clipboard = Some((
         since - Duration::from_secs(1),
-        FixtureBridge(true, 4096, None),
+        FixtureBridge(true, Some(4096), None),
     ));
+    viewer.clipboard_sync = Some(FixtureSync(since - Duration::from_secs(1)));
     viewer.clipboard_image_written = Some((since - Duration::from_secs(1), Instant::now()));
     assert!(render(&ctx, &viewer, since, 0.3, true).labels.is_empty());
 }

@@ -20,7 +20,7 @@ impl Viewer {
             .vnc_clipboard
             .as_ref()
             .filter(|(started, _)| *started == since)
-            .map_or((false, 0, None), |(_, bridge)| bridge.image_progress());
+            .map_or((false, None, None), |(_, bridge)| bridge.image_progress());
         let rdp = self
             .connection
             .as_ref()
@@ -33,6 +33,7 @@ impl Viewer {
             ssh_sending,
             ssh_received_bytes,
             ssh_sent,
+            writing_image: self.clipboard_sync.as_ref().and_then(|sync| sync.image_pending_since()),
             copied_to_local_clipboard: self
                 .clipboard_image_written
                 .filter(|(offered, _)| *offered >= since)
@@ -71,6 +72,10 @@ impl Viewer {
                                     if bytes > 0 {
                                         ui.label(crate::sensors::format_bytes(bytes));
                                     }
+                                }
+                                Popup::Writing => {
+                                    ui.spinner();
+                                    ui.label("Copying image to this PC");
                                 }
                                 Popup::Complete(label) => {
                                     ui.label(label);

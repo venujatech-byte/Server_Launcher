@@ -11,7 +11,27 @@ use std::{
 
 use super::clipboard_image::{validate_image, ClipboardImage, ImageSample, ImageSendEpoch, ImageSendGate};
 
-type RemoteClipboard = (Instant, PendingClipboard);
+// Keep native image publication visible after the transport hands off the
+// pixels, including the interval when the queue is empty during set_image.
+#[derive(Default)]
+struct RemoteQueue {
+    pending: Option<(Instant, PendingClipboard)>,
+    image_started: Option<Instant>,
+}
+
+impl RemoteQueue {
+    fn replace(&mut self, value: PendingClipboard) {
+        let now = Instant::now();
+        self.image_started = matches!(&value, PendingClipboard::Image(..)).then_some(now);
+        self.pending = Some((now, value));
+    }
+
+    fn finish(&mut self) {
+        if self.pending.is_none() {
+            self.image_started = None;
+        }
+    }
+}
 
 pub(crate) struct ClipboardSync {
     send_images: Arc<ImageSendGate>,
@@ -19,7 +39,7 @@ pub(crate) struct ClipboardSync {
     focused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     worker: thread::Thread,
-    remote: Arc<Mutex<Option<RemoteClipboard>>>,
+    remote: Arc<Mutex<RemoteQueue>>,
     image_written: Arc<Mutex<Option<(Instant, Instant)>>>,
     pending_local: Arc<Mutex<Option<PendingClipboard>>>,
     pending_files: Arc<Mutex<Option<Vec<PathBuf>>>>,
@@ -52,7 +72,7 @@ impl ClipboardSync {
     ) -> Self {
         let focused = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
-        let remote = Arc::new(Mutex::new(None::<RemoteClipboard>));
+        let remote = Arc::new(Mutex::new(RemoteQueue::default()));
         let image_written = Arc::new(Mutex::new(None));
         let worker_image_written = image_written.clone();
         let pending_local = Arc::new(Mutex::new(None::<PendingClipboard>));
@@ -102,7 +122,8 @@ impl ClipboardSync {
                         last_image = None;
                         last_file_image_epoch = None;
                     }
-                    let mut remote = worker_remote.lock().unwrap().take();
+                    let mut remote = worker_remote.lock().unwrap().pending.take();
+                    let writing_image = matches!(&remote, Some((_, PendingClipboard::Image(..))));
                     // On focus regain the peer may have sent something while we were
                     // away. Don't overwrite an unsampled host image before offering it.
                     let local_image = if read_local && image_epoch.is_some() && remote.is_some() {
@@ -134,7 +155,7 @@ impl ClipboardSync {
                                         ctx.request_repaint();
                                     }
                                     remote_write_failed = true;
-                                    let mut pending = worker_remote.lock().unwrap();
+                                    let pending = &mut worker_remote.lock().unwrap().pending;
                                     if pending.is_none() {
                                         *pending = Some((offered, PendingClipboard::Text(text)));
                                     }
@@ -170,13 +191,17 @@ impl ClipboardSync {
                                         ctx.request_repaint();
                                     }
                                     remote_write_failed = true;
-                                    let mut pending = worker_remote.lock().unwrap();
+                                    let pending = &mut worker_remote.lock().unwrap().pending;
                                     if pending.is_none() {
                                         *pending = Some((offered, PendingClipboard::Image(image, None)));
                                     }
                                 }
                             }
                         }
+                    }
+                    if writing_image {
+                        worker_remote.lock().unwrap().finish();
+                        ctx.request_repaint();
                     }
                     if read_local {
                         if let Some(epoch) = image_epoch {
@@ -286,20 +311,25 @@ impl ClipboardSync {
     }
 
     pub(crate) fn set_remote_text(&self, text: String) {
-        *self.remote.lock().unwrap() = Some((Instant::now(), PendingClipboard::Text(text)));
+        self.remote.lock().unwrap().replace(PendingClipboard::Text(text));
         self.worker.unpark();
     }
 
     pub(crate) fn set_remote_image(&self, image: ClipboardImage) {
-        *self.remote.lock().unwrap() = Some((Instant::now(), PendingClipboard::Image(image, None)));
+        self.remote.lock().unwrap().replace(PendingClipboard::Image(image, None));
         self.worker.unpark();
     }
 
     pub(crate) fn discard_remote_image(&self) {
-        let mut pending = self.remote.lock().unwrap();
-        if matches!(*pending, Some((_, PendingClipboard::Image(..)))) {
-            pending.take();
+        let mut remote = self.remote.lock().unwrap();
+        if matches!(remote.pending, Some((_, PendingClipboard::Image(..)))) {
+            remote.pending.take();
         }
+        remote.image_started = None;
+    }
+
+    pub(crate) fn image_pending_since(&self) -> Option<Instant> {
+        self.remote.lock().unwrap().image_started
     }
 
     pub(crate) fn take_pending_files(&self) -> Option<Vec<PathBuf>> {
@@ -442,6 +472,26 @@ mod tests {
             slot.into_inner().unwrap(),
             Some(PendingClipboard::Text(text)) if text == "new text"
         ));
+    }
+
+    #[test]
+    fn progress_survives_native_write_and_does_not_clear_a_newer_image() {
+        let mut queue = super::RemoteQueue::default();
+        let image = || PendingClipboard::Image(super::ClipboardImage {
+            width: 1, height: 1, rgba: vec![0, 0, 0, 255],
+        }, None);
+        queue.replace(image());
+        let (offered, _) = queue.pending.take().unwrap();
+        assert_eq!(queue.image_started, Some(offered));
+        queue.replace(image());
+        queue.finish();
+        assert!(queue.image_started.is_some());
+        queue.pending.take();
+        queue.finish();
+        assert!(queue.image_started.is_none());
+        queue.replace(image());
+        queue.replace(PendingClipboard::Text("not an image".into()));
+        assert!(queue.image_started.is_none());
     }
 
     #[test]

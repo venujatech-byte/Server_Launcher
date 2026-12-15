@@ -122,19 +122,21 @@ fn legacy_manifest(release: GitHubRelease) -> Result<Manifest, String> {
         .to_owned();
     let mut platforms = HashMap::new();
     let mut legacy_zip = None;
+    let linux_prefix = format!("server-launcher-{version}-linux-x64.");
     for asset in release.assets {
         let name = asset.name.to_ascii_lowercase();
+        let linux = name.strip_prefix(&linux_prefix);
         let key = if name.contains("x64") && name.ends_with("-setup.exe") {
             "windows-x64-exe"
         } else if name.contains("x64") && name.ends_with(".msi") {
             "windows-x64-msi"
         } else if matches!(name.as_str(), "server_launcher-windows-x86_64.zip" | "server_launcher-windows-x86_64-update.zip") {
             "windows-x64-zip"
-        } else if name.contains("amd64") && name.ends_with(".deb") {
+        } else if linux == Some("deb") || (name.contains("amd64") && name.ends_with(".deb")) {
             "linux-x64-deb"
-        } else if name.contains("x86_64") && name.ends_with(".rpm") {
+        } else if linux == Some("rpm") || (name.contains("x86_64") && name.ends_with(".rpm")) {
             "linux-x64-rpm"
-        } else if name.contains("amd64") && name.ends_with(".appimage") {
+        } else if linux == Some("appimage") || (name.contains("amd64") && name.ends_with(".appimage")) {
             "linux-x64-appimage"
         } else {
             continue;
@@ -763,6 +765,36 @@ mod tests {
 #[cfg(test)]
 mod legacy_release_tests {
     use super::{legacy_manifest, GitHubAsset, GitHubRelease};
+
+    #[test]
+    fn recognizes_versioned_linux_packages_without_guessing() {
+        let release = |names: &[&str]| GitHubRelease {
+            tag_name: "v1.2.3".into(),
+            assets: names.iter().map(|&name| GitHubAsset {
+                name: name.into(),
+                browser_download_url: name.into(),
+                digest: Some(format!("sha256:{}", "a".repeat(64))),
+                size: 1,
+            }).collect(),
+        };
+        let names = [
+            "server-launcher-1.2.3-linux-x64.deb",
+            "server-launcher-1.2.3-linux-x64.rpm",
+            "server-launcher-1.2.3-linux-x64.AppImage",
+            "server-launcher-1.2.4-linux-x64.deb",
+            "server-launcher-1.2.3-linux-x64.extra.rpm",
+            "server-launcher-1.2.3-linux-arm64.AppImage",
+        ];
+        let assets = legacy_manifest(release(&names)).unwrap().platforms;
+        assert_eq!(assets.len(), 3);
+        assert_eq!(assets["linux-x64-deb"].url, names[0]);
+        assert_eq!(assets["linux-x64-rpm"].url, names[1]);
+        assert_eq!(assets["linux-x64-appimage"].url, names[2]);
+        assert!(legacy_manifest(release(&[names[0], "legacy_amd64.deb"])).is_err());
+        let mut missing_digest = release(&names[..1]);
+        missing_digest.assets[0].digest = None;
+        assert!(legacy_manifest(missing_digest).unwrap().platforms.is_empty());
+    }
 
     #[test]
     fn prefers_the_staging_compatible_archive_in_either_order() {

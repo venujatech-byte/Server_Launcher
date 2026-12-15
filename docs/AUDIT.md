@@ -317,6 +317,16 @@ All 20 external action uses are pinned to full SHAs; the reusable workflow
 is local. Default contents:read and publish-only contents:write are unchanged.
 YAML structure and actionlint checked; hosted builds and releases not run.
 
+### F-953 · Linux updater fallback (medium)
+
+At `533113bc`, `shared/updater.rs:133–138` missed the three names emitted by
+`shared/release_manifest.py:19–21` when `latest.json` was unavailable (404).
+A six-package synthetic release reproduced the omission: only three Windows
+keys survived. Also match the tag’s exact Linux x64 filenames, retaining legacy
+names, duplicate rejection and the existing URL, digest and size checks.
+After the change the same fixture preserved all six keys, URLs, sizes and
+digests. No download, install, GitHub write or normal manifest change.
+
 ### Additional shared modules (low, visually UNVERIFIED)
 
 Use the native acceptance checklist above for each shared screen.

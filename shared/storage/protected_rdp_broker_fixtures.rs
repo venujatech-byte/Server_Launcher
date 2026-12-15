@@ -115,6 +115,83 @@ fn expiry_or_retirement_before_dispatch_or_write_never_changes_ciphertext() {
     ), PinReply::Missing));
 }
 
+#[test]
+fn replacement_requires_observed_current_pin_and_same_live_review() {
+    use crate::remote_desktop::session::protected_direct::{
+        Binding, PinReply, PinRequest, RequestAdmission,
+    };
+    let profile = fixture();
+    let home = profile.root.path();
+    let mut owner = active_for_save(&profile, PHRASE);
+    let saved = owner.config().unwrap().clone();
+    let host = &saved.ssh_hosts[0];
+    let launch = |owner: &ProtectedStartup| {
+        owner.direct_rdp_launch(home, host, &saved.remote_desktop).unwrap().binding
+    };
+    let submit = |owner: &mut ProtectedStartup, binding: &mut Binding, request| {
+        owner.serve_direct_rdp_review(binding, request, RequestAdmission::fixture_live())
+    };
+    let mut binding = launch(&owner);
+    let lookup = PinRequest::Lookup(binding.scope.clone());
+    let stored = "c".repeat(64);
+    let presented = "d".repeat(64);
+    assert!(matches!(submit(&mut owner, &mut binding, lookup), PinReply::Missing));
+    let PinReply::Staged(initial) =
+        submit(&mut owner, &mut binding, PinRequest::Stage(stored.clone()))
+    else { panic!("enrollment did not stage"); };
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(initial)), PinReply::Saved));
+    let before = fs::read(profile.active()).unwrap();
+    let request = || PinRequest::Replace { previous: stored.clone(), presented: presented.clone() };
+    let observed = |owner: &mut ProtectedStartup, binding: &mut Binding, expected: &str| {
+        let lookup = PinRequest::Lookup(binding.scope.clone());
+        assert!(matches!(submit(owner, binding, lookup), PinReply::Stored(pin) if pin == expected));
+    };
+
+    assert!(matches!(submit(&mut owner, &mut binding, request()), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup("a".repeat(64))), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, request()), PinReply::Denied));
+    observed(&mut owner, &mut binding, &stored);
+    let wrong = PinRequest::Replace { previous: "a".repeat(64), presented: presented.clone() };
+    assert!(matches!(submit(&mut owner, &mut binding, wrong), PinReply::Denied));
+    observed(&mut owner, &mut binding, &stored);
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Stage(presented.clone())), PinReply::Denied));
+    observed(&mut owner, &mut binding, &stored);
+    let identical = PinRequest::Replace { previous: stored.clone(), presented: stored.clone() };
+    assert!(matches!(submit(&mut owner, &mut binding, identical), PinReply::Denied));
+    assert_eq!(fs::read(profile.active()).unwrap(), before);
+    observed(&mut owner, &mut binding, &stored);
+    let PinReply::Staged(cancelled) = submit(&mut owner, &mut binding, request())
+    else { panic!("replacement did not stage for cancellation"); };
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Cancel(cancelled)), PinReply::Cancelled));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(cancelled)), PinReply::Denied));
+    assert_eq!(fs::read(profile.active()).unwrap(), before);
+
+    observed(&mut owner, &mut binding, &stored);
+    let PinReply::Staged(stale) = submit(&mut owner, &mut binding, request())
+    else { panic!("replacement did not stage before a generation change"); };
+    owner.save(&saved).unwrap();
+    let after_save = fs::read(profile.active()).unwrap();
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(stale)), PinReply::Denied));
+    assert_eq!(fs::read(profile.active()).unwrap(), after_save);
+
+    let mut binding = launch(&owner);
+    let mut other = launch(&owner);
+    observed(&mut owner, &mut binding, &stored);
+    let PinReply::Staged(approved) = submit(&mut owner, &mut binding, request())
+    else { panic!("replacement did not stage on the fresh generation"); };
+    assert!(matches!(submit(&mut owner, &mut other, PinRequest::Confirm(approved)), PinReply::Denied));
+    assert_eq!(fs::read(profile.active()).unwrap(), after_save);
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(approved)), PinReply::Saved));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Confirm(approved)), PinReply::Denied));
+    observed(&mut owner, &mut binding, &presented);
+    assert_ne!(fs::read(profile.active()).unwrap(), after_save);
+    assert_eq!(fs::read(profile.legacy()).unwrap(), RAW);
+    drop(owner);
+    let mut reopened = active_for_save(&profile, PHRASE);
+    let mut binding = launch(&reopened);
+    observed(&mut reopened, &mut binding, &presented);
+}
+
 fn broker(f: &Fixture, owner: &ProtectedStartup, mode: &str) -> OwnedBroker {
     OwnedBroker::start(owner, f.root.path(), "direct", |peer| {
         Command::new(std::env::current_exe()?)

@@ -67,7 +67,9 @@ pub(crate) struct Binding {
     pub(crate) home: PathBuf,
     pub(crate) revision: ProtectedRevision,
     pub(crate) scope: String,
-    pub(crate) vacancy: bool,
+    // None: no accepted lookup; Some(None): vacant; Some(Some(pin)): exact
+    // authenticated current digest observed by this child.
+    pub(crate) observed_pin: Option<Option<String>>,
     pub(crate) review: Option<(Approval, crate::app::ProtectedPinReview)>,
 }
 pub(crate) struct Launch {
@@ -137,7 +139,7 @@ fn dispatch_request(
     let answer = if !closed && pending.admission.is_live() {
         verify(binding, pending.request, pending.admission)
     } else {
-        binding.vacancy = false;
+        binding.observed_pin = None;
         binding.review = None;
         PinReply::Denied
     };
@@ -399,7 +401,11 @@ impl Client {
     pub(crate) fn exact_pin(&self) -> io::Result<String> { self.pin()?.ok_or_else(refused) }
 
     pub(crate) fn stage(&self, fingerprint: &str) -> io::Result<Approval> {
-        self.request(|store| store.stage(fingerprint))
+        self.request(|store| store.stage(None, fingerprint))
+    }
+
+    pub(crate) fn stage_replacement(&self, previous: &str, presented: &str) -> io::Result<Approval> {
+        self.request(|store| store.stage(Some(previous), presented))
     }
 
     pub(crate) fn answer(&self, ticket: Approval, confirm: bool) -> io::Result<()> {

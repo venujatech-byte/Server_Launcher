@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-const CAP: usize = 65;
+const CAP: usize = 1 + 64 + 64; // Tag and two exact SHA-256 digests.
 pub(super) const LOOKUP: u8 = 1;
 pub(super) const REMEMBER: u8 = 2;
 pub(super) const MISSING: u8 = 3;
@@ -24,6 +24,7 @@ const CONFIRM: u8 = 8;
 const CANCEL: u8 = 9;
 const STAGED: u8 = 10;
 const CANCELLED: u8 = 11;
+const REPLACE: u8 = 12;
 
 pub(crate) type Approval = [u8; 16];
 
@@ -42,6 +43,7 @@ pub(crate) enum PinRequest {
     Lookup(String),
     Remember(String),
     Stage(String),
+    Replace { previous: String, presented: String },
     Confirm(Approval),
     Cancel(Approval),
 }
@@ -52,6 +54,13 @@ impl PinRequest {
             [LOOKUP, hash @ ..] => Ok(Self::Lookup(checked_hash(hash)?)),
             [REMEMBER, hash @ ..] => Ok(Self::Remember(checked_hash(hash)?)),
             [STAGE, hash @ ..] => Ok(Self::Stage(checked_hash(hash)?)),
+            [REPLACE, hashes @ ..] if hashes.len() == 128 => {
+                let (previous, presented) = hashes.split_at(64);
+                Ok(Self::Replace {
+                    previous: checked_hash(previous)?,
+                    presented: checked_hash(presented)?,
+                })
+            }
             [CONFIRM, ticket @ ..] => Ok(Self::Confirm(ticket.try_into().map_err(|_| refuse())?)),
             [CANCEL, ticket @ ..] => Ok(Self::Cancel(ticket.try_into().map_err(|_| refuse())?)),
             _ => Err(refuse()),
@@ -124,8 +133,16 @@ impl ClientPins {
         receive(&socket, self.parent)
     }
 
-    pub(super) fn stage(&self, fingerprint: &str) -> io::Result<Approval> {
-        match self.exchange(&frame(STAGE, fingerprint))?.as_slice() {
+    pub(super) fn stage(&self, previous: Option<&str>, fingerprint: &str) -> io::Result<Approval> {
+        let message = if let Some(previous) = previous {
+            if previous.len() != 64 || fingerprint.len() != 64 {
+                return Err(refuse());
+            }
+            frame(REPLACE, &format!("{previous}{fingerprint}"))
+        } else {
+            frame(STAGE, fingerprint)
+        };
+        match self.exchange(&message)?.as_slice() {
             [STAGED, ticket @ ..] => ticket.try_into().map_err(|_| refuse()),
             _ => Err(refuse()),
         }

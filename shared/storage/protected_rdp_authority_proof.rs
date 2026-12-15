@@ -31,6 +31,7 @@ pub(crate) struct TrustReview {
     route: Route,
     endpoint: Pin,
     fingerprint: Pin,
+    replaces: Option<Pin>,
     revision: ProtectedRevision,
     expires: Instant,
 }
@@ -56,9 +57,28 @@ impl TrustReview {
             route: actual_route,
             endpoint: endpoint(host, actual_route)?,
             fingerprint: displayed_fingerprint.to_owned().try_into()?,
+            replaces: None,
             revision: storage.selected_revision(home)?,
             expires: Instant::now() + Duration::from_secs(90),
         })
+    }
+
+    pub(in super::super) fn stage_replacement(
+        owner: &ProtectedStartup,
+        home: &Path,
+        id: &str,
+        previous: &str,
+        presented: &str,
+    ) -> Result<Self, String> {
+        let previous: Pin = previous.to_owned().try_into()?;
+        let mut review = Self::stage(owner, home, id, Route::Direct, presented)?;
+        if previous == review.fingerprint
+            || owner.authority.rdp_pins.get(&review.endpoint) != Some(&previous)
+        {
+            return Err(REFUSED.into());
+        }
+        review.replaces = Some(previous);
+        Ok(review)
     }
 
     // The declared fingerprint must have been confirmed by the operator
@@ -144,12 +164,15 @@ impl TrustReview {
         if authority != owner.authority {
             return Err(REFUSED.into());
         }
-        match authority.rdp_pins.entry(self.endpoint) {
-            Entry::Occupied(existing) if existing.get() == &self.fingerprint => return Ok(()),
-            Entry::Occupied(_) => return Err(CONFLICT.into()),
-            Entry::Vacant(slot) => {
+        match (authority.rdp_pins.entry(self.endpoint), self.replaces) {
+            (Entry::Occupied(mut slot), Some(previous)) if slot.get() == &previous => {
                 slot.insert(self.fingerprint);
             }
+            (Entry::Occupied(slot), None) if slot.get() == &self.fingerprint => return Ok(()),
+            (Entry::Vacant(slot), None) => {
+                slot.insert(self.fingerprint);
+            }
+            _ => return Err(CONFLICT.into()),
         }
         let amended = active_payload::encode(&settings, &authority)?;
         // Read-only admission above can take time. Do not take or retire the

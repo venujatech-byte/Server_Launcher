@@ -70,7 +70,7 @@ impl ProtectedStartup {
         }
         let scope = protected_direct::scope(requested)?;
         let revision = owner.selected_revision(home).map_err(std::io::Error::other)?;
-        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, vacancy: false, review: None };
+        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, observed_pin: None, review: None };
         // Read only this encrypted authority; a legacy pin or ambient
         // credential reference cannot make an otherwise unavailable route valid.
         self.direct_rdp_pin(&binding).ok_or_else(refuse)?;
@@ -99,7 +99,7 @@ impl ProtectedStartup {
         use crate::remote_desktop::session::protected_direct::{Approval, PinReply, PinRequest};
         use protected_rdp_authority_proof::{Route, TrustReview};
 
-        let eligible = std::mem::take(&mut binding.vacancy);
+        let observed = binding.observed_pin.take();
         let review = binding.review.take();
         // Cancel never reads or writes storage, including after expiry.
         if let PinRequest::Cancel(ticket) = request {
@@ -107,18 +107,28 @@ impl ProtectedStartup {
         }
         let Some(current) = self.direct_rdp_pin(binding) else { return PinReply::Denied };
         match request {
-            PinRequest::Lookup(scope) if scope == binding.scope => match current {
-                Some(pin) => PinReply::Stored(pin),
-                None => { binding.vacancy = true; PinReply::Missing }
-            },
-            PinRequest::Stage(fingerprint) if eligible && current.is_none() => {
-                let Ok(plan) = TrustReview::stage(self, &binding.home, &binding.id, Route::Direct, &fingerprint) else { return PinReply::Denied };
+            PinRequest::Lookup(scope) if scope == binding.scope => {
+                binding.observed_pin = Some(current.clone());
+                current.map_or(PinReply::Missing, PinReply::Stored)
+            }
+            stage @ (PinRequest::Stage(_) | PinRequest::Replace { .. })
+                if observed.as_ref() == Some(&current) =>
+            {
+                let plan = match (stage, current.as_deref()) {
+                    (PinRequest::Stage(fingerprint), None) =>
+                        TrustReview::stage(self, &binding.home, &binding.id, Route::Direct, &fingerprint),
+                    (PinRequest::Replace { previous, presented }, Some(saved))
+                        if previous == saved && presented != saved =>
+                        TrustReview::stage_replacement(self, &binding.home, &binding.id, &previous, &presented),
+                    _ => return PinReply::Denied,
+                };
+                let Ok(plan) = plan else { return PinReply::Denied };
                 let mut ticket: Approval = [0; 16];
                 if getrandom::fill(&mut ticket).is_err() { return PinReply::Denied; }
                 binding.review = Some((ticket, plan));
                 PinReply::Staged(ticket)
             }
-            PinRequest::Confirm(ticket) if current.is_none() => {
+            PinRequest::Confirm(ticket) => {
                 let Some((expected, plan)) = review else { return PinReply::Denied };
                 if expected != ticket { return PinReply::Denied; }
                 let write = |storage: ProtectedProfileSession, data: &[u8]| {

@@ -63,18 +63,7 @@ impl LogsWindow {
         let mut state = self.state.lock().unwrap();
         let was_open = state.open;
         if !was_open || state.machine != machine {
-            let replacement = Viewer {
-                open: true,
-                machine,
-                wrap: state.wrap,
-                timestamps: state.timestamps,
-                show_filters: state.show_filters,
-                machines: std::mem::take(&mut state.machines),
-                scroll_generation: state.scroll_generation.wrapping_add(1),
-                ..Viewer::default()
-            };
-            retire(std::mem::replace(&mut *state, replacement));
-            launcher_logs::request_recent_history(&state.machine, state.history_from);
+            state.select_machine(machine);
         }
         state.caption = caption;
         state.configured_servers = servers.into_iter().collect();
@@ -132,6 +121,7 @@ impl LogsWindow {
                             state.render(ctx);
                         }
                         if !state.open {
+                            state.release_machine();
                             // The parent owns this viewport and must stop declaring it.
                             ctx.request_repaint_of(egui::ViewportId::ROOT);
                         }
@@ -181,15 +171,17 @@ enum Range {
     Week,
     Custom,
     Recent,
+    All,
 }
 
-const RANGES: [(Range, &str); 6] = [
+const RANGES: [(Range, &str); 7] = [
     (Range::QuarterHour, "Last 15 min"),
     (Range::Hour, "Last hour"),
     (Range::Today, "Today"),
     (Range::Week, "Last 7 days"),
     (Range::Custom, "Custom range"),
     (Range::Recent, "Last 24 hours"),
+    (Range::All, "All retained"),
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -273,6 +265,7 @@ impl Filters {
                     date.with_timezone(&Utc)
                 }),
             Range::Week => now - ChronoDuration::days(7),
+            Range::All => return Ok((None, None)),
             Range::Custom => {
                 let (start, end) = (parse_date(&self.from)?, parse_date(&self.until)?);
                 if matches!((start, end), (Some(start), Some(end)) if start > end) {
@@ -683,7 +676,8 @@ struct Viewer {
     applied: Option<Filters>,
     task: Option<mpsc::Receiver<FilterReply>>,
     next_poll: Instant,
-    refresh_requested: bool,
+    loading: Option<mpsc::Receiver<io::Result<()>>>,
+    history_error: Option<String>,
     last_scroll: Option<Instant>,
     last_filter: DateTime<Local>,
     new_logs: bool,
@@ -726,7 +720,8 @@ impl Default for Viewer {
             applied: None,
             task: None,
             next_poll: Instant::now(),
-            refresh_requested: false,
+            loading: None,
+            history_error: None,
             last_scroll: None,
             last_filter: Local::now(),
             new_logs: true,
@@ -742,7 +737,7 @@ impl Default for Viewer {
             laid_out: None,
             wrap_metrics: (760.0, true, 7.5, 16.0),
             detail: None,
-            history_from: Some(Utc::now() - ChronoDuration::hours(24)),
+            history_from: None,
             configured_servers: BTreeSet::new(),
             server_names: Vec::new(),
         }
@@ -821,11 +816,39 @@ impl Viewer {
         if self.task.is_some() {
             return;
         }
-        let filter_changed = self.applied.as_ref() != Some(&self.filters);
         let layout = self.layout_key();
         let layout_changed = self.laid_out.as_ref() != Some(&layout);
-        let manual_refresh = std::mem::take(&mut self.refresh_requested);
+        let manual_refresh = match self.loading.as_ref().map(mpsc::Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => false,
+            Some(reply) => {
+                self.history_error = match reply {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(format!(
+                        "Could not read saved logs: {error}. Refresh to retry."
+                    )),
+                    Err(_) => Some("Saved log read canceled. Refresh to retry.".into()),
+                };
+                self.loading = None;
+                self.applied = None;
+                true
+            }
+        };
+        let filter_changed = self.applied.as_ref() != Some(&self.filters);
         let refresh_due = manual_refresh || (!self.paused && now >= self.next_poll);
+        let wider = filter_changed
+            && self
+                .filters
+                .bounds()
+                .is_ok_and(|(from, _)| from < self.history_from);
+        if self.loading.is_none()
+            && (wider
+                || refresh_due
+                    && !manual_refresh
+                    && self.history_error.is_none()
+                    && launcher_logs::history_due(&self.machine))
+        {
+            self.reload_history();
+        }
         if refresh_due {
             self.next_poll = now
                 + if self.entries.len() >= 30_000 {
@@ -847,7 +870,7 @@ impl Viewer {
         };
         let expired = match self.filters.range {
             Range::Today => wall_now.date_naive() != self.last_filter.date_naive(),
-            Range::Custom => false,
+            Range::Custom | Range::All => false,
             _ => wall_now.signed_duration_since(self.last_filter) >= ChronoDuration::seconds(5),
         };
         let refilter = manual_refresh || filter_changed || (refresh_due && (changed || expired));
@@ -930,7 +953,7 @@ impl Viewer {
                 self.header(ui, compact);
                 ui.add_space(4.0);
                 self.search_row(ui);
-                if let Some(error) = &self.error {
+                if let Some(error) = self.error.as_ref().or(self.history_error.as_ref()) {
                     ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
                         .on_hover_text(error);
                 }
@@ -1004,6 +1027,8 @@ impl Viewer {
                             retire(std::mem::take(&mut self.results));
                             retire(std::mem::take(&mut self.entries));
                             retire(self.task.take());
+                            self.loading = None;
+                            self.history_error = None;
                             self.rows.clear();
                             self.expanded.clear();
                             self.applied = None;
@@ -1066,7 +1091,7 @@ impl Viewer {
             }
         }
         if scroll_idle.is_zero() {
-            if self.task.is_some() {
+            if self.task.is_some() || self.loading.is_some() {
                 ctx.request_repaint_after(LIVE_REFRESH);
             } else if !self.paused {
                 ctx.request_repaint_after(
@@ -1076,6 +1101,7 @@ impl Viewer {
                 );
             }
             if self.task.is_none()
+                && self.loading.is_none()
                 && (self.applied.as_ref() != Some(&self.filters)
                     || (self.error.is_none() && self.laid_out.as_ref() != Some(&self.layout_key())))
             {
@@ -1152,8 +1178,8 @@ impl Viewer {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let refresh =
                     icon_button(ui, lucide::REFRESH_CW, "Refresh logs", None, [26.0, 24.0]);
-                if refresh.clicked() {
-                    self.refresh_requested = true;
+                if refresh.clicked() && self.loading.is_none() {
+                    self.reload_history();
                     ui.ctx().request_repaint();
                 }
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
@@ -1166,21 +1192,10 @@ impl Viewer {
         });
         if let Some(index) = next {
             let (machine, caption, servers) = self.machines[index].clone();
-            let replacement = Self {
-                open: true,
-                machine,
-                caption,
-                machines: std::mem::take(&mut self.machines),
-                show_filters: self.show_filters,
-                wrap: self.wrap,
-                timestamps: self.timestamps,
-                scroll_generation: self.scroll_generation.wrapping_add(1),
-                configured_servers: servers.into_iter().collect(),
-                ..Self::default()
-            };
-            retire(std::mem::replace(self, replacement));
+            self.select_machine(machine);
+            self.caption = caption;
+            self.configured_servers = servers.into_iter().collect();
             self.refresh_server_names();
-            launcher_logs::request_recent_history(&self.machine, self.history_from);
             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
             ui.ctx().request_repaint();
         }
@@ -1237,11 +1252,7 @@ impl Viewer {
                 self.filters.regex = !self.filters.regex;
             }
             ui.label(RichText::new("Time").color(MUTED));
-            let previous = self.filters.range;
             select(ui, "logs-range", &mut self.filters.range, &RANGES, 136.0);
-            if self.filters.range != previous {
-                self.request_range();
-            }
             if control(
                 ui,
                 if self.paused {
@@ -1265,36 +1276,48 @@ impl Viewer {
                 ui.label(RichText::new("Local time").color(MUTED));
                 let width =
                     ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).clamp(80.0, 165.0);
-                let from = ui.add_sized(
+                ui.add_sized(
                     [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.from)
                         .hint_text("From YYYY-MM-DD HH:MM")
                         .vertical_align(egui::Align::Center),
                 );
-                let until = ui.add_sized(
+                ui.add_sized(
                     [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.until)
                         .hint_text("To YYYY-MM-DD HH:MM")
                         .vertical_align(egui::Align::Center),
                 );
-                if from.changed() || until.changed() {
-                    self.request_range();
-                }
             });
         }
     }
 
-    fn request_range(&mut self) {
-        if let Ok((start, _)) = self.filters.bounds() {
-            let wider = match (start, self.history_from) {
-                (None, Some(_)) => true,
-                (Some(start), Some(loaded)) => start < loaded - ChronoDuration::seconds(5),
-                _ => false,
-            };
-            if wider {
-                launcher_logs::request_history(&self.machine, start);
-                self.history_from = start;
-            }
+    fn release_machine(&mut self) {
+        launcher_logs::release_history(&self.machine);
+        let idle = Self {
+            machines: std::mem::take(&mut self.machines),
+            show_filters: self.show_filters,
+            wrap: self.wrap,
+            timestamps: self.timestamps,
+            scroll_generation: self.scroll_generation.wrapping_add(1),
+            ..Self::default()
+        };
+        retire(std::mem::replace(self, idle));
+    }
+
+    fn select_machine(&mut self, machine: Machine) {
+        if self.open {
+            self.release_machine();
+        }
+        self.open = true;
+        self.machine = machine;
+        self.reload_history();
+    }
+
+    fn reload_history(&mut self) {
+        if let Ok((from, _)) = self.filters.bounds() {
+            self.history_from = from;
+            self.loading = Some(launcher_logs::request_history(&self.machine, from));
         }
     }
 
@@ -1436,15 +1459,18 @@ impl Viewer {
         if self.rows.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    if self.applied.is_none() && self.task.is_some() {
+                    if self.loading.is_some() || self.applied.is_none() && self.task.is_some() {
                         ui.label(
                             RichText::new(format!("Loading logs for {}…", self.caption))
                                 .color(MUTED),
                         );
                     } else if self.results.total == 0 {
                         ui.label(
-                            RichText::new(format!("No logs recorded for {}.", self.caption))
-                                .color(MUTED),
+                            RichText::new(format!(
+                                "No logs for {} in this time range.",
+                                self.caption
+                            ))
+                            .color(MUTED),
                         );
                     } else {
                         ui.label(RichText::new("No logs match your filters").color(MUTED));
@@ -1482,7 +1508,7 @@ impl Viewer {
         self.new_logs = false;
         ui.spacing_mut().item_spacing.y = 0.0;
         let total_height = *self.row_positions.last().unwrap_or(&0.0);
-        let scroll = area.show_viewport(ui, |ui, viewport| {
+        area.show_viewport(ui, |ui, viewport| {
             ui.set_min_height(total_height);
             let start = self
                 .row_positions
@@ -1538,16 +1564,6 @@ impl Viewer {
                 self.expanded.insert(run);
             }
             ui.ctx().request_repaint();
-        }
-        let reached_older = if newest_from_top {
-            scroll.state.offset.y + scroll.inner_rect.height() >= scroll.content_size.y - 24.0
-                && scroll.state.offset.y > 24.0
-        } else {
-            scroll.state.offset.y < 12.0
-        };
-        if reached_older && self.history_from.is_some() {
-            self.history_from = None;
-            launcher_logs::request_history(&self.machine, None);
         }
     }
 
@@ -1837,15 +1853,21 @@ impl Viewer {
             ui.add(egui::Label::new(RichText::new(notice).color(MUTED)).truncate())
                 .on_hover_text(notice);
         }
-        let filters_ready = self.applied.as_ref() == Some(&self.filters)
+        let filters_ready = self.loading.is_none()
+            && self.history_error.is_none()
+            && self.applied.as_ref() == Some(&self.filters)
             && self.edited.is_none()
             && self.error.is_none();
-        let summary = RichText::new(format!(
-            "Showing {} of {} entries · {} filters active",
-            self.results.entries.len(),
-            self.results.total,
-            self.filters.active()
-        ))
+        let summary = RichText::new(if self.loading.is_some() {
+            "Loading saved logs…".to_owned()
+        } else {
+            format!(
+                "Showing {} of {} entries · {} filters active",
+                self.results.entries.len(),
+                self.results.total,
+                self.filters.active()
+            )
+        })
         .color(MUTED);
         if ui.available_width() >= 960.0 {
             ui.horizontal(|ui| {

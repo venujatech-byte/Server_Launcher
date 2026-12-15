@@ -13,3 +13,27 @@ command followed by 19 output lines), four warmups and the median of 15 runs, ru
 opt-level 2. For the same 899 visible entries, Last 15 min took 2,222 → 33 µs and
 retained 836 rather than 99,750 output references. The full 105,000-entry filter took
 10,088 → 6,961 µs. This measures the Rust query only, not file loading or desktop FPS.
+
+**F-1001 · high · shared/launcher_logs.rs and shared/launcher_logs_view.rs.**
+A fresh Today window silently capped saved rows at the latest 5,000. Scrolling was a
+prerequisite for loading older matches, impossible when the search returned no rows.
+Refresh only filtered memory. Opening, widening a range and Refresh now request selected
+history asynchronously, separately from the 5,000-row live ring. Today stays the
+default. All retained includes older surviving files for that machine. Refresh works
+once while paused, without enabling live mode. A full ring of new saves triggers a
+background refresh in live mode. On close/switch the old history cache is released.
+Retention, source/level controls, redaction and machine boundaries still apply; absent,
+expired, corrupt and never-persisted rows cannot be recovered.
+
+Disposable Linux egui runs drove LogsWindow and the real logger: 5,000 → 5,001 Today
+rows across two files including an older search/export match, and 7 → 8 after an
+external append and a paused Refresh. Range changes during a read, an open-window
+rollover, switching hosts and retrying a failed read passed. No native display or
+Windows run was used. Run the persistent-worker regression alone with
+`cargo test --locked -p launcher-core --test logs_history`.
+
+For the same full 60,000 synthetic rows across five JSONL files, four warmups and
+15 samples per process, the isolated Linux loader median was 663 → 545 ms; peak
+process RSS was 97,988 → 29,440 KiB. Time varies with host load. This compares full
+history reads, not a capped preview. Large ranges still need memory proportional to
+matching saved rows; this is not a paging or unlimited-retention guarantee.

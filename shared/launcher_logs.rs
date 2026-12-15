@@ -238,15 +238,18 @@ struct MachineView {
     live: VecDeque<Arc<Entry>>,
     running: HashMap<u64, Arc<Entry>>,
     history: Arc<Vec<Arc<Entry>>>,
+    saved_since_read: usize,
 }
 
 enum Operation {
     Record(Entry),
     Configure(LogSettings),
-    History(Machine, Option<DateTime<Utc>>, bool),
+    History(Machine, Option<DateTime<Utc>>, Sender<io::Result<()>>),
+    ReleaseHistory(Machine),
     HistoryLoaded {
         machine: Machine,
         generation: u64,
+        done: Sender<io::Result<()>>,
         result: io::Result<Vec<Arc<Entry>>>,
     },
     Clear {
@@ -367,12 +370,31 @@ fn merge_snapshot(mut history: &[Arc<Entry>], mut recent: Vec<Arc<Entry>>) -> Ve
     entries
 }
 
-pub fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {
-    send(Operation::History(machine.clone(), since, false));
+/// One asynchronous disk read. Only signal after the worker installs the
+/// snapshot, so Refresh can advance a paused window exactly once.
+pub fn request_history(
+    machine: &Machine,
+    since: Option<DateTime<Utc>>,
+) -> Receiver<io::Result<()>> {
+    let (done, loaded) = mpsc::channel();
+    send(Operation::History(machine.clone(), since, done));
+    loaded
 }
 
-pub fn request_recent_history(machine: &Machine, since: Option<DateTime<Utc>>) {
-    send(Operation::History(machine.clone(), since, true));
+pub fn release_history(machine: &Machine) {
+    send(Operation::ReleaseHistory(machine.clone()));
+}
+
+// Renew long-lived windows before the next ring of saved records is lost.
+// Never re-read disk every frame or for a machine with saving disabled.
+pub fn history_due(machine: &Machine) -> bool {
+    LOGGER.get().is_some_and(|logger| {
+        logger.view.try_read().is_ok_and(|view| {
+            view.machines
+                .get(machine)
+                .is_some_and(|v| v.saved_since_read >= LIVE_LIMIT)
+        })
+    })
 }
 
 fn next_id() -> u64 {
@@ -647,11 +669,9 @@ fn worker(
     let mut unsaved = Vec::new();
     let mut next_publish = Instant::now() + PUBLISH_EVERY;
     let mut next_save = Instant::now() + SAVE_EVERY;
-    let mut history_reads =
-        HashMap::<Machine, (Option<DateTime<Utc>>, u64, Instant, u64, bool)>::new();
+    let mut history_reads = HashMap::new();
     let mut generation = 0_u64;
     let mut disk_warning = false;
-    let mut disk_version = 0_u64;
     let mut next_prune = Instant::now();
 
     loop {
@@ -676,9 +696,7 @@ fn worker(
             next_prune = now + Duration::from_secs(3600);
         }
         if now >= next_save {
-            if save(&folder, &settings, &view, &mut unsaved, &mut disk_warning) {
-                disk_version = disk_version.wrapping_add(1);
-            }
+            save(&folder, &settings, &view, &mut unsaved, &mut disk_warning);
             next_save = now + SAVE_EVERY;
         }
         let wait = next_publish
@@ -715,74 +733,55 @@ fn worker(
                 }
                 settings = updated;
             }
-            Operation::History(machine, since, recent) => {
-                let previous = history_reads.get(&machine);
-                let wider = previous.is_none_or(|(cutoff, _, _, _, was_recent)| {
-                    (*was_recent != recent)
-                        || match (*cutoff, since) {
-                            (Some(old), Some(new)) => new < old,
-                            (Some(_), None) => true,
-                            (None, _) => false,
-                        }
-                });
-                let stale = previous.is_some_and(|(_, _, read_at, version, _)| {
-                    *version != disk_version && read_at.elapsed() >= Duration::from_secs(2)
-                });
-                if wider || stale {
-                    let since = if recent {
-                        since
-                    } else {
-                        previous.map_or(since, |(cutoff, ..)| {
-                            cutoff.zip(since).map(|(old, new)| old.min(new))
-                        })
-                    };
-                    generation = generation.wrapping_add(1);
-                    history_reads.insert(
-                        machine.clone(),
-                        (since, generation, Instant::now(), disk_version, recent),
-                    );
-                    let since = match (since, settings.retention_cutoff()) {
-                        (since, None) => since,
-                        (since, Some(cutoff)) => {
-                            Some(since.map_or(cutoff, |since| since.max(cutoff)))
-                        }
-                    };
-                    let current = generation;
-                    let path = machine.folder(&folder);
-                    let tx = sender.clone();
-                    thread::spawn(move || {
-                        let result =
-                            load_history(&path, since, &machine, recent.then_some(LIVE_LIMIT));
-                        let _ = tx.send(Operation::HistoryLoaded {
-                            machine,
-                            generation: current,
-                            result,
-                        });
-                    });
+            Operation::History(machine, since, done) => {
+                generation = generation.wrapping_add(1);
+                let current = generation;
+                history_reads.insert(machine.clone(), current);
+                if let Some(scope) = view.write().unwrap().machines.get_mut(&machine) {
+                    scope.saved_since_read = 0;
                 }
+                let since = since.max(settings.retention_cutoff());
+                let path = machine.folder(&folder);
+                let tx = sender.clone();
+                crate::runtime_work::spawn(move || {
+                    let result = load_history(&path, since, &machine);
+                    let _ = tx.send(Operation::HistoryLoaded {
+                        machine,
+                        generation: current,
+                        done,
+                        result,
+                    });
+                });
+            }
+            Operation::ReleaseHistory(machine) => {
+                history_reads.remove(&machine);
+                let previous = view
+                    .write()
+                    .unwrap()
+                    .machines
+                    .get_mut(&machine)
+                    .map(|scope| {
+                        scope.revision = scope.revision.wrapping_add(1);
+                        std::mem::take(&mut scope.history)
+                    });
+                drop(previous);
             }
             Operation::HistoryLoaded {
                 machine,
                 generation: loaded,
+                done,
                 result,
-            } if history_reads
-                .get(&machine)
-                .is_some_and(|read| read.1 == loaded) =>
-            {
-                match result {
-                    Ok(history) => {
-                        let mut guard = view.write().unwrap();
-                        let scoped = guard.machines.entry(machine).or_default();
-                        let previous = std::mem::replace(&mut scoped.history, Arc::new(history));
-                        scoped.revision = scoped.revision.wrapping_add(1);
-                        drop(guard);
-                        drop(previous);
-                    }
-                    Err(error) => {
-                        history_reads.remove(&machine);
-                        set_warning(&view, Some(format!("Could not read saved logs: {error}")));
-                    }
-                }
+            } if history_reads.get(&machine) == Some(&loaded) => {
+                history_reads.remove(&machine);
+                let loaded = result.map(|history| {
+                    let mut guard = view.write().unwrap();
+                    let scoped = guard.machines.entry(machine).or_default();
+                    let previous = std::mem::replace(&mut scoped.history, Arc::new(history));
+                    scoped.revision = scoped.revision.wrapping_add(1);
+                    drop(guard);
+                    drop(previous);
+                });
+                let _ = done.send(loaded);
             }
             Operation::HistoryLoaded { .. } => {}
             Operation::Clear {
@@ -811,6 +810,7 @@ fn worker(
                 for (key, scoped) in &mut guard.machines {
                     if machine.as_ref().is_none_or(|machine| machine == key) {
                         scoped.history = Arc::default();
+                        scoped.saved_since_read = 0;
                         if !saved_only {
                             scoped.live.clear();
                             scoped.running.clear();
@@ -825,9 +825,7 @@ fn worker(
             }
             Operation::Flush(done) => {
                 publish(&view, &mut visible);
-                if save(&folder, &settings, &view, &mut unsaved, &mut disk_warning) {
-                    disk_version = disk_version.wrapping_add(1);
-                }
+                save(&folder, &settings, &view, &mut unsaved, &mut disk_warning);
                 let _ = done.send(());
             }
         }
@@ -879,9 +877,9 @@ fn save(
     view: &RwLock<View>,
     records: &mut Vec<Arc<Entry>>,
     disk_warning: &mut bool,
-) -> bool {
+) {
     if records.is_empty() {
-        return false;
+        return;
     }
     let mut batches = HashMap::<Machine, Vec<Arc<Entry>>>::new();
     for entry in records.drain(..) {
@@ -898,15 +896,18 @@ fn save(
             settings.files_to_keep.clamp(1, 50),
         ) {
             result = Err(error);
+        } else {
+            let mut guard = view.write().unwrap();
+            let scope = guard.machines.entry(machine).or_default();
+            scope.saved_since_read = scope.saved_since_read.saturating_add(batch.len());
         }
     }
     match result {
         Ok(()) if *disk_warning => {
             set_warning(view, None);
             *disk_warning = false;
-            true
         }
-        Ok(()) => true,
+        Ok(()) => (),
         Err(error) => {
             set_warning(
                 view,
@@ -915,7 +916,6 @@ fn save(
                 )),
             );
             *disk_warning = true;
-            false
         }
     }
 }
@@ -1098,13 +1098,13 @@ fn load_history(
     folder: &Path,
     since: Option<DateTime<Utc>>,
     machine: &Machine,
-    limit: Option<usize>,
 ) -> io::Result<Vec<Arc<Entry>>> {
-    let mut history = HashMap::new();
+    let mut positions = HashMap::new();
+    let mut entries = Vec::new();
     let mut line = Vec::new();
-    // Newer files can supersede an earlier command record with the same ID.
-    for (_, path) in log_files(folder)?.into_iter().rev() {
-        let mut records = HashMap::new();
+    // log_files returns oldest first: later command updates replace earlier
+    // ones. Keep only one ID index across all rotated files.
+    for (_, path) in log_files(folder)? {
         let mut reader = match File::open(path) {
             Ok(file) => BufReader::new(file),
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -1120,30 +1120,22 @@ fn load_history(
                 if entry.machine.as_ref() == Some(machine)
                     && since.is_none_or(|since| entry.ts >= since)
                 {
-                    records.insert(entry.id, entry);
+                    let index = *positions.entry(entry.id).or_insert(entries.len());
+                    if index == entries.len() {
+                        entries.push(Arc::new(entry));
+                    } else {
+                        entries[index] = Arc::new(entry);
+                    }
                 }
             }
         }
-        for (id, entry) in records {
-            history.entry(id).or_insert(entry);
-        }
-        if limit.is_some_and(|limit| history.len() >= limit) {
-            break;
-        }
     }
-    let mut entries: Vec<_> = history.into_values().collect();
-    if let Some(limit) = limit.filter(|&limit| entries.len() > limit) {
-        entries.select_nth_unstable_by_key(limit, |entry| std::cmp::Reverse(entry_key(entry)));
-        entries.truncate(limit);
+    drop(positions);
+    entries.sort_unstable_by_key(|e| entry_key(e));
+    for entry in &mut entries {
+        redact_entry(Arc::make_mut(entry));
     }
-    entries.sort_unstable_by_key(entry_key);
-    Ok(entries
-        .into_iter()
-        .map(|mut entry| {
-            redact_entry(&mut entry);
-            Arc::new(entry)
-        })
-        .collect())
+    Ok(entries)
 }
 
 const REDACTED: &str = "[REDACTED]";
@@ -1480,7 +1472,7 @@ mod tests {
         )
         .unwrap();
         prune_logs(folder.path(), cutoff).unwrap();
-        let records = load_history(folder.path(), None, &Machine::Local, None).unwrap();
+        let records = load_history(folder.path(), None, &Machine::Local).unwrap();
         assert_eq!(
             records.iter().map(|entry| entry.id).collect::<Vec<_>>(),
             [2, 3]
@@ -1501,18 +1493,20 @@ mod tests {
             .unwrap()
             .write_all(b"not JSON\n\xff\n")
             .unwrap();
-        let history = load_history(folder.path(), None, &Machine::Local, None).unwrap();
+        let history = load_history(folder.path(), None, &Machine::Local).unwrap();
         assert_eq!(
             history.iter().map(|entry| entry.id).collect::<Vec<_>>(),
             [2, 3, 4]
         );
-        let recent = load_history(folder.path(), None, &Machine::Local, Some(2)).unwrap();
+        append_batch(folder.path(), &[entry(3, "updated")], 4096, 3).unwrap();
+        let recent = load_history(folder.path(), None, &Machine::Local).unwrap();
+        assert_eq!(recent.len(), 3);
         assert_eq!(
-            recent.iter().map(|entry| entry.id).collect::<Vec<_>>(),
-            [3, 4]
+            recent.iter().find(|e| e.id == 3).unwrap().message,
+            "updated"
         );
         assert!(
-            load_history(folder.path(), Some(Utc::now()), &Machine::Local, None)
+            load_history(folder.path(), Some(Utc::now()), &Machine::Local)
                 .unwrap()
                 .is_empty()
         );
@@ -1538,14 +1532,14 @@ mod tests {
         let remote_folder = remote.folder(directory.path());
         append_batch(&local_folder, &[local_entry], 1024 * 1024, 2).unwrap();
         append_batch(&remote_folder, &[remote_entry], 1024 * 1024, 2).unwrap();
-        let local = load_history(&local_folder, None, &Machine::Local, None).unwrap();
-        let remote_records = load_history(&remote_folder, None, &remote, None).unwrap();
+        let local = load_history(&local_folder, None, &Machine::Local).unwrap();
+        let remote_records = load_history(&remote_folder, None, &remote).unwrap();
         assert_eq!(local.len(), 1);
         assert_eq!(local[0].id, 1);
         assert_eq!(remote_records.len(), 1);
         assert_eq!(remote_records[0].id, 2);
         delete_files(&local_folder).unwrap();
-        assert!(load_history(&remote_folder, None, &remote, None)
+        assert!(load_history(&remote_folder, None, &remote)
             .unwrap()
             .iter()
             .any(|entry| entry.id == 2));

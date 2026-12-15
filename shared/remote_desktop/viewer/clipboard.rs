@@ -128,12 +128,13 @@ impl Viewer {
                     if let Some(pending) = clipboard.take_pending() {
                         let event = match pending {
                             super::clipboard_sync::PendingClipboard::Text(text) => Some(Input::ClipboardText(text)),
-                            super::clipboard_sync::PendingClipboard::Image(image) if self.send_clipboard_images => {
+                            super::clipboard_sync::PendingClipboard::Image(image, Some(epoch))
+                                if self.rdp_options.image_send_gate.accepts(epoch) => {
                                 if let Some((_, remote)) = &self.vnc_clipboard {
                                     remote.send(image);
                                     None
                                 } else if self.protocol == DesktopProtocol::Rdp {
-                                    Some(Input::ClipboardImage(image))
+                                    Some(Input::ClipboardImage(image, epoch))
                                 } else {
                                     None
                                 }

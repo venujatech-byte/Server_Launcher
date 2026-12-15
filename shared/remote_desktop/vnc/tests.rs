@@ -256,12 +256,15 @@ mod tests {
             None
         );
         assert!(clipboard_unsupported_reason(&Input::ClipboardText("hello ✓".into())).is_some());
+        let gate = super::super::clipboard_image::ImageSendGate::default();
+        gate.set_enabled(true);
         assert!(clipboard_unsupported_reason(&Input::ClipboardImage(
             super::super::clipboard_image::ClipboardImage {
                 width: 1,
                 height: 1,
                 rgba: vec![0; 4],
-            }
+            },
+            gate.enabled_epoch().unwrap(),
         ))
         .is_some());
     }

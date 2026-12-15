@@ -72,26 +72,32 @@ impl CliprdrBackend for ClipboardBackend {
         }
     }
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        self.reply = Some(match (&self.local_text, &self.local_image) {
-            (_, Some(image)) if request.format == PNG_FORMAT => {
+        let image = self.local_image.as_ref().filter(|(_, epoch)| self.image_send_gate.accepts(*epoch));
+        self.reply = Some(match (&self.local_text, image) {
+            (_, Some((image, _))) if request.format == PNG_FORMAT => {
                 super::vnc_clipboard::encode_png(image, self.max_image_bytes, self.max_image_bytes)
                     .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
             }
             (Some(text), _) if request.format == ClipboardFormatId::CF_UNICODETEXT => {
                 FormatDataResponse::new_unicode_string(text)
             }
-            (_, Some(image)) if request.format == ClipboardFormatId::CF_DIBV5 => {
+            (_, Some((image, _))) if request.format == ClipboardFormatId::CF_DIBV5 => {
                 super::clipboard_image::encode_dibv5_with_limit(image, self.max_image_bytes)
                     .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
             }
-            (_, Some(image)) if request.format == ClipboardFormatId::CF_DIB => {
+            (_, Some((image, _))) if request.format == ClipboardFormatId::CF_DIB => {
                 super::clipboard_image::encode_dib_with_limit(image, self.max_image_bytes)
                     .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
             }
             _ => FormatDataResponse::new_error(),
         });
-        self.reply_is_image = matches!(request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5)
-            && self.reply.as_ref().is_some_and(|reply| !reply.is_error());
+        self.reply_image_epoch = if matches!(
+            request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5
+        ) && self.reply.as_ref().is_some_and(|reply| !reply.is_error()) {
+            image.map(|(_, epoch)| *epoch)
+        } else {
+            None
+        };
         #[cfg(debug_assertions)]
         if let Some(reply) = &self.reply {
             if matches!(request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5) {

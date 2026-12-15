@@ -1,4 +1,4 @@
-use super::clipboard_image::{decode_photo, photo_format};
+use super::clipboard_image::{decode_photo, photo_format, ClipboardImage, ImageSendEpoch, ImageSendGate};
 use ironrdp::cliprdr::{backend::CliprdrBackend, pdu::*};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -20,8 +20,13 @@ include!("rdp_clipboard/state.rs");
 
 impl ClipboardBackend {
     pub(super) fn take_reply(&mut self) -> Option<(OwnedFormatDataResponse, bool)> {
-        let image = std::mem::take(&mut self.reply_is_image);
-        self.reply.take().map(|reply| (reply, image))
+        let epoch = self.reply_image_epoch.take();
+        let reply = self.reply.take()?;
+        if epoch.is_some_and(|epoch| !self.image_send_gate.accepts(epoch)) {
+            // The offer was stopped while this reply was being prepared.
+            return Some((FormatDataResponse::new_error(), false));
+        }
+        Some((reply, epoch.is_some()))
     }
 
     pub(super) fn receiving_image(&self) -> bool {

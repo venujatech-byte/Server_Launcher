@@ -58,9 +58,10 @@ pub(super) struct ClipboardBackend {
     max_image_bytes: usize,
     image_gate: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) local_text: Option<String>,
-    pub(super) local_image: Option<super::clipboard_image::ClipboardImage>,
-    pub(super) reply: Option<OwnedFormatDataResponse>,
-    reply_is_image: bool,
+    image_send_gate: Arc<ImageSendGate>,
+    local_image: Option<(ClipboardImage, ImageSendEpoch)>,
+    reply: Option<OwnedFormatDataResponse>,
+    reply_image_epoch: Option<ImageSendEpoch>,
     pending: Option<ClipboardFormatId>,
     superseded: bool,
     pub(super) received: Option<String>,
@@ -178,8 +179,13 @@ impl ClipboardBackend {
         self.remote_download_result.take()
     }
 
-    pub(super) fn with_image_gate(mut self, gate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-        self.image_gate = Some(gate);
+    pub(super) fn with_image_gates(
+        mut self,
+        receive: Arc<std::sync::atomic::AtomicBool>,
+        send: Arc<ImageSendGate>,
+    ) -> Self {
+        self.image_gate = Some(receive);
+        self.image_send_gate = send;
         self
     }
 
@@ -189,10 +195,14 @@ impl ClipboardBackend {
         self.local_image = None;
     }
 
-    pub(super) fn set_local_image(&mut self, image: super::clipboard_image::ClipboardImage) {
+    pub(super) fn offer_local_image(&mut self, image: ClipboardImage, epoch: ImageSendEpoch) -> bool {
+        if !self.image_send_gate.accepts(epoch) {
+            return false;
+        }
         self.local_files.clear();
         self.local_text = None;
-        self.local_image = Some(image);
+        self.local_image = Some((image, epoch));
+        true
     }
 
     pub(super) fn set_local_files(&mut self, files: Vec<Arc<SharedFile>>) {

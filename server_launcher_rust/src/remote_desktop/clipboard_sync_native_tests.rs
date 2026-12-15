@@ -98,11 +98,11 @@ fn transfers_synthetic_image_between_native_worker_and_independent_x11_client() 
     owner.0.stdin.take().unwrap().write_all(&png).unwrap();
     assert_eq!(wait_for(selection_image), host_image);
 
-    let sync = ClipboardSync::start(egui::Context::default(), true, LIMIT);
+    let sync = ClipboardSync::start(egui::Context::default(), true, LIMIT, Default::default());
     sync.set_focused(true);
     sync.set_send_images(true);
     let outbound = wait_for(|| match sync.take_pending() {
-        Some(PendingClipboard::Image(image)) => Some(image),
+        Some(PendingClipboard::Image(image, Some(_))) => Some(image),
         _ => None,
     });
     assert_eq!(outbound, host_image);

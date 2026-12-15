@@ -1,3 +1,74 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ImageSendEpoch(u64);
+
+/// One writer (the viewer) advertises admission to clipboard sampling and
+/// RDP workers. Re-enabling never revives an offer from an older epoch.
+#[derive(Default)]
+pub(crate) struct ImageSendGate(AtomicU64);
+
+impl ImageSendGate {
+    pub(crate) fn set_enabled(&self, enabled: bool) -> bool {
+        self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |previous| {
+            ((previous % 2 == 1) != enabled).then(|| previous.wrapping_add(1))
+        }).is_ok()
+    }
+
+    pub(crate) fn enabled_epoch(&self) -> Option<ImageSendEpoch> {
+        let value = self.0.load(Ordering::Acquire);
+        (value % 2 == 1).then_some(ImageSendEpoch(value))
+    }
+
+    pub(crate) fn accepts(&self, epoch: ImageSendEpoch) -> bool {
+        self.enabled_epoch() == Some(epoch)
+    }
+}
+
+/// Keep the last clipboard sample's origin. A local sample can be freshly
+/// taken after a toggle; a remote write must not be echoed in any epoch.
+#[derive(Clone, Copy)]
+pub(crate) enum ImageSample {
+    Local(u64, ImageSendEpoch),
+    Remote(u64),
+}
+
+impl ImageSample {
+    pub(crate) fn fingerprint(self) -> u64 {
+        match self {
+            Self::Local(value, _) | Self::Remote(value) => value,
+        }
+    }
+
+    pub(crate) fn duplicates(self, fingerprint: u64, epoch: ImageSendEpoch) -> bool {
+        self.fingerprint() == fingerprint && match self {
+            Self::Local(_, previous) => previous == epoch,
+            Self::Remote(_) => true,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn local_samples_retire_across_toggle_but_remote_writes_stay_suppressed() {
+    let gate = ImageSendGate::default();
+    gate.set_enabled(true);
+    let before = gate.enabled_epoch().unwrap();
+    let local = ImageSample::Local(11, before);
+    let remote = ImageSample::Remote(11);
+    assert!(local.duplicates(11, before));
+    assert!(remote.duplicates(11, before));
+
+    gate.set_enabled(false);
+    gate.set_enabled(true);
+    let after = gate.enabled_epoch().unwrap();
+    assert_ne!(before, after);
+    assert!(!local.duplicates(11, after));
+    assert!(remote.duplicates(11, after));
+    assert!(!remote.duplicates(29, after));
+    assert_eq!(local.fingerprint(), remote.fingerprint());
+}
+
 const MAX_SIDE: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 64 * 1024 * 1024;
 const V5_HEADER_SIZE: usize = 124;

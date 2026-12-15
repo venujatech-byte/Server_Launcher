@@ -16,7 +16,7 @@ impl Encoder {
         match input {
             Input::VncResize { .. }
             | Input::ClipboardText(_)
-            | Input::ClipboardImage(_)
+            | Input::ClipboardImage(..)
             | Input::ClipboardFiles(_)
             | Input::DownloadClipboardFiles { .. }
             | Input::CancelClipboardDownload => {}

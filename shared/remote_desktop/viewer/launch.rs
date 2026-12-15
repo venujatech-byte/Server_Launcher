@@ -28,6 +28,7 @@ pub(crate) fn run(
     let default_scaling = settings.default_scaling;
     let rdp_options = super::rdp::RuntimeOptions {
         clipboard_image_limit_bytes,
+        image_send_gate: Default::default(),
         h264_library_path: settings.h264_library_path.clone(),
     };
     let profile = selected.as_ref();
@@ -158,6 +159,7 @@ pub(crate) fn run(
                         ctx.clone(),
                         send_clipboard,
                         clipboard_image_limit_bytes,
+                        rdp_options.image_send_gate.clone(),
                     );
                     sync.set_send_images(outbound_images_enabled(share_images, send_clipboard, view_only));
                     sync

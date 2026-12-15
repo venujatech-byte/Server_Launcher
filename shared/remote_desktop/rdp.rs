@@ -63,6 +63,7 @@ include!("rdp/audio.rs");
 #[derive(Clone)]
 pub(crate) struct RuntimeOptions {
     pub clipboard_image_limit_bytes: usize,
+    pub image_send_gate: Arc<super::clipboard_image::ImageSendGate>,
     pub h264_library_path: Option<PathBuf>,
 }
 
@@ -173,7 +174,7 @@ fn run(
                 matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal),
                 matches!(profile.clipboard, Clipboard::Both | Clipboard::LocalToRemote),
                 max_clipboard_image_bytes,
-            ).with_image_gate(image_gate),
+            ).with_image_gates(image_gate, options.image_send_gate.clone()),
         )));
     }
     // An SSH audio stream is independent of the RDP sound channels.
@@ -442,11 +443,14 @@ fn run(
             None
         };
         for event in initial_offer.into_iter().chain(input.try_iter().take(32)) {
+            if matches!(&event, Input::ClipboardImage(_, epoch) if !options.image_send_gate.accepts(*epoch)) {
+                continue;
+            }
             if clipboard_ready == Some(false)
-                && matches!(&event, Input::ClipboardText(_) | Input::ClipboardImage(_) | Input::ClipboardFiles(_))
+                && matches!(&event, Input::ClipboardText(_) | Input::ClipboardImage(..) | Input::ClipboardFiles(_))
             {
                 #[cfg(debug_assertions)]
-                if matches!(&event, Input::ClipboardImage(_)) {
+                if matches!(&event, Input::ClipboardImage(..)) {
                     trace(format_args!("image queued before ready"));
                 }
                 pending_clipboard_offer = Some(event);
@@ -529,7 +533,7 @@ fn run(
                         }
                     }
                 }
-            } else if let Input::ClipboardImage(image) = &event {
+            } else if let Input::ClipboardImage(image, epoch) = &event {
                 #[cfg(debug_assertions)]
                 trace(format_args!("local image received channel_ready={clipboard_ready:?} direction={:?}", profile.clipboard));
                 if matches!(
@@ -538,7 +542,9 @@ fn run(
                 ) {
                     if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
                         if let Some(clipboard) = channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>() {
-                            clipboard.set_local_image(image.clone());
+                            if !clipboard.offer_local_image(image.clone(), *epoch) {
+                                continue;
+                            }
                             if let Ok(offer) = channel.initiate_copy(&[
                                 super::rdp_clipboard::png_format(),
                                 ClipboardFormat::new(ClipboardFormatId::CF_DIB),

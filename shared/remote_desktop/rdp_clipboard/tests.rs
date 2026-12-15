@@ -2,6 +2,12 @@
 mod tests {
     use super::*;
 
+    fn offer_image(backend: &mut ClipboardBackend, image: ClipboardImage) {
+        backend.image_send_gate.set_enabled(true);
+        let epoch = backend.image_send_gate.enabled_epoch().unwrap();
+        assert!(backend.offer_local_image(image, epoch));
+    }
+
     #[test]
     fn mixed_file_offers_keep_images_and_a_single_photo_is_also_requested() {
         let mut backend = ClipboardBackend::new(true, true, 1024);
@@ -30,7 +36,7 @@ mod tests {
         backend.on_format_data_request(FormatDataRequest { format: png_format().id() });
         let (missing, is_image) = backend.take_reply().unwrap();
         assert!(missing.is_error() && !is_image);
-        backend.set_local_image(super::super::clipboard_image::ClipboardImage {
+        offer_image(&mut backend, super::super::clipboard_image::ClipboardImage {
             width: 1, height: 1, rgba: vec![1, 2, 3, 255],
         });
         for format in [png_format().id(), ClipboardFormatId::CF_DIB, ClipboardFormatId::CF_DIBV5] {
@@ -39,6 +45,47 @@ mod tests {
             assert!(!reply.is_error() && is_image);
             assert!(backend.take_reply().is_none());
         }
+    }
+
+    #[test]
+    fn disabling_outbound_images_retires_offers_and_prepared_replies() {
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        let gate = backend.image_send_gate.clone();
+        let image = ClipboardImage { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
+        assert!(gate.enabled_epoch().is_none());
+        offer_image(&mut backend, image.clone());
+        let previous = gate.enabled_epoch().unwrap();
+        assert!(!gate.set_enabled(true));
+        assert!(gate.accepts(previous));
+
+        let request = |backend: &mut ClipboardBackend| {
+            backend.on_format_data_request(FormatDataRequest { format: png_format().id() });
+        };
+        request(&mut backend);
+        assert!(gate.set_enabled(false));
+        assert!(!gate.accepts(previous));
+        assert!(gate.set_enabled(true));
+        assert!(!gate.accepts(previous));
+        let fresh = gate.enabled_epoch().unwrap();
+        let (reply, image_reply) = backend.take_reply().unwrap();
+        assert!(reply.is_error() && !image_reply);
+
+        request(&mut backend);
+        let (reply, image_reply) = backend.take_reply().unwrap();
+        assert!(reply.is_error() && !image_reply);
+        assert!(!backend.offer_local_image(image.clone(), previous));
+        assert!(backend.offer_local_image(image.clone(), fresh));
+        request(&mut backend);
+        let (reply, image_reply) = backend.take_reply().unwrap();
+        assert!(!reply.is_error() && image_reply);
+        assert_eq!(decode_photo(reply.data(), image::ImageFormat::Png, 1024).unwrap(), image);
+
+        gate.set_enabled(false);
+        backend.set_local_text("text remains independent".into());
+        backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_UNICODETEXT });
+        let (reply, image_reply) = backend.take_reply().unwrap();
+        assert_eq!(reply.to_unicode_string().unwrap(), "text remains independent");
+        assert!(!image_reply);
     }
 
     #[test]
@@ -171,9 +218,9 @@ mod tests {
         let image = super::super::clipboard_image::ClipboardImage {
             width: 1, height: 1, rgba: vec![255, 0, 0, 128],
         };
-        backend.set_local_image(image.clone());
+        offer_image(&mut backend, image.clone());
         backend.on_format_data_request(FormatDataRequest { format: PNG_FORMAT });
-        let png = backend.reply.take().unwrap();
+        let png = backend.take_reply().unwrap().0;
         assert!(!png.is_error());
 
         let mut remote = png_format();
@@ -193,7 +240,7 @@ mod tests {
         };
         let mut client = ClipboardBackend::new(false, true, 4096);
         client.on_ready();
-        client.set_local_image(source.clone());
+        offer_image(&mut client, source.clone());
         for offer in [png_format(), ClipboardFormat::new(ClipboardFormatId::CF_DIB),
                       ClipboardFormat::new(ClipboardFormatId::CF_DIBV5)] {
             let mut peer = ClipboardBackend::new(true, false, 4096);
@@ -202,7 +249,7 @@ mod tests {
             peer.on_remote_copy(&[offer]);
             assert_eq!(peer.request_format(), Some(format));
             client.on_format_data_request(FormatDataRequest { format });
-            let reply = client.reply.take().unwrap();
+            let reply = client.take_reply().unwrap().0;
             assert!(!reply.is_error());
             peer.on_format_data_response(reply);
             assert_eq!(peer.received_image.as_ref(), Some(&source));
@@ -221,10 +268,10 @@ mod tests {
             ],
         };
         let mut backend = ClipboardBackend::new(false, true, 4096);
-        backend.set_local_image(image);
+        offer_image(&mut backend, image);
 
         backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_DIB });
-        let reply = backend.reply.take().unwrap();
+        let reply = backend.take_reply().unwrap().0;
         assert!(!reply.is_error());
         let dib = reply.data();
         // BITMAPINFOHEADER: 3 × 2, positive height, 24 bits, BI_RGB, 2 × 12-byte rows.
@@ -239,7 +286,7 @@ mod tests {
         ]);
 
         backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_DIBV5 });
-        let reply = backend.reply.take().unwrap();
+        let reply = backend.take_reply().unwrap().0;
         assert!(!reply.is_error());
         let dib = reply.data();
         // BITMAPV5HEADER: 3 × 2, negative height, 32 bits, BI_BITFIELDS, no row padding.
@@ -274,10 +321,10 @@ mod tests {
         fs::write(&next, b"next").unwrap();
         backend.set_local_files(shared_file_descriptors(&[next]).0);
         let image = super::super::clipboard_image::ClipboardImage { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
-        backend.set_local_image(image.clone());
+        offer_image(&mut backend, image.clone());
         assert!(backend.local_files.is_empty());
         assert!(backend.local_text.is_none());
-        assert_eq!(backend.local_image, Some(image));
+        assert_eq!(backend.local_image.as_ref().map(|(image, _)| image), Some(&image));
     }
 
     #[test]

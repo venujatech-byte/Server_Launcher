@@ -106,7 +106,7 @@ impl Viewer {
                         || !matches!(
                             event,
                             Input::ClipboardText(_)
-                                | Input::ClipboardImage(_)
+                                | Input::ClipboardImage(..)
                                 | Input::ClipboardFiles(_)
                         )
                     {
@@ -238,7 +238,7 @@ impl Viewer {
                         || !matches!(
                             event,
                             Input::ClipboardText(_)
-                                | Input::ClipboardImage(_)
+                                | Input::ClipboardImage(..)
                                 | Input::ClipboardFiles(_)
                         )
                     {

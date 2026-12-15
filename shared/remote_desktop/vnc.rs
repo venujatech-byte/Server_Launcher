@@ -80,7 +80,7 @@ pub(crate) enum Input {
     },
     UnicodeText(char),
     ClipboardText(String),
-    ClipboardImage(super::clipboard_image::ClipboardImage),
+    ClipboardImage(super::clipboard_image::ClipboardImage, super::clipboard_image::ImageSendEpoch),
     ClipboardFiles(Vec<PathBuf>),
     DownloadClipboardFiles { directory: PathBuf, revision: u64 },
     CancelClipboardDownload,
@@ -105,7 +105,7 @@ impl Input {
                 stream.write_all(&[6, 0, 0, 0, a, b, c, d])?;
                 stream.write_all(&text).map(|()| true)
             }
-            Self::ClipboardImage(_) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles { .. } | Self::CancelClipboardDownload => {
+            Self::ClipboardImage(..) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles { .. } | Self::CancelClipboardDownload => {
                 Ok(false)
             }
             #[cfg(target_os = "windows")]
@@ -158,7 +158,7 @@ fn clipboard_unsupported_reason(event: &Input) -> Option<&'static str> {
         Input::ClipboardText(text) if text.chars().any(|ch| u32::from(ch) > 0xff) => {
             Some("Classic VNC can send Latin-1 text only")
         }
-        Input::ClipboardImage(_) => Some("Classic VNC does not support clipboard images"),
+        Input::ClipboardImage(..) => Some("Classic VNC does not support clipboard images"),
         Input::ClipboardFiles(_) => Some("Classic VNC does not support clipboard files"),
         Input::DownloadClipboardFiles { .. } => {
             Some("Classic VNC does not support clipboard file downloads")

@@ -32,42 +32,27 @@ fn draw_ram_waveform(
     let graph_w = (rect.width() - 16.0).max(20.0);
     let step_x = graph_w / (n - 1) as f32;
 
-    // Swap is an independent metric and may be unavailable when no swap is configured.
-    let swap_pts: Vec<Option<egui::Pos2>> = history
-        .iter()
-        .enumerate()
-        .map(|(i, &(_, swap_pct))| {
-            if !swap_pct.is_finite() { return None; }
-            let x = rect.left() + 8.0 + i as f32 * step_x;
-            let norm = (swap_pct / 100.0).clamp(0.04, 0.96);
-            let y = rect.bottom() - 18.0 - norm * (rect.height() - 36.0);
-            Some(egui::pos2(x, y))
-        })
-        .collect();
+    let point = |i: usize, pct: f32| {
+        let x = rect.left() + 8.0 + i as f32 * step_x;
+        let norm = (pct / 100.0).clamp(0.04, 0.96);
+        egui::pos2(x, rect.bottom() - 18.0 - norm * (rect.height() - 36.0))
+    };
 
-    for (i, pair) in swap_pts.windows(2).enumerate() {
-        if i % 2 == 0 {
-            if let [Some(first), Some(second)] = pair {
-                painter.line_segment([*first, *second], Stroke::new(1.4_f32, Color32::from_rgb(96, 165, 250)));
-            }
+    // Missing swap samples are NaN. Leave a gap without changing the dash phase.
+    let swap_stroke = Stroke::new(1.4, Color32::from_rgb(96, 165, 250));
+    for i in (0..n - 1).step_by(2) {
+        let (start, end) = (history[i].1, history[i + 1].1);
+        if start.is_finite() && end.is_finite() {
+            painter.line_segment([point(i, start), point(i + 1, end)], swap_stroke);
         }
     }
 
-    // 2. Committed Active wave (cyan) with gradient fill
-    let ram_pts: Vec<egui::Pos2> = history
-        .iter()
-        .enumerate()
-        .map(|(i, &(ram_pct, _))| {
-            let x = rect.left() + 8.0 + i as f32 * step_x;
-            let norm = (ram_pct / 100.0).clamp(0.04, 0.96);
-            let y = rect.bottom() - 18.0 - norm * (rect.height() - 36.0);
-            egui::pos2(x, y)
-        })
-        .collect();
-
+    let ram_pts: Vec<_> = history.iter().enumerate().map(|(i, &(ram, _))| point(i, ram)).collect();
     let top_fill = accent_with_alpha(accent, 55);
     let bot_fill = accent_with_alpha(accent, 3);
     let mut mesh = egui::Mesh::default();
+    mesh.vertices.reserve(4 * (n - 1));
+    mesh.indices.reserve(6 * (n - 1));
     for i in 0..(ram_pts.len() - 1) {
         let p1 = ram_pts[i];
         let p2 = ram_pts[i + 1];
@@ -92,4 +77,24 @@ fn draw_ram_waveform(
         painter.circle_filled(last_pt, 5.0, accent_with_alpha(accent, 90));
         painter.circle_filled(last_pt, 2.8, accent);
     }
+}
+
+#[test]
+fn ram_chart_leaves_gaps_for_missing_swap_without_breaking_memory_trace() {
+    let history = [f32::NAN, 8.0, 15.0, 25.0, 20.0, f32::NAN]
+        .into_iter().map(|swap| (50.0, swap)).collect();
+    let output = egui::Context::default().run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            draw_ram_waveform(ui, 120.0, &history, "8 GB", Color32::GREEN);
+        });
+    });
+    let (mut dashes, mut memory) = (0, 0);
+    for item in output.shapes {
+        if let egui::Shape::LineSegment { points, stroke } = item.shape {
+            assert!(points.iter().all(|p| p.is_finite()));
+            if stroke.width == 1.4 { dashes += 1; }
+            if stroke == Stroke::new(2.0, Color32::GREEN).into() { memory += 1; }
+        }
+    }
+    assert_eq!((dashes, memory), (1, 5));
 }

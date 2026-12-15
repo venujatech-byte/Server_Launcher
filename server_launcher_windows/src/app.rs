@@ -913,7 +913,7 @@ include!("../../shared/app/popups/process_context_menu.rs");
 include!("../../shared/app/sensors/display_formats.rs");
 
 include!("../../shared/app/sensors/charts/line.rs");
-include!("app/sensors/charts/memory.rs");
+include!("../../shared/app/sensors/charts/memory.rs");
 include!("../../shared/app/sensors/charts/storage.rs");
 include!("../../shared/app/sensors/charts/axes.rs");
 include!("../../shared/app/sensors/charts/power.rs");

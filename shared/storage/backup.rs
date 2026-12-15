@@ -113,9 +113,17 @@ impl PortableBackup {
     }
 }
 
+fn write_verified_backup(path: &Path, password: &str, data: &[u8]) -> Result<(), String> {
+    use launcher_core::vault::Vault;
+    Vault::create(path, password, data)?;
+    if Vault::open(path)?.unlock(password)?.read()?.as_slice() != data {
+        return Err("Written backup did not match the requested data.".into());
+    }
+    Ok(())
+}
+
 impl LauncherApp {
     pub fn export_encrypted_backup(&self, path: &Path, password: &str) -> Result<(), String> {
-        self.require_legacy_settings_access()?;
         if self.config_load_error.is_some() {
             return Err("Resolve settings errors before exporting a full backup.".into());
         }
@@ -123,13 +131,14 @@ impl LauncherApp {
             return Err("Use a new .slbackup file.".into());
         }
         if password.trim().is_empty() { return Err("Enter a backup passphrase.".into()); }
+        #[cfg(target_os = "linux")]
+        if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
+            return protected.export_saved_backup(path, password);
+        }
+        self.require_legacy_settings_access()?;
         let backup = PortableBackup::capture(self.build_config_snapshot(self.ssh_hosts.clone()))?;
         let data = zeroize::Zeroizing::new(serde_json::to_vec(&backup).map_err(|_| "Cannot serialize backup.")?);
-        launcher_core::vault::Vault::create(path, password, &data)?;
-        if launcher_core::vault::Vault::open(path)?.unlock(password)?.read()? != data {
-            return Err("Written backup did not match the requested data.".into());
-        }
-        Ok(())
+        write_verified_backup(path, password, &data)
     }
 
     pub fn preview_backup(&self, path: &Path, password: &str) -> Result<BackupPreview, String> {

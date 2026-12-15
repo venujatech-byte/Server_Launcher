@@ -106,3 +106,31 @@ fn unsafe_history_never_follows_link_and_pending_primary_never_creates_history()
         Some("dark")
     );
 }
+
+#[test]
+fn protected_export_uses_last_acknowledged_generation_without_legacy_fallback() {
+    const EXPORT: &str = "independent portable backup fixture";
+    let f = Fixture::new(VALID);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&f, PHRASE);
+    let mut candidate = active.config().unwrap().clone();
+    candidate.theme = Some("light".into());
+    active.save(&candidate).unwrap();
+    let manual = f.profile().join("saved.slbackup");
+    active.export_saved_backup(&manual, EXPORT).unwrap();
+    let input = Vault::open(&manual).unwrap().unlock(EXPORT).unwrap().read().unwrap();
+    let saved = super::super::cold_startup::admitted_config(&input).unwrap();
+    assert_eq!(saved.theme.as_deref(), Some("light"));
+    assert!(Vault::open(&manual).unwrap().unlock(PHRASE).is_err());
+    let original = fs::read(&manual).unwrap();
+    assert!(active.export_saved_backup(&manual, EXPORT).is_err());
+    assert_eq!(fs::read(&manual).unwrap(), original);
+
+    let stale = f.profile().join("stale.slbackup");
+    let previous = f.stage().join("moved.slvault");
+    fs::rename(f.active(), &previous).unwrap();
+    fs::copy(&previous, f.active()).unwrap();
+    assert!(active.export_saved_backup(&stale, EXPORT).is_err());
+    assert!(!stale.exists());
+    assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
+}

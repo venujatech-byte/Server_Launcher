@@ -185,6 +185,13 @@ impl ProtectedProfileSession {
         self.publish(staged, |_| Ok(()))
     }
 
+    /// Return only the acknowledged generation for a user-requested encrypted
+    /// export. The caller never receives a data key, path or unlock factor.
+    pub fn backup_payload(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let current = self.current_envelope()?;
+        authenticate_payload(&current.header, &current.tag, &current.body, &self.key)
+    }
+
     /// Preserve the current generation by descriptor after authenticated
     /// confirmation. Existing names are never opened for writing. Failure
     /// never changes settings, and uncertain copies are never erased here.

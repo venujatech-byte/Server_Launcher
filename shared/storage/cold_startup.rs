@@ -82,7 +82,7 @@ impl ProtectedStartup {
     }
 
     pub(crate) fn save(&mut self, candidate: &ConfigFile) -> Result<(), ProtectedSaveFailure> {
-        use ProtectedSaveFailure::{InvalidSettings, ReopenRequired};
+        use ProtectedSaveFailure::ReopenRequired;
         if self.storage.is_none() {
             return Err(ReopenRequired);
         }
@@ -90,9 +90,23 @@ impl ProtectedStartup {
         let storage = self.storage.take().ok_or(ReopenRequired)?;
         let (storage, outcome) = storage.save_with_snapshot(&payload).map_err(|_| ReopenRequired)?;
         self.storage = Some(storage);
-        self.snapshot = outcome;
+        // A throttled save did not retry a failed cleanup. Keep its warning
+        // until a subsequent snapshot actually verifies retention.
+        use ProtectedSnapshotOutcome::{NotDue, WrittenRotationIncomplete};
+        if (self.snapshot, outcome) != (WrittenRotationIncomplete, NotDue) {
+            self.snapshot = outcome;
+        }
         self.config = admitted;
         Ok(())
+    }
+
+    pub(super) fn export_saved_backup(
+        &self,
+        path: &std::path::Path,
+        password: &str,
+    ) -> Result<(), String> {
+        let storage = self.storage.as_ref().ok_or("Reopen the protected vault before exporting.")?;
+        super::write_verified_backup(path, password, &storage.backup_payload()?)
     }
 
     pub(crate) fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>, String> {

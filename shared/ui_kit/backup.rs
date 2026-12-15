@@ -34,13 +34,17 @@ impl LauncherApp {
         true
     }
 
-    fn render_encrypted_backup(&mut self, ui: &mut Ui, palette: &crate::theme::ThemePalette) {
+    fn render_encrypted_backup(&mut self, ui: &mut Ui, palette: &crate::theme::ThemePalette, protected: bool) {
         settings_card(ui, palette, |ui| {
             ui.label(RichText::new("Encrypted backup").size(13.0).strong().color(palette.text_primary));
-            ui.label(RichText::new("Protect a copy with a separate passphrase. This does not encrypt your active configuration.")
-                .size(11.0).color(palette.text_muted));
+            let help = if protected {
+                "Export the last saved vault settings with a separate backup passphrase. Unsaved edits are not included."
+            } else {
+                "Protect a copy with a separate passphrase. This does not encrypt your active configuration."
+            };
+            ui.label(RichText::new(help).size(11.0).color(palette.text_muted));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Export encrypted backup").clicked() && self.legacy_backup_picker_allowed() {
+                if ui.button("Export encrypted backup").clicked() && (protected || self.legacy_backup_picker_allowed()) {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup"])
                         .set_file_name("server-launcher.slbackup").save_file()
@@ -49,7 +53,7 @@ impl LauncherApp {
                         self.backup_ui = BackupUiState { prompt: Some(BackupPrompt::new(path, true)), notice: None };
                     }
                 }
-                if ui.button("Preview a backup").clicked() && self.legacy_backup_picker_allowed() {
+                if !protected && ui.button("Preview a backup").clicked() && self.legacy_backup_picker_allowed() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup", "json"]).pick_file()
                     {
@@ -59,6 +63,10 @@ impl LauncherApp {
             });
 
             if let Some(mut prompt) = self.backup_ui.prompt.take() {
+                if !ui.input(|i| i.focused) {
+                    prompt.password.clear();
+                    prompt.confirmation.clear();
+                }
                 let passphrase = prompt.password.show(ui, "backup_passphrase", "Backup passphrase");
                 let mut entered = passphrase.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if prompt.export {

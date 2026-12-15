@@ -5,7 +5,33 @@ impl LauncherApp {
         palette: &crate::theme::ThemePalette,
         actions: &mut SettingsActions,
     ) {
-        self.render_encrypted_backup(ui, palette);
+        #[cfg(target_os = "linux")]
+        if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
+            use launcher_core::vault::profile::ProtectedSnapshotOutcome::*;
+            let available = protected.config().is_some();
+            settings_card(ui, palette, |ui| {
+                panel_title(ui, palette, "Automatic encrypted backups");
+                if !available {
+                    ui.colored_label(palette.warning, "Reopen and unlock the vault before continuing.");
+                    return;
+                }
+                panel_help(ui, palette, "Saving keeps the previous settings, at most once every five minutes per unlock. Rotation keeps ten automatic copies and never removes manual or rollback files.");
+                match protected.last_snapshot_outcome() {
+                    Written => { ui.label("Previous settings backed up."); }
+                    WrittenRotationIncomplete => { ui.colored_label(palette.warning, "Backup saved. Cleanup could not be verified."); }
+                    Unconfirmed => { ui.colored_label(palette.warning, "Settings saved, but the automatic backup could not be verified."); }
+                    NotDue => {}
+                }
+                panel_help(ui, palette, "To restore, exit Server Launcher. Choose Restore backup when you reopen it, then enter your vault password.");
+            });
+            if available {
+                self.render_encrypted_backup(ui, palette, true);
+            } else {
+                self.backup_ui = BackupUiState::default();
+            }
+            return;
+        }
+        self.render_encrypted_backup(ui, palette, false);
         // SERVERS IMPORT / EXPORT CARD
         settings_card(ui, palette,
             |ui| {

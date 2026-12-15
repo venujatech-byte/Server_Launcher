@@ -409,6 +409,8 @@ fn read_photo_file(path: &std::path::Path, limit: usize) -> Option<ClipboardImag
     super::clipboard_image::decode_photo(&bytes, format, limit).ok()
 }
 
+include!("clipboard_sync/windows.rs");
+
 fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option<ClipboardImage>, String> {
     let image = match clipboard.get_image() {
         Ok(image) => image,

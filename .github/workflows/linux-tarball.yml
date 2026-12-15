@@ -5,6 +5,7 @@ on:
     branches:
       - feat/docker-management
       - chore/docker-audit
+      - materaudit
 
 permissions:
   contents: read

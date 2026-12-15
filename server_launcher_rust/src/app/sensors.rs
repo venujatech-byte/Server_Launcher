@@ -16,6 +16,8 @@ const WINDOWS_EDITION: bool = false;
 include!("../../../shared/app/sensors/navigation.rs");
 include!("../../../shared/app/sensors/dashboard.rs");
 
+fn platform_hardware_access(_app: &mut LauncherApp, _ui: &mut Ui, _host_id: Option<&str>) {}
+
 impl LauncherApp {
     fn refresh_local_sensors_if_due(&mut self, ui: &Ui) {
         if self.sensors_refresh_interval > 0 && self.last_sensors_refresh.elapsed() >= Duration::from_secs(self.sensors_refresh_interval as u64) {

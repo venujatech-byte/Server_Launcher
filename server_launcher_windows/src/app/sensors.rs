@@ -16,6 +16,10 @@ const WINDOWS_EDITION: bool = true;
 include!("../../../shared/app/sensors/navigation.rs");
 include!("../../../shared/app/sensors/dashboard.rs");
 
+fn platform_hardware_access(app: &mut LauncherApp, ui: &mut Ui, host_id: Option<&str>) {
+    app.render_sensor_hardware_access(ui, host_id);
+}
+
 impl LauncherApp {
     fn refresh_local_sensors_if_due(&mut self, ui: &Ui) {
         let native_pending = self.sensors_snapshot.windows_native_sample_pending;

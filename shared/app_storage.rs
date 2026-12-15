@@ -124,7 +124,9 @@ impl LauncherApp {
     fn export_json(path: &Path, data: &impl serde::Serialize, fallback: &str) -> Result<String, String> {
         const EXISTS: &str = "That file already exists. Choose a new name for the JSON export.";
         if std::fs::symlink_metadata(path).is_ok() { return Err(EXISTS.into()); }
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("slbackup") || ext.eq_ignore_ascii_case("slvault")) {
+        if path.extension().is_some_and(|ext| {
+            ["slbackup", "slvault", "slarchive"].into_iter().any(|name| ext.eq_ignore_ascii_case(name))
+        }) {
             return Err("This export is readable JSON. Choose a new .json file.".into());
         }
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));

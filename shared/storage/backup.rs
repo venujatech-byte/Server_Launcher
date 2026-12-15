@@ -185,8 +185,10 @@ mod backup_tests {
         assert!(export(&path, 2).unwrap_err().contains("Choose a new name"));
         let actual = std::fs::read(&path).unwrap();
         assert_eq!(actual, serde_json::to_vec_pretty(&[1]).unwrap());
-        for ext in ["slbackup", "SLVAULT"] {
-            assert!(export(&path.with_extension(ext), 3).is_err());
+        for ext in ["slbackup", "SLVAULT", "slarchive", "SlArChIvE"] {
+            let reserved = path.with_extension(ext);
+            assert!(export(&reserved, 3).unwrap_err().contains("readable JSON"));
+            assert!(!reserved.exists());
         }
         #[cfg(unix)]
         {

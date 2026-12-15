@@ -6,7 +6,8 @@ use crate::app::storage_backup::{
     protected_restore::{ProtectedRestoreReview, RestoreFormat, RestoreOperation},
 };
 use launcher_core::vault::profile::{AutomaticSnapshot, ProtectedRestoreSource};
-use std::fs::File;
+use crate::app::settings::BackupRetry;
+use std::{fs::File, time::Instant};
 
 #[path = "../secret_field.rs"]
 mod secret_field;
@@ -39,6 +40,7 @@ pub(crate) struct ColdRestorePanel {
     selected: SelectedBackup,
     step: Step,
     factor: SecretField,
+    retry: BackupRetry,
     operation: Option<RestoreOperation>,
     notice: Option<String>,
     can_reselect: bool,
@@ -76,6 +78,7 @@ impl ColdRestorePanel {
             selected,
             step: Step::Choose(destination),
             factor: SecretField::default(),
+            retry: BackupRetry::default(),
             operation: None,
             notice: None,
         }
@@ -89,6 +92,10 @@ impl ColdRestorePanel {
     }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+        self.show_with_clock(ui, Instant::now);
+    }
+
+    pub(super) fn show_with_clock(&mut self, ui: &mut egui::Ui, now: impl Fn() -> Instant) {
         if !ui.input(|input| input.focused) {
             self.factor.clear();
         }
@@ -124,7 +131,7 @@ impl ColdRestorePanel {
                         }
                         self.factor
                             .show(ui, "cold_restore_factor", "Backup passphrase");
-                        !self.factor.secret().is_empty()
+                        !self.retry.waiting(ui, now()) && !self.factor.secret().is_empty()
                     }
                     SelectedBackup::Automatic(_) => {
                         ui.label("Selected automatic backup from this protected profile.");
@@ -147,7 +154,7 @@ impl ColdRestorePanel {
                 if cancel {
                     self.finish(RestoreOutcome::Cancelled);
                 } else if review {
-                    self.stage();
+                    self.stage(now);
                 } else if self.can_reselect && ui.button("Choose another backup").clicked() {
                     self.selected = SelectedBackup::Picker(None);
                     self.factor.clear();
@@ -325,7 +332,7 @@ impl ColdRestorePanel {
         }
     }
 
-    fn stage(&mut self) {
+    fn stage(&mut self, now: impl FnOnce() -> Instant) {
         self.trust_startup = false;
         let Some(operation) = self.operation else {
             return;
@@ -340,13 +347,21 @@ impl ColdRestorePanel {
                         ));
                         return;
                     };
-                    ProtectedRestoreReview::stage_recoverable(
+                    let result = ProtectedRestoreReview::stage_recoverable(
                         destination,
                         selected,
                         self.factor.secret(),
                         operation,
                         *format,
-                    )
+                    );
+                    // Keep the delay across re-selection, including a change
+                    // from portable to migration archive, until file review succeeds.
+                    if result.is_err() {
+                        self.retry.rejected(now());
+                    } else {
+                        self.retry = BackupRetry::default();
+                    }
+                    result
                 }
                 SelectedBackup::Automatic(selected) => {
                     ProtectedRestoreReview::stage_automatic_recoverable(

@@ -6,7 +6,11 @@ use super::{
     NEW_FACTOR, SOURCE_PHRASE, VALID, WRONG,
 };
 use egui::{Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, Shape};
-use std::fs::{self, File};
+use std::{fs::{self, File}, time::{Duration, Instant}};
+
+fn clock_id() -> egui::Id {
+    egui::Id::new("synthetic-restore-clock")
+}
 
 fn draw(
     ctx: &egui::Context,
@@ -22,7 +26,13 @@ fn draw(
             ..Default::default()
         },
         |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| panel.show(ui));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if let Some(now) = ctx.data(|d| d.get_temp::<Instant>(clock_id())) {
+                    panel.show_with_clock(ui, || now);
+                } else {
+                    panel.show(ui);
+                }
+            });
         },
     )
 }
@@ -177,6 +187,8 @@ fn wrong_factor_focus_loss_back_and_escape_never_publish() {
     let ctx = egui::Context::default();
     let mut panel = ColdRestorePanel::new(active_for_save(&f, PHRASE), File::open(&input).unwrap());
     click(&ctx, &mut panel, "Replace all settings");
+    let now = Instant::now();
+    ctx.data_mut(|d| d.insert_temp(clock_id(), now));
     masked(&type_factor(&ctx, &mut panel, WRONG), WRONG);
     click(&ctx, &mut panel, "Review backup");
     let prompt = draw(&ctx, &mut panel, true, vec![]);
@@ -185,7 +197,17 @@ fn wrong_factor_focus_loss_back_and_escape_never_publish() {
     assert!(text_rect(&prompt, "Confirm replacement").is_none());
     pristine(&f, &before);
 
+    let wait = "Wait briefly before trying again.";
+    assert!(text_rect(&prompt, wait).is_some());
+    ctx.data_mut(|d| d.insert_temp(clock_id(), now + Duration::from_millis(1999)));
     type_factor(&ctx, &mut panel, SOURCE_PHRASE);
+    click(&ctx, &mut panel, "Review backup");
+    let blocked = draw(&ctx, &mut panel, true, vec![]);
+    assert!(text_rect(&blocked, wait).is_some());
+    assert!(text_rect(&blocked, "Confirm replacement").is_none());
+    assert_eq!(rollback_count(&f), 0);
+    pristine(&f, &before);
+    ctx.data_mut(|d| d.insert_temp(clock_id(), now + Duration::from_secs(2)));
     draw(&ctx, &mut panel, false, vec![]);
     click(&ctx, &mut panel, "Review backup");
     let prompt = draw(&ctx, &mut panel, true, vec![]);

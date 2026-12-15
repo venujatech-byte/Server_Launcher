@@ -14,13 +14,55 @@ struct BackupPrompt {
     export: bool,
     password: SecretField,
     confirmation: SecretField,
+    retry: BackupRetry,
+}
+
+/// A failed file unlock never sleeps the UI. Measure from the end of the
+/// attempt, not from the frame before password derivation started.
+#[derive(Default)]
+pub(super) struct BackupRetry {
     failures: u32,
     retry_at: Option<Instant>,
 }
 
+impl BackupRetry {
+    pub(super) fn rejected(&mut self, now: Instant) {
+        self.failures = (self.failures + 1).min(5);
+        self.retry_at = Some(now + Duration::from_secs(1 << self.failures));
+    }
+
+    fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.retry_at?.checked_duration_since(now).filter(|left| !left.is_zero())
+    }
+
+    pub(super) fn waiting(&self, ui: &mut Ui, now: Instant) -> bool {
+        let Some(delay) = self.remaining(now) else { return false };
+        ui.ctx().request_repaint_after(delay);
+        ui.label("Wait briefly before trying again.");
+        true
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn backup_retry_doubles_and_caps_at_the_exact_boundary() {
+    let mut retry = BackupRetry::default();
+    let mut now = Instant::now();
+    assert_eq!(retry.remaining(now), None);
+    for seconds in [2, 4, 8, 16, 32, 32] {
+        retry.rejected(now);
+        let delay = Duration::from_secs(seconds);
+        assert_eq!(retry.remaining(now), Some(delay));
+        now += delay;
+        let tick = Duration::from_nanos(1);
+        assert_eq!(retry.remaining(now - tick), Some(tick));
+        assert_eq!(retry.remaining(now), None);
+    }
+}
+
 impl BackupPrompt {
     fn new(path: PathBuf, export: bool) -> Self {
-        Self { path, export, password: SecretField::default(), confirmation: SecretField::default(), failures: 0, retry_at: None }
+        Self { path, export, password: SecretField::default(), confirmation: SecretField::default(), retry: BackupRetry::default() }
     }
 }
 
@@ -76,12 +118,7 @@ impl LauncherApp {
                 } else {
                     ui.label("Leave the passphrase blank for a legacy JSON file.");
                 }
-                let delay = prompt.retry_at.and_then(|t| t.checked_duration_since(Instant::now()));
-                if let Some(delay) = delay {
-                    ui.ctx().request_repaint_after(delay);
-                    ui.label("Wait briefly before trying again.");
-                }
-                let ready = delay.is_none() && (!prompt.export ||
+                let ready = !prompt.retry.waiting(ui, Instant::now()) && (!prompt.export ||
                     (prompt.password.secret().chars().count() >= 12 &&
                     prompt.password.secret() == prompt.confirmation.secret()));
                 let mut submit = false;
@@ -108,8 +145,9 @@ impl LauncherApp {
                     self.backup_ui.notice = Some(match result {
                         Ok(message) => (message, false),
                         Err(error) => {
-                            prompt.failures = prompt.failures.saturating_add(1);
-                            prompt.retry_at = (!prompt.export).then(|| Instant::now() + Duration::from_secs(1 << prompt.failures.min(5)));
+                            if !prompt.export {
+                                prompt.retry.rejected(Instant::now());
+                            }
                             self.backup_ui.prompt = Some(prompt);
                             (error, true)
                         }

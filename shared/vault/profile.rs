@@ -9,7 +9,7 @@ pub use lease::LegacyAccess;
 #[cfg(target_os = "linux")]
 pub use lease::{
     linux_config_home, AutomaticSnapshot, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
-    PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
+    PinnedLegacySource, ProfileLease, ProfileTransitionIntent, ReviewedMigration,
     ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, ProtectedRestoreSource,
     ProtectedRollback, ProtectedSnapshotOutcome, StagedActivation,
 };

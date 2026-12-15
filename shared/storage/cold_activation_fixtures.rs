@@ -164,6 +164,51 @@ impl Fixture {
 }
 
 #[test]
+fn review_protection_refuses_unknown_and_saved_auth_without_changing_legacy() {
+    let unknown: &[u8] = br#"{"servers":[],"ssh_hosts":[],"format_version":99}"#;
+    let duplicate: &[u8] = br#"{"servers":[],"servers":[],"ssh_hosts":[]}"#;
+    let reference: &[u8] = br#"{"servers":[],"ssh_hosts":[{"credential_ref":"synthetic-only"}]}"#;
+    let password: &[u8] = br#"{"servers":[],"ssh_hosts":[{"rdp":{"password":"synthetic-only"}}]}"#;
+    for source in [INVALID, unknown, duplicate, reference, password] {
+        let fixture = Fixture::new(source);
+        let Err(reason) = super::review_protection(resolve_fixture_root(fixture.root.path())) else {
+            panic!("unsupported profile received an activation capability")
+        };
+        assert!(!reason.contains("synthetic-only"));
+        if source == password || source == reference {
+            assert_eq!(reason, super::admission::SECRETS);
+        }
+        assert_eq!(fs::read(fixture.legacy()).unwrap(), source);
+        assert_eq!(fs::read_dir(fixture.profile()).unwrap().count(), 1);
+        assert!(matches!(fixture.fixture_start(None), ColdStartup::Inactive(_)));
+    }
+}
+
+#[test]
+fn review_protection_cancel_and_confirm_keep_legacy_and_reopen_only_after_authentication() {
+    let fixture = Fixture::new(VALID);
+    let review = || super::review_protection(resolve_fixture_root(fixture.root.path())).unwrap();
+    let (cancel, preview) = review();
+    assert_eq!(preview.ssh_hosts, 1);
+    assert!(!preview.encrypted);
+    assert!(fixture.ordinary_legacy_settings().is_err());
+    drop(cancel);
+    assert!(fixture.ordinary_legacy_settings().is_ok());
+    let (pending, fresh) = review();
+    assert_eq!(fresh, preview);
+    pending.confirm(PHRASE).unwrap();
+    assert!(fixture.ordinary_legacy_settings().is_err());
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    let archive = fixture.stage().join("before-protection.slarchive");
+    assert_eq!(Vault::open(&archive).unwrap().unlock(PHRASE).unwrap().read().unwrap().as_slice(), VALID);
+    assert!(matches!(fixture.fixture_start(Some(WRONG)), ColdStartup::Blocked(ColdStartupBlock::Authentication)));
+    let opened = active_for_save(&fixture, PHRASE);
+    let typed = serde_json::to_value(opened.config().unwrap()).unwrap();
+    assert_eq!(typed["future"]["keep"], serde_json::json!([1, null]));
+    assert_eq!(typed["ssh_hosts"][0]["id"], "synthetic-endpoint");
+}
+
+#[test]
 fn contention_retries_cleanly_then_authenticates_across_fresh_restart() {
     let fixture = Fixture::new(VALID);
     let competitor = fixture.open_root().unwrap();

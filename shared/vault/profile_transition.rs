@@ -12,7 +12,7 @@ use std::{
 
 #[path = "profile_transition_source.rs"]
 mod source;
-pub use source::{PinnedLegacySource, StagedActivation};
+pub use source::{PinnedLegacySource, ReviewedMigration, StagedActivation};
 
 const UNSTARTED: u8 = 0;
 const PENDING: u8 = 1;

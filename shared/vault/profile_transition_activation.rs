@@ -15,6 +15,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "profile_migration.rs"]
+mod migration;
+pub use migration::ReviewedMigration;
+
 const DIRECTORY: &CStr = c".launcher-vault";
 const PRIMARY: &CStr = c"settings.slvault";
 const MARKER: &CStr = c"active.v1";
@@ -25,10 +29,12 @@ fn storage_error(error: io::Error) -> String {
 
 /// An unpublished encrypted generation under the source's exclusive lease.
 /// Dropping this handle, including after an error, leaves any staged data
-/// alone. An interrupted layout is not eligible for legacy fallback.
+/// alone. An interrupted active layout is never a legacy fallback. A
+/// reviewed migration stages outside the active name until fully verified.
 pub struct StagedActivation<'source, 'lease> {
     source: &'source PinnedLegacySource<'lease>,
     candidate: Zeroizing<Vec<u8>>,
+    name: &'static CStr,
     directory: File,
     file: File,
     generation: Metadata,
@@ -41,6 +47,16 @@ impl<'lease> PinnedLegacySource<'lease> {
     pub fn stage_activation<'source>(
         &'source self,
         config_home: &File,
+        password: &str,
+        admit: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>>,
+    ) -> Result<StagedActivation<'source, 'lease>> {
+        self.stage_at(config_home, DIRECTORY, password, admit)
+    }
+
+    fn stage_at<'source>(
+        &'source self,
+        config_home: &File,
+        name: &'static CStr,
         password: &str,
         admit: impl FnOnce(&[u8]) -> Result<Zeroizing<Vec<u8>>>,
     ) -> Result<StagedActivation<'source, 'lease>> {
@@ -59,14 +75,14 @@ impl<'lease> PinnedLegacySource<'lease> {
         let profile = &self.lease.profile;
         // SAFETY: the owned parent descriptor is live and the name is a
         // fixed NUL-terminated single component. mkdirat never replaces it.
-        if unsafe { libc::mkdirat(profile.as_raw_fd(), DIRECTORY.as_ptr(), 0o700) } != 0 {
+        if unsafe { libc::mkdirat(profile.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
             return Err("Could not reserve a new vault directory.".into());
         }
-        let directory = open_at(profile, DIRECTORY, libc::O_RDONLY | libc::O_DIRECTORY)
+        let directory = open_at(profile, name, libc::O_RDONLY | libc::O_DIRECTORY)
             .map_err(storage_error)?;
         private_directory(&directory).map_err(storage_error)?;
-        // First make the orphan state durable. Any later failure leaves
-        // this directory in place so the inactive guard cannot restart.
+        // First make the reserved state durable. A partial active name
+        // fails closed. A pending review never replaces the legacy source.
         directory
             .sync_all()
             .and_then(|()| profile.sync_all())
@@ -81,6 +97,7 @@ impl<'lease> PinnedLegacySource<'lease> {
         let staged = StagedActivation {
             source: self,
             candidate,
+            name,
             directory,
             file,
             generation,
@@ -94,7 +111,7 @@ impl StagedActivation<'_, '_> {
     fn recheck(&self) -> io::Result<()> {
         let current = open_at(
             &self.source.lease.profile,
-            DIRECTORY,
+            self.name,
             libc::O_PATH | libc::O_DIRECTORY,
         )?;
         same_inode(
@@ -112,6 +129,15 @@ impl StagedActivation<'_, '_> {
     /// ambiguous: reopen under the protected route rather than retry/fallback.
     /// On success, the caller can promote the original profile reservation.
     pub fn publish(self, config_home: &File, password: &str) -> Result<()> {
+        self.publish_checked(config_home, password, |_| Ok(()))
+    }
+
+    fn publish_checked(
+        mut self,
+        config_home: &File,
+        password: &str,
+        verify: impl FnOnce(&Self) -> io::Result<()>,
+    ) -> Result<()> {
         self.source.recheck(config_home).map_err(storage_error)?;
         self.recheck().map_err(storage_error)?;
         let fresh = open_at(&self.directory, PRIMARY, libc::O_RDONLY | libc::O_NONBLOCK)
@@ -140,6 +166,27 @@ impl StagedActivation<'_, '_> {
         };
         confirm()
             .map_err(|_| "Vault marker publication is uncertain. Reopen before continuing.")?;
+        if self.name != DIRECTORY {
+            verify(&self).map_err(storage_error)?;
+            self.source.recheck(config_home).map_err(storage_error)?;
+            self.recheck().map_err(storage_error)?;
+            let profile = &self.source.lease.profile;
+            let parent = profile.as_raw_fd();
+            // SAFETY: both fixed components belong to the held profile;
+            // never overwrite an existing or concurrently created layout.
+            if unsafe { libc::renameat2(parent, self.name.as_ptr(), parent, DIRECTORY.as_ptr(), libc::RENAME_NOREPLACE) } != 0 {
+                return Err("Could not publish protection. The original was retained.".into());
+            }
+            self.name = DIRECTORY;
+            let current = || -> io::Result<()> {
+                profile.sync_all()?;
+                self.recheck()?;
+                let observed = open_at(&self.directory, MARKER, libc::O_PATH)?;
+                check_generation(&private_file(&marker)?, &observed)?;
+                self.source.recheck(config_home)
+            };
+            current().map_err(|_| "Protection publication is uncertain. Reopen before continuing.")?;
+        }
         self.source.lease.confirm_publication();
         Ok(())
     }

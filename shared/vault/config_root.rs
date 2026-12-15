@@ -78,6 +78,16 @@ impl ConfigRoot {
         Ok(current)
     }
 
+    /// Hold the exact selected config-home exclusively through user review;
+    /// never grant migration on a missing or unchecked root.
+    pub(super) fn reserve_activation_root(&self) -> io::Result<File> {
+        let held = open_at(&self.current()?, c".", libc::O_RDONLY | libc::O_DIRECTORY)?;
+        held.try_lock().map_err(io::Error::from)?;
+        same_inode(&owned_directory(&held)?, &owned_directory(&self.directory)?)?;
+        self.recheck()?;
+        Ok(held)
+    }
+
     /// No decryption or plaintext reads. Ambient helpers may only take the
     /// legacy route with a held Inactive lease; Protected and any error deny
     /// ambient legacy access. An inherited helper grant is a separate policy.

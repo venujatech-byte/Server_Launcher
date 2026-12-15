@@ -239,6 +239,24 @@ pub(super) fn prepare_credential_free_settings(
     admission::encode(&admission::admit_for_runtime(source)?)
 }
 
+/// A cold, explicit review. Do not hydrate OS references or substitute
+/// defaults for unreadable settings. Re-run the normal unlock decoder before
+/// offering a counts-only preview; the caller must still confirm separately.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)] // Production enrollment remains gated on compatibility.
+pub(super) fn review_protection(
+    root: launcher_core::vault::profile::ConfigRoot,
+) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview), String> {
+    root.review_migration(|source| {
+        let payload = prepare_credential_free_settings(source)?;
+        let config = cold_startup::admitted_config(&payload)?;
+        if config.declares_unknown_format() {
+            return Err("This version cannot protect the selected settings format.".into());
+        }
+        Ok((payload, BackupPreview::new(&config, false)))
+    })
+}
+
 #[cfg(test)]
 #[path = "migration_fixtures.rs"]
 mod migration_fixtures;
@@ -265,7 +283,7 @@ mod cold_activation_fixtures;
 
 #[cfg(target_os = "linux")]
 #[path = "cold_startup.rs"]
-#[allow(dead_code)] // Production main/helper startup is not routed here yet.
+#[allow(dead_code)] // Includes experimental and test-only entry points.
 pub(super) mod cold_startup;
 
 

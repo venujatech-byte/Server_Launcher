@@ -338,6 +338,15 @@ pub struct ConfigFile {
 }
 
 impl ConfigFile {
+    // Canonical legacy settings do not declare a schema. Do not guess
+    // that a versioned file is legacy simply because its fields overlap.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn declares_unknown_format(&self) -> bool {
+        ["format_version", "schema_version", "backup_version"]
+            .iter()
+            .any(|name| self.extra.0.contains_key(*name))
+    }
+
     pub fn default_path() -> PathBuf {
         #[cfg(any(windows, target_os = "linux"))]
         if let Some(path) = Self::user_config_path() {

@@ -22,7 +22,7 @@ assert template.count(slot) == 1
 for edition in ('server_launcher_rust', 'server_launcher_windows'):
     source = (workspace / edition / 'src/sensors.rs').read_text()
     assert 'include!("../../shared/sensors/remote_linux.rs");' in source
-    rapl = source.split('let script = remote_linux_sensor_script!(', 1)[1]
+    rapl = source.split('remote_linux_sensor_script!(', 1)[1]
     script = template.replace(slot, rapl.split('r#"', 1)[1].split('"#', 1)[0])
     node = ast.parse(script)
 start = script.index('disk_rates = {}\nfor dev, (r2, w2) in d2.items():')

@@ -80,7 +80,13 @@ fn desktop_is_only_offered_for_supported_local_windows_clients() {
 fn apt_release_and_cpu_checks_apply_to_both_modes() {
     for (id, version, arch, valid) in [
         ("ubuntu", "22.04", "s390x", true),
+        ("ubuntu", "26.04", "ppc64le", true),
+        ("ubuntu", "26.04", "s390x", true),
         ("ubuntu", "26.10", "x86_64", true),
+        ("ubuntu", "26.10", "aarch64", true),
+        ("ubuntu", "26.10", "armv7l", true),
+        ("ubuntu", "26.10", "ppc64le", false),
+        ("ubuntu", "26.10", "s390x", false),
         ("debian", "13", "s390x", false),
         ("debian", "11", "x86_64", false),
         ("raspbian", "12", "armv7l", true),
@@ -89,7 +95,7 @@ fn apt_release_and_cpu_checks_apply_to_both_modes() {
         let input = format!("platform=linux\nid={id}\nversion={version}\narch={arch}\nmanager=apt-get\ninit=systemd\nprivilege=root\ndocker=no");
         let facts = Facts::parse(input.as_bytes()).unwrap();
         for mode in [Mode::Engine, Mode::Cli] {
-            assert_eq!(Plan::build(&facts, mode, true).is_ok(), valid);
+            assert_eq!(Plan::build(&facts, mode, true).is_ok(), valid, "{id} {version} {arch} {mode:?}");
         }
     }
 }
@@ -98,6 +104,9 @@ fn apt_release_and_cpu_checks_apply_to_both_modes() {
 fn rpm_plans_share_a_signed_source_without_installing_engine_for_cli_only() {
     for (id, version, name, arch, valid) in [
         ("fedora", "44", "", "ppc64le", true),
+        ("fedora", "45", "", "ppc64le", false),
+        ("fedora", "45", "", "aarch64", true),
+        ("fedora", "45", "", "x86_64", true),
         ("fedora", "43", "", "x86_64", false),
         ("centos", "9", "CentOS Stream 9", "x86_64", true),
         ("centos", "9", "CentOS", "x86_64", false),
@@ -110,7 +119,7 @@ fn rpm_plans_share_a_signed_source_without_installing_engine_for_cli_only() {
         let facts = Facts::parse(input.as_bytes()).unwrap();
         for mode in [Mode::Engine, Mode::Cli] {
             let plan = Plan::build(&facts, mode, true);
-            assert_eq!(plan.is_ok(), valid);
+            assert_eq!(plan.is_ok(), valid, "{id} {version} {arch} {mode:?}");
             if let Ok(plan) = plan {
                 assert!(plan.steps[0].script.contains("fingerprints"));
                 let install = plan.steps[1].script;

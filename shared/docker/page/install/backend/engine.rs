@@ -7,7 +7,8 @@ pub(super) fn rpm_steps(facts: &Facts, mode: Mode) -> Result<[Step; 2], &'static
     let arch = facts.arch.as_str();
     let standard = matches!(arch, "x86_64" | "aarch64");
     let supported = match (facts.id.as_str(), major) {
-        ("fedora", "44" | "45") => standard || arch == "ppc64le",
+        ("fedora", "44") => standard || arch == "ppc64le",
+        ("fedora", "45") => standard,
         ("centos", "9" | "10") => {
             facts.name.to_ascii_lowercase().contains("stream") && (standard || arch == "ppc64le")
         }

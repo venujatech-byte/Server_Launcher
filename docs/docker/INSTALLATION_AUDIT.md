@@ -54,3 +54,13 @@ Before calling any route production-verified, repeat it in a fresh disposable VM
 - Verified the normal Arch conflict-removal default from the [pacman source](https://gitlab.archlinux.org/pacman/pacman/-/blob/54d9411/src/pacman/callback.c#L462-492); the reviewed recipe never requests a full upgrade or database-only refresh. This remains a source check, not a package transaction.
 
 Before releasing this patch, replay the whole commit series on the verified backend checkpoint and run Linux and Windows GNU Cargo check, workspace check, Clippy, POSIX/BusyBox syntax, PowerShell parser checks, and the no-UI diff guard. Treat all install/start/cancellation UX on native hosts as still unverified.
+
+### Release-specific architecture checks (2026-12-15)
+
+Fresh CLI and Engine plans now reject these release and architecture combinations
+before offering automated steps. Docker's stable APT index for [Ubuntu 26.10](https://download.docker.com/linux/ubuntu/dists/stonking/stable/)
+lists AMD64, ARM64 and ARMHF; [Ubuntu 26.04](https://download.docker.com/linux/ubuntu/dists/resolute/stable/)
+also lists Power and IBM Z. The [Fedora 45 RPM index](https://download.docker.com/linux/fedora/45/)
+lists ARM64 and x86-64, while [Fedora 44](https://download.docker.com/linux/fedora/44/)
+still publishes Power packages. Inert plan tests cover the exact release/architecture
+pairs for both modes. These are repository availability checks, not native installs.

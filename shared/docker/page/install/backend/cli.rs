@@ -3,9 +3,11 @@
 pub(super) fn check_apt(facts: &super::Facts) -> Result<(), &'static str> {
     let arch = facts.arch.as_str();
     let supported = match (facts.id.as_str(), facts.version.as_str()) {
-        ("ubuntu", "22.04" | "24.04" | "26.04" | "26.10") => {
+        ("ubuntu", "22.04" | "24.04" | "26.04") => {
             matches!(arch, "x86_64" | "aarch64" | "armv7l" | "ppc64le" | "s390x")
         }
+        // Stonking's stable repository does not publish Power or IBM Z packages.
+        ("ubuntu", "26.10") => matches!(arch, "x86_64" | "aarch64" | "armv7l"),
         ("debian", "12" | "13") => matches!(arch, "x86_64" | "aarch64" | "armv7l" | "ppc64le"),
         ("raspbian", "12" | "13") => matches!(arch, "armv7l" | "aarch64"),
         _ => false,

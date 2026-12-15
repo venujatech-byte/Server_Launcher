@@ -12,6 +12,8 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 mod health;
 mod lifecycle;
+#[cfg(target_os = "linux")]
+mod pty_master;
 mod streams;
 mod terminal;
 #[cfg(test)]

@@ -49,3 +49,18 @@ The disposable startup lab exercises the real constructor, unsaved and busy
 refusals, save, Security pointer events, blur, cancel, confirmed close, a
 real eframe retirement frame and wrong/correct password reopen. The owner
 fixtures use synthetic local children only, not external machines or RDP.
+
+## F982 · Direct children and output receipts
+
+A joined desktop task need not have a successful child wait. A protected
+launch now gives each private Run object its own child receipt. Logging
+can be disabled (every log ID is then zero); neither PID nor log ID is
+an authority. Repeated events cannot release a different run. A failed
+wait, missing finish, failed Apps reader or failed nested join holds the
+close gate. Ordinary output, redaction and process control are unchanged.
+
+A Linux launcher-created PTY master reports EIO on final slave hangup.
+Only EIO plus an observed POLLHUP on that same owned master is EOF; ordinary
+pipes and unrelated errors remain unconfirmed. Local fixtures check the
+remaining tail bytes, old and repeated receipts, logger behavior and the
+unprotected path. No native Windows or remote desktop was exercised.

@@ -13,6 +13,7 @@ static PROTECTED: OnceLock<Mutex<Work>> = OnceLock::new();
 #[derive(Default)]
 struct Work {
     workers: Vec<JoinHandle<bool>>,
+    children: usize,
     unconfirmed: bool,
     closed: bool,
 }
@@ -22,7 +23,7 @@ impl Work {
         for worker in self.workers.extract_if(.., |worker| worker.is_finished()) {
             self.unconfirmed |= !matches!(worker.join(), Ok(true));
         }
-        !self.unconfirmed && self.workers.is_empty()
+        !self.unconfirmed && self.children == 0 && self.workers.is_empty()
     }
 
     fn register(&mut self, start: impl FnOnce() -> JoinHandle<bool>) {
@@ -37,6 +38,39 @@ impl Work {
             self.closed = true;
         }
         self.closed
+    }
+}
+
+/// One receipt per private RunState, never a PID or log ID: IDs may be
+/// reused or all zero when logging is off. Dropping an unfinished run must
+/// leave the count outstanding, not certify that its child was reaped.
+pub(crate) struct ChildReceipt(Option<&'static Mutex<Work>>);
+
+impl ChildReceipt {
+    pub(crate) fn start() -> Self {
+        let owner = PROTECTED.get();
+        if let Some(owner) = owner {
+            let mut work = owner.lock().unwrap_or_else(|e| e.into_inner());
+            work.children += 1;
+        }
+        Self(owner)
+    }
+
+    // Called exactly once under Run's existing terminal-state mutex.
+    pub(crate) fn finish(&self, reaped: bool) {
+        if let Some(owner) = self.0 {
+            let mut work = owner.lock().unwrap_or_else(|e| e.into_inner());
+            work.children -= 1;
+            work.unconfirmed |= !reaped;
+        }
+    }
+}
+
+/// A nested reader may have its own join obligation, already consumed by
+/// its worker. A failed join or read must outlive a successful child exit.
+pub fn unconfirmed() {
+    if let Some(owner) = PROTECTED.get() {
+        owner.lock().unwrap_or_else(|e| e.into_inner()).unconfirmed = true;
     }
 }
 

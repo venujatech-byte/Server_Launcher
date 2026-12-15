@@ -439,6 +439,7 @@ struct RunState {
     machine: Machine,
     source: Source,
     server: Option<String>,
+    child: OnceLock<crate::runtime_work::ChildReceipt>,
     metadata: Mutex<CommandRun>,
     started: Instant,
     secrets: RwLock<Vec<String>>,
@@ -507,6 +508,7 @@ impl Run {
             machine,
             source,
             server: server.map(str::to_owned),
+            child: OnceLock::new(),
             metadata: Mutex::new(metadata),
             started: Instant::now(),
             secrets: RwLock::new(secrets),
@@ -527,6 +529,7 @@ impl Run {
     pub fn started(&self, pid: u32) {
         let mut metadata = self.0.metadata.lock().unwrap();
         if metadata.ended_at.is_none() {
+            self.0.child.get_or_init(crate::runtime_work::ChildReceipt::start);
             metadata.pid = Some(pid);
             self.publish(&metadata);
         }
@@ -584,6 +587,9 @@ impl Run {
         let mut metadata = self.0.metadata.lock().unwrap();
         if metadata.ended_at.is_some() {
             return;
+        }
+        if let Some(receipt) = self.0.child.get() {
+            receipt.finish(exit.is_some());
         }
         metadata.ended_at = Some(Utc::now());
         metadata.duration_ms =

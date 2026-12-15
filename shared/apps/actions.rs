@@ -149,46 +149,37 @@ pub(super) fn stream_command_status_with_run(
     run.started(child.id());
 
     on_spawn(&mut child);
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    let tx_out = tx.clone();
-    let ctx_out = ctx.clone();
-    let out_run = run.clone();
-    let out_handle = std::thread::spawn(move || {
-        if let Some(out) = stdout {
-            let reader = BufReader::new(out);
-            for line in reader.lines().map_while(Result::ok) {
-                out_run.line(Stream::Stdout, &line);
-                let _ = tx_out.send(AppsEvent::TaskOutput(
-                    out_run.redact_output_for_display(&line),
-                ));
-                ctx_out.request_repaint();
+    fn reader(
+        pipe: Option<impl std::io::Read + Send + 'static>, stream: Stream,
+        run: &crate::launcher_logs::Run, tx: &Sender<AppsEvent>, ctx: &egui::Context,
+    ) -> std::thread::JoinHandle<bool> {
+        let (run, tx, ctx) = (run.clone(), tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Some(pipe) = pipe else { return false };
+            for line in BufReader::new(pipe).lines() {
+                let Ok(line) = line else { return false };
+                run.line(stream, &line);
+                let line = run.redact_output_for_display(&line);
+                let _ = tx.send(AppsEvent::TaskOutput(match stream {
+                    Stream::Stdout => line,
+                    Stream::Stderr => format!("[stderr] {line}"),
+                }));
+                ctx.request_repaint();
             }
-        }
-    });
-
-    let tx_err = tx.clone();
-    let ctx_err = ctx.clone();
-    let err_run = run.clone();
-    let err_handle = std::thread::spawn(move || {
-        if let Some(err) = stderr {
-            let reader = BufReader::new(err);
-            for line in reader.lines().map_while(Result::ok) {
-                err_run.line(Stream::Stderr, &line);
-                let _ = tx_err.send(AppsEvent::TaskOutput(format!(
-                    "[stderr] {}",
-                    err_run.redact_output_for_display(&line),
-                )));
-                ctx_err.request_repaint();
-            }
-        }
-    });
-
+            true
+        })
+    }
+    let readers = [
+        reader(child.stdout.take(), Stream::Stdout, &run, tx, ctx),
+        reader(child.stderr.take(), Stream::Stderr, &run, tx, ctx),
+    ];
     let status = child.wait();
     if status.is_ok() {
-        let _ = out_handle.join();
-        let _ = err_handle.join();
+        for reader in readers {
+            if !matches!(reader.join(), Ok(true)) {
+                launcher_core::runtime_work::unconfirmed();
+            }
+        }
     }
     run.finish(status.as_ref().ok().copied(), false);
     status.map_err(|error| format!("Failed waiting for process: {error}"))

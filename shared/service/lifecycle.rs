@@ -103,6 +103,8 @@ impl Service {
                 match io {
                     #[cfg(unix)]
                     SpawnedIo::Pty { reader, writer } => {
+                        #[cfg(target_os = "linux")]
+                        let reader = pty_master::Master(reader);
                         self.stdin_writer = Some(Arc::new(Mutex::new(Box::new(writer))));
                         spawn_logged_stream_reader(
                             reader,

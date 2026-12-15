@@ -546,7 +546,9 @@ fn download_packages(
     });
     let _ = done.send(());
     if let Some(watcher) = watcher {
-        let _ = watcher.join();
+        if watcher.join().is_err() {
+            launcher_core::runtime_work::unconfirmed();
+        }
     }
     status.map(|status| status.success())
 }

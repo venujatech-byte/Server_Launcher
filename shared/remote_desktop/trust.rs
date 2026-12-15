@@ -87,10 +87,54 @@ pub(crate) fn remove_saved_pin(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
+/// Pin I/O for an already selected endpoint. Only a missing pin permits
+/// the usual TLS policy; an unavailable store must not look like no pin.
+pub(crate) trait PinStore: Send + Sync {
+    fn lookup(&self) -> io::Result<Option<String>>;
+    fn persist(&self, fingerprint: &str) -> io::Result<()>;
+}
+
+pub(crate) struct LegacyPinStore(PathBuf);
+
+impl LegacyPinStore {
+    pub(crate) fn new(config_path: &Path, host: &SshRemoteHost) -> Self {
+        Self(pin_path(config_path, host))
+    }
+}
+
+impl PinStore for LegacyPinStore {
+    fn lookup(&self) -> io::Result<Option<String>> {
+        read_pin(&self.0)
+    }
+
+    fn persist(&self, fingerprint: &str) -> io::Result<()> {
+        let directory = store_path(&self.0)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(directory)?;
+        if !entry_exists(directory, true)? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        writeln!(file, "{fingerprint}")?;
+        file.as_file().sync_all()?;
+        match file.persist_noclobber(&self.0) {
+            Ok(_) => Ok(()),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists
+                && self.lookup()?.as_deref() == Some(fingerprint) => Ok(()),
+            Err(_) => Err(io::Error::other("Could not save this RDP certificate. A different certificate may already be trusted.")),
+        }
+    }
+}
+
 pub(crate) struct Verifier {
     system: Option<Arc<WebPkiServerVerifier>>,
     provider: Arc<CryptoProvider>,
-    pin: PathBuf,
+    pins: Box<dyn PinStore>,
     accepted: Mutex<Option<String>>,
     permanent: Mutex<Option<String>>,
     failure: Mutex<Option<&'static str>>,
@@ -106,8 +150,7 @@ impl std::fmt::Debug for Verifier {
 
 impl Verifier {
     pub(crate) fn new(
-        config_path: &Path,
-        host: &SshRemoteHost,
+        pins: impl PinStore + 'static,
         provider: Arc<CryptoProvider>,
         state: Arc<Mutex<Connection>>,
         ctx: egui::Context,
@@ -117,28 +160,37 @@ impl Verifier {
         let system = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
             .build()
             .ok();
+        Self::with_policy(pins, system, provider, move |subject, fingerprint| {
+            let (answer, reply) = mpsc::channel();
+            state.lock().unwrap().trust_prompt = Some(Prompt {
+                subject,
+                fingerprint,
+                answer,
+            });
+            ctx.request_repaint();
+            let choice = reply
+                .recv_timeout(Duration::from_secs(90))
+                .unwrap_or(Choice::Cancel);
+            state.lock().unwrap().trust_prompt = None;
+            ctx.request_repaint();
+            choice
+        })
+    }
+
+    fn with_policy(
+        pins: impl PinStore + 'static,
+        system: Option<Arc<WebPkiServerVerifier>>,
+        provider: Arc<CryptoProvider>,
+        ask: impl Fn(String, String) -> Choice + Send + Sync + 'static,
+    ) -> Self {
         Self {
             system,
             provider,
-            pin: pin_path(config_path, host),
+            pins: Box::new(pins),
             accepted: Mutex::new(None),
             permanent: Mutex::new(None),
             failure: Mutex::new(None),
-            ask: Box::new(move |subject, fingerprint| {
-                let (answer, reply) = mpsc::channel();
-                state.lock().unwrap().trust_prompt = Some(Prompt {
-                    subject,
-                    fingerprint,
-                    answer,
-                });
-                ctx.request_repaint();
-                let choice = reply
-                    .recv_timeout(Duration::from_secs(90))
-                    .unwrap_or(Choice::Cancel);
-                state.lock().unwrap().trust_prompt = None;
-                ctx.request_repaint();
-                choice
-            }),
+            ask: Box::new(ask),
         }
     }
 
@@ -150,29 +202,11 @@ impl Verifier {
     }
 
     pub(crate) fn finish(&self) -> io::Result<()> {
-        let Some(fingerprint) = self.permanent.lock().unwrap().take() else {
-            return Ok(());
-        };
-        let directory = store_path(&self.pin)?;
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+        let fingerprint = self.permanent.lock().unwrap().take();
+        if let Some(fingerprint) = fingerprint {
+            self.pins.persist(&fingerprint)?;
         }
-        builder.recursive(true).create(directory)?;
-        if !entry_exists(directory, true)? {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        writeln!(file, "{fingerprint}")?;
-        file.as_file().sync_all()?;
-        match file.persist_noclobber(&self.pin) {
-            Ok(_) => Ok(()),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists
-                && read_pin(&self.pin)?.as_deref() == Some(&fingerprint) => Ok(()),
-            Err(_) => Err(io::Error::other("Could not save this RDP certificate. A different certificate may already be trusted.")),
-        }
+        Ok(())
     }
 
     fn reject(&self, message: &'static str) -> Error {
@@ -255,6 +289,10 @@ fn read_pin(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(value.to_ascii_lowercase()))
 }
 
+#[cfg(test)]
+#[path = "trust_certificate_fixtures.rs"]
+mod certificate_fixtures;
+
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
@@ -274,7 +312,7 @@ impl ServerCertVerifier for Verifier {
             return Err(self.reject("The RDP certificate is expired or not yet valid."));
         }
         let fingerprint = format!("{:x}", Sha256::digest(certificate.as_ref()));
-        if let Some(saved) = read_pin(&self.pin)
+        if let Some(saved) = self.pins.lookup()
             .map_err(|_| self.reject("Could not read the saved RDP certificate fingerprint."))?
         {
             return if saved == fingerprint {

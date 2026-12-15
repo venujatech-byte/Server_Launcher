@@ -4,7 +4,7 @@ use super::{
     credentials::{self, DesktopProtocol},
     framebuffer::Region,
     profile::{Audio, Clipboard, Quality, RdpColorProfile, RdpProfile, RdpSecurity, Resolution},
-    trust::Verifier,
+    trust::{LegacyPinStore, Verifier},
     tunnel::{self, DesktopStream, InputSocket},
     vnc::{Connection, Input},
 };
@@ -264,8 +264,7 @@ fn run(
 
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = Arc::new(Verifier::new(
-        config_path,
-        host,
+        LegacyPinStore::new(config_path, host),
         provider.clone(),
         state.clone(),
         ctx.clone(),

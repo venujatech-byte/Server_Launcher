@@ -359,17 +359,35 @@ fn merge_full_backup_preserves_existing_records_settings_and_opaque_fields() {
 fn migration_archive_requires_explicit_decoder_and_independent_password() {
     use crate::app::storage_backup::protected_restore::{ProtectedRestoreReview, RestoreFormat};
     let (f, portable, before) = fixture();
-    let archive = backup(&f, "before-protection.slarchive", INCOMING);
+    // Use an actual first-protection archive from a separate disposable
+    // profile. No synthetic archive encoder or shared unlock key.
+    let source = Fixture::new(INCOMING);
+    let root = super::super::resolve_fixture_root(source.root.path());
+    let (migration, _) = crate::app::storage_backup::review_protection(root).unwrap();
+    migration.confirm(SOURCE_PHRASE).unwrap();
+    let archive = source.stage().join("before-protection.slarchive");
     let exact = fs::read(&archive).unwrap();
+    assert_eq!(load(&archive, SOURCE_PHRASE).as_slice(), INCOMING);
+    let future_archive = backup(&f, "future.slarchive",
+        br#"{"servers":[],"ssh_hosts":[],"format_version":99}"#);
+    let future = prepare_credential_free_settings(
+        br#"{"servers":[],"ssh_hosts":[],"schema_version":2}"#,
+    ).unwrap();
+    let future_backup = backup(&f, "future.slbackup", &future);
     for (path, password, format) in [
         (&archive, SOURCE_PHRASE, RestoreFormat::Portable),
         (&portable, SOURCE_PHRASE, RestoreFormat::MigrationArchive),
         (&archive, PHRASE, RestoreFormat::MigrationArchive),
+        (&future_archive, SOURCE_PHRASE, RestoreFormat::MigrationArchive),
+        (&future_backup, SOURCE_PHRASE, RestoreFormat::Portable),
     ] {
-        assert!(ProtectedRestoreReview::stage_recoverable(
+        let Err((_, error)) = ProtectedRestoreReview::stage_recoverable(
             active_for_save(&f, PHRASE), File::open(path).unwrap(), password,
             RestoreOperation::Replace, format,
-        ).is_err());
+        ) else { panic!("unexpected restore admission"); };
+        if path == &future_archive || path == &future_backup {
+            assert_eq!(error, "This version cannot restore the selected settings format.");
+        }
         pristine(&f, &before);
         assert_eq!(rollback_count(&f), 0);
     }
@@ -390,5 +408,6 @@ fn migration_archive_requires_explicit_decoder_and_independent_password() {
     assert_eq!(fs::read(f.stage().join(rollback_name)).unwrap(), before);
     assert_eq!(load(&f.active(), PHRASE), prepare_credential_free_settings(INCOMING).unwrap());
     assert_eq!(fs::read(archive).unwrap(), exact);
+    assert_eq!(fs::read(source.legacy()).unwrap(), INCOMING);
     assert_eq!(fs::read(f.legacy()).unwrap(), VALID);
 }

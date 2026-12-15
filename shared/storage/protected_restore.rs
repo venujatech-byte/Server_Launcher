@@ -173,6 +173,11 @@ fn plan(
             admitted_config(&admission::encode(&backup)?)?
         }
     };
+    // Match the first-protection boundary. An unfamiliar version cannot
+    // safely be treated as ordinary extension data during a restore.
+    if incoming.declares_unknown_format() {
+        return Err("This version cannot restore the selected settings format.".into());
+    }
     let counts = BackupPreview::new(&incoming, true);
     let candidate = match operation {
         RestoreOperation::Replace => incoming,

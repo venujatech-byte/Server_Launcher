@@ -916,7 +916,7 @@ impl LauncherApp {
     }
 
 include!("app/startup.rs");
-include!("app/sensors/refresh_jobs.rs");
+include!("../../shared/app/sensors/refresh_jobs.rs");
 include!("../../shared/app/services/lifecycle.rs");
 include!("../../shared/app/services/inline_terminal.rs");
 include!("app/pages/desktop_session_launch.rs");

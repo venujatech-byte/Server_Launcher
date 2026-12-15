@@ -163,6 +163,12 @@ pub struct SystemSensorsSnapshot {
     pub timestamp: Option<Instant>,
 }
 
+impl SystemSensorsSnapshot {
+    pub(crate) fn hardware_history_timestamp(&self) -> Option<Instant> {
+        self.timestamp
+    }
+}
+
 fn counter_rates(previous: Option<(u64, u64)>, current: (u64, u64), elapsed: f64) -> (f64, f64) {
     if !elapsed.is_finite() || elapsed <= 0.0 { return (0.0, 0.0); }
     match previous {

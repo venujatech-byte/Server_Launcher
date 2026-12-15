@@ -5,6 +5,8 @@ use std::{io, path::Path};
 #[path = "profile_lease.rs"]
 mod lease;
 #[cfg(target_os = "linux")]
+pub use lease::LegacyAccess;
+#[cfg(target_os = "linux")]
 pub use lease::{
     linux_config_home, ColdProfile, ConfigRoot, ConfigRootResolution, InactiveProfileLease,
     PinnedLegacySource, ProfileLease, ProfileTransitionIntent,

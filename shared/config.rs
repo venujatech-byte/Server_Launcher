@@ -426,6 +426,14 @@ impl ConfigFile {
     }
 
     fn read_legacy_config(path: &Path) -> Result<Option<ConfigFile>, String> {
+        // Also covers standalone ADB, remote viewer, askpass and historical
+        // fallback paths. A protected or ambiguous profile is not "missing".
+        #[cfg(target_os = "linux")]
+        let Some(_access) = launcher_core::vault::profile::LegacyAccess::reserve(path)
+            .map_err(|_| "Cannot safely read legacy settings. Close other launchers and check the protected profile.")?
+        else {
+            return Ok(None);
+        };
         match fs::read_to_string(path) {
             Ok(content) => serde_json::from_str(&content).map(Some)
                 .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
@@ -451,6 +459,16 @@ impl ConfigFile {
         let directory = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(directory)
             .map_err(|e| format!("Could not create configuration directory: {e}"))?;
+        // Reacquire after creating a missing parent. Retain through persist:
+        // activation must not start between validation and the final rename.
+        #[cfg(target_os = "linux")]
+        let _access = launcher_core::vault::profile::LegacyAccess::reserve(path)
+            .map_err(|_| "Legacy settings are protected, busy or unavailable.")?
+            .ok_or("The settings directory changed. Reopen the launcher.")?;
+        #[cfg(target_os = "linux")]
+        if target != path && path.canonicalize().ok().as_ref() != Some(&target) {
+            return Err("The settings target changed. Reopen the launcher.".into());
+        }
         let mut temp = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Could not stage configuration: {e}"))?;
         temp.write_all(content.as_bytes()).and_then(|()| temp.as_file().sync_all())
@@ -836,4 +854,26 @@ mod tests {
         assert!(cfg.actions.iter().any(|a| a.label == "Test Ping"));
         assert!(cfg.actions.iter().any(|a| a.label == "List Tools"));
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn legacy_settings_are_not_read_or_replaced_under_a_vault() {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir().unwrap();
+    let profile = home.path().join("profile");
+    let path = profile.join("servers.json");
+    let alias = home.path().join("alias.json");
+    let settings = ConfigFile::default();
+    settings.save_to_file(&path).unwrap();
+    symlink(&path, &alias).unwrap();
+    settings.save_to_file(&alias).unwrap();
+    assert!(ConfigFile::try_load_from_file(&path).is_ok());
+    let previous = fs::read(&path).unwrap();
+    fs::create_dir(profile.join(".launcher-vault")).unwrap();
+    for location in [&path, &alias] {
+        assert!(ConfigFile::try_load_from_file(location).is_err());
+        assert!(settings.save_to_file(location).is_err());
+    }
+    assert_eq!(previous, fs::read(path).unwrap());
 }

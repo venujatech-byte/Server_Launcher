@@ -13,6 +13,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "legacy_access.rs"]
+mod legacy_access;
+pub use legacy_access::LegacyAccess;
+
 #[path = "config_root.rs"]
 mod config_root;
 pub use config_root::{linux_config_home, ConfigRoot, ConfigRootResolution};

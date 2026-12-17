@@ -1,0 +1,245 @@
+//! Review image mutations and pass them to the engine job queue.
+
+mod controls;
+pub use controls::Selection;
+pub(in crate::docker) use super::mutation::valid_reference;
+use super::{
+    catalog::Catalog,
+    dialog_confirm_remove, dialog_export, dialog_import, dialog_login, dialog_pull_image,
+    dialog_push, dialog_tag,
+    mutation::submit,
+};
+use crate::docker::{
+    jobs::{JobQueue, JobState, Mutations},
+    page,
+    ui_kit::{form_dialog, form_header, resource_footer},
+    Engine,
+};
+use egui::{RichText, Ui};
+
+#[derive(Clone)]
+pub(super) enum Action {
+    Pull,
+    Import {
+        path: std::path::PathBuf,
+    },
+    Export {
+        path: std::path::PathBuf,
+        id: String,
+        reference: String,
+    },
+    Push {
+        id: String,
+        destination: String,
+    },
+    Login {
+        destination: String,
+    },
+    Tag {
+        id: String,
+        source: String,
+    },
+    Remove {
+        id: String,
+        reference: Option<String>,
+        tag_only: bool,
+    },
+}
+
+impl Action {
+    fn removal_label(tag_only: bool) -> &'static str {
+        if tag_only { "Remove tag only" } else { "Remove Image" }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Pull => "Pull Image",
+            Self::Import { .. } => "Import Image",
+            Self::Export { .. } => "Export Image",
+            Self::Push { .. } => "Push Image",
+            Self::Login { .. } => "Registry Login",
+            Self::Tag { .. } => "Tag Image",
+            Self::Remove { tag_only, .. } => Self::removal_label(*tag_only),
+        }
+    }
+}
+
+struct Review {
+    action: Action,
+    input: String,
+    secret: zeroize::Zeroizing<String>,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ImageActions {
+    review: Option<Review>,
+    catalog: Catalog,
+    jobs: Mutations,
+    create_from_image: Option<(String, String)>,
+}
+
+impl ImageActions {
+    fn open(&mut self, action: Action) {
+        self.review = Some(Review {
+            action,
+            input: String::new(),
+            secret: Default::default(),
+            error: None,
+        });
+    }
+
+    pub(in crate::docker) fn open_tag(&mut self, id: String, source: String) {
+        self.open(Action::Tag { id, source });
+    }
+
+    pub(in crate::docker) fn open_push(&mut self, id: String, destination: String) {
+        self.open(Action::Push { id, destination });
+    }
+
+    pub fn open_pull(&mut self) {
+        self.catalog = Default::default();
+        self.open(Action::Pull);
+    }
+
+    pub fn open_import(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Docker image archive", &["tar", "gz", "xz", "zst", "bz2"])
+            .pick_file()
+        {
+            self.open(Action::Import { path });
+        }
+    }
+
+    pub fn take_create_request(&mut self) -> Option<(String, String)> {
+        self.create_from_image.take()
+    }
+
+    pub fn close_review(&mut self) {
+        self.review = None;
+        self.catalog = Default::default();
+        self.create_from_image = None;
+    }
+
+    /// Returns true when a job on this engine reaches a new terminal state.
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) -> bool {
+        let update = self.jobs.poll(&engine.job_target());
+        let refreshed = update.changed;
+        if let Some(job) = update.latest {
+            let status = job.state.label("Outcome unknown. Refresh before retrying.");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Image {} · {status}", job.operation));
+                if job.state == JobState::Failed && !job.output.is_empty() {
+                    ui.colored_label(
+                        page::theme(ui).danger,
+                        job.output
+                            .lines()
+                            .last()
+                            .unwrap_or("Docker reported an error."),
+                    );
+                }
+            });
+        }
+        let Some(review) = &mut self.review else {
+            return refreshed;
+        };
+        let mut close = false;
+        let pull = matches!(review.action, Action::Pull);
+        if !pull {
+            self.catalog = Default::default();
+        }
+        let compact_form = match review.action {
+            Action::Tag { .. } => Some(("docker-image-tag", "Tag image")),
+            Action::Push { .. } => Some(("docker-image-push", "Push image")),
+            Action::Login { .. } => Some(("docker-image-login", "Registry login")),
+            _ => None,
+        };
+        let themed_form = pull || compact_form.is_some();
+        let dialog = if pull {
+            form_dialog(ui.ctx(), "docker-image-pull", "Pull image", 500.0)
+        } else if let Some((id, title)) = compact_form {
+            form_dialog(ui.ctx(), id, title, 410.0)
+        } else {
+            page::dialog(ui.ctx(), "docker-image-action", review.action.label())
+        };
+        dialog.show(ui.ctx(), |ui| {
+            if themed_form {
+                let title = compact_form.map_or("Pull image", |(_, title)| title);
+                close = form_header(ui, title, engine_name, true);
+            } else {
+                page::dialog_style(ui);
+                ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
+            }
+            match &review.action {
+                Action::Pull => {
+                    let body_height = (ui.ctx().screen_rect().height() - 175.0).max(110.0);
+                    egui::ScrollArea::vertical()
+                        .min_scrolled_height(body_height)
+                        .max_height(body_height)
+                        .show(ui, |ui| {
+                            dialog_pull_image::render(
+                                ui,
+                                engine,
+                                &mut self.catalog,
+                                &mut review.input,
+                            )
+                        });
+                }
+                Action::Push { destination, .. } => dialog_push::render(ui, destination),
+                Action::Login { destination } => {
+                    dialog_login::render(ui, destination, &mut review.input, &mut review.secret)
+                }
+                Action::Import { path } => dialog_import::render(ui, path),
+                Action::Export {
+                    path, reference, ..
+                } => dialog_export::render(ui, path, reference),
+                Action::Tag { source, .. } => dialog_tag::render(ui, source, &mut review.input),
+                Action::Remove {
+                    id,
+                    reference,
+                    tag_only,
+                } => {
+                    dialog_confirm_remove::render(
+                        ui,
+                        reference.as_deref().unwrap_or(id),
+                        *tag_only,
+                    );
+                }
+            }
+            if let Some(error) = &review.error {
+                ui.colored_label(page::theme(ui).danger, error);
+            }
+            if stale {
+                ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
+            }
+            if compact_form.is_some() {
+                ui.add_space(5.0);
+            }
+            let pull_label;
+            let title = if pull {
+                pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
+                &pull_label
+            } else {
+                review.action.label()
+            };
+            if resource_footer(ui, title, themed_form, !stale, &mut close, "Wait for the engine connection.") {
+                let result = submit(
+                    engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret),
+                );
+                close |= self.jobs.record(result, &mut review.error);
+            }
+        });
+        if close {
+            self.review = None;
+            self.catalog = Default::default();
+        }
+        refreshed
+    }
+}

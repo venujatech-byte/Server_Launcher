@@ -1,0 +1,281 @@
+//! Read the Compose model and project status, then project only safe fields for the UI.
+
+use super::{ports::{port, port_caption, Port}, compose_query, config_model::ConfigModel, rows, transport::capture_with_cancel, valid_name, Project};
+use crate::docker::{image_actions::valid_reference, Engine};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+
+pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project, cancel: &AtomicBool) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+    let resolved = capture_with_cancel(
+        compose_query(engine, project.docker(engine, "config").args(["--format", "json"])),
+        "Could not verify the effective Compose config. Validate it and review again.",
+        Some(cancel),
+    )?;
+    Ok(Sha256::digest(resolved.as_bytes()).into())
+}
+
+pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> Result<Review, String> {
+    project.validate(&engine)?;
+    // Bind the redacted display to one stable effective config without retaining its contents.
+    let digest_before = effective_config_digest(&engine, project, cancel).ok();
+    let options = ["--no-interpolate", "--no-env-resolution"];
+    let output = capture_with_cancel(
+        compose_query(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
+        "Compose could not review this project. Check the file paths and Compose syntax. Raw diagnostics can include secrets.",
+        Some(cancel),
+    );
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => {
+            let help = capture_with_cancel(
+                compose_query(&engine, project.docker(&engine, "config").arg("--help")),
+                "Could not check Compose config support.",
+                Some(cancel),
+            );
+            if help.is_ok_and(|help| options.iter().any(|flag| !help.contains(flag))) {
+                return Err("Update Docker Compose to a version that supports review without interpolation and env-file resolution.".into());
+            }
+            return Err(error);
+        }
+    };
+    let model = ConfigModel::parse(&output, "Compose returned an unreadable config.")?;
+    drop(output);
+    let mut review = Review::from_model(&model.0);
+    drop(model);
+    if let Some(digest) = digest_before {
+        if effective_config_digest(&engine, project, cancel)? != digest {
+            return Err("The effective Compose config changed during review. Review it again.".into());
+        }
+        review.effective_digest = Some(digest);
+    }
+    if review.summary[1].is_none() {
+        // Compose assigns image names to build-only services.
+        let images = capture_with_cancel(
+            compose_query(&engine, project.docker(&engine, "config").args(options).arg("--images")),
+            "Compose image summary unavailable.",
+            Some(cancel),
+        );
+        review.summary[1] = images.ok().and_then(|output| {
+            let images = output.lines().map(str::trim).filter(|image| !image.is_empty())
+                .collect::<std::collections::BTreeSet<_>>();
+            images.iter().all(|image| valid_reference(image)).then_some(images.len())
+        });
+    }
+    match verified_service_status(&engine, project, cancel) {
+        Ok(status) => review.set_service_status(&status),
+        Err(error) => review.status_error = Some(error),
+    }
+    Ok(review)
+}
+
+fn verified_service_status(
+    engine: &Engine,
+    project: &Project,
+    cancel: &AtomicBool,
+) -> Result<Vec<ServiceStatus>, String> {
+    let output = capture_with_cancel(
+        compose_query(
+            engine,
+            project
+                .docker(engine, "ps")
+                .args(["--all", "--no-trunc", "--format", "json"]),
+        ),
+        "Compose service status is unavailable.",
+        Some(cancel),
+    )?;
+    let status = rows::<ServiceStatus>(&output)
+        .map_err(|_| "Compose returned unreadable service status.".to_owned())?;
+    verify_status_ids(
+        &status,
+        super::super::compose_actions::verified_container_ids(engine, project, cancel)?,
+    )?;
+    Ok(status)
+}
+
+pub(super) fn verify_status_ids(
+    status: &[ServiceStatus],
+    mut verified_ids: std::collections::HashSet<String>,
+) -> Result<(), String> {
+    if !status.iter().all(|row| verified_ids.remove(&row.id)) || !verified_ids.is_empty() {
+        return Err("Compose containers changed during review. Refresh to verify service status.".into());
+    }
+    Ok(())
+}
+
+pub(in crate::docker) fn observed_project_status(
+    engine: &Engine,
+    project: &Project,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let status = verified_service_status(engine, project, cancel)?;
+    let running = status.iter().filter(|row| row.state == "running").count();
+    Ok(format!(
+        "Current project inventory: {running} running of {} containers.",
+        status.len()
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct ServiceStatus {
+    #[serde(rename = "ID")]
+    pub(super) id: String,
+    pub(super) service: String,
+    pub(super) state: String,
+}
+
+pub(super) struct Service {
+    pub(super) name: String,
+    pub(super) source: String,
+    pub(super) ports: Vec<Port>,
+    pub(super) port_caption: String,
+    pub(super) port_tooltip: String,
+    pub(super) status: Option<(usize, usize)>,
+}
+
+pub(super) struct Review {
+    pub(super) services: Vec<Service>,
+    pub(super) service_names: String,
+    pub(super) port_count: usize,
+    pub(super) public_ports: Option<bool>,
+    pub(super) config: String,
+    pub(super) summary: [Option<usize>; 4],
+    pub(super) status_error: Option<String>,
+    pub(super) container_counts: Option<(usize, usize)>,
+    pub(super) effective_digest: Option<[u8; 32]>,
+}
+
+impl Review {
+    pub(super) fn set_service_status(&mut self, status: &[ServiceStatus]) {
+        // Verified project containers can outlive a service removed from the config.
+        let mut counts = std::collections::HashMap::new();
+        let mut running = 0;
+        for row in status {
+            let active = usize::from(row.state == "running");
+            running += active;
+            let count = counts.entry(row.service.as_str()).or_insert((0, 0));
+            count.0 += active;
+            count.1 += 1;
+        }
+        self.container_counts = Some((running, status.len()));
+        for service in &mut self.services {
+            service.status = Some(counts.get(service.name.as_str()).copied().unwrap_or_default());
+        }
+    }
+
+    pub(super) fn from_model(model: &Value) -> Self {
+        let mut services = Vec::new();
+        let mut service_names = String::new();
+        let mut port_count = 0;
+        let mut public_ports = Some(false);
+        let mut projection = BTreeMap::new();
+        let mut images = std::collections::BTreeSet::new();
+        let mut has_unnamed_build = false;
+        for (name, value) in model["services"].as_object().into_iter().flatten() {
+            if !valid_name(name, true) {
+                continue;
+            }
+            let image = value["image"]
+                .as_str()
+                .filter(|image| valid_reference(image));
+            let build = !value["build"].is_null();
+            if let Some(image) = image {
+                images.insert(image);
+            } else if build {
+                has_unnamed_build = true;
+            }
+            let ports = value["ports"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|value| {
+                    port(value).unwrap_or_else(|| Port {
+                        label: "Unresolved port mapping".into(),
+                        public: None,
+                    })
+                })
+                .collect::<Vec<_>>();
+            if !service_names.is_empty() {
+                service_names.push_str(", ");
+            }
+            service_names.push_str(name);
+            port_count += ports.len();
+            for port in &ports {
+                // Public takes priority over unknown, then loopback.
+                if port.public != Some(false) && public_ports != Some(true) {
+                    public_ports = port.public;
+                }
+            }
+            let mut safe = json!({
+                "image": image,
+                "build": build,
+                "ports": ports.iter().map(|port| &port.label).collect::<Vec<_>>(),
+            });
+            for sensitive in [
+                "environment",
+                "env_file",
+                "secrets",
+                "configs",
+                "labels",
+                "command",
+                "entrypoint",
+            ] {
+                if value.get(sensitive).is_some() {
+                    safe[sensitive] = json!("[redacted]");
+                }
+            }
+            projection.insert(name, safe);
+            let captions = ports.iter().map(port_caption).collect::<Vec<_>>();
+            services.push(Service {
+                name: name.clone(),
+                source: image.map(str::to_owned).unwrap_or_else(|| {
+                    if build {
+                        "Build from project".into()
+                    } else {
+                        "Unavailable".into()
+                    }
+                }),
+                port_caption: if captions.is_empty() { "—".into() } else { captions.join(" · ") },
+                port_tooltip: captions.join("\n"),
+                ports,
+                status: None,
+            });
+        }
+        let names = |field: &str| {
+            model[field]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| name)
+                .filter(|name| valid_name(name, true))
+                .collect::<Vec<_>>()
+        };
+        let networks = names("networks");
+        let volumes = names("volumes");
+        let summary = [
+            Some(services.len()),
+            (!has_unnamed_build).then_some(images.len()),
+            Some(volumes.len()),
+            Some(networks.len()),
+        ];
+        let config = serde_json::to_string_pretty(&json!({
+            "services": projection,
+            "networks": networks,
+            "volumes": volumes,
+        }))
+        .unwrap_or_default();
+        Self {
+            services,
+            service_names,
+            port_count,
+            public_ports,
+            config,
+            summary,
+            status_error: None,
+            container_counts: None,
+            effective_digest: None,
+        }
+    }
+}

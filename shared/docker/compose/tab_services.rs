@@ -1,0 +1,170 @@
+//! Draw Compose service totals, status, and published ports.
+
+use super::review::{Review, Service};
+use crate::docker::{
+    page,
+    ui_kit::{chip, detail_card},
+};
+use egui::{RichText, Ui};
+
+pub(super) fn render(ui: &mut Ui, review: &Review) {
+    if let Some(error) = &review.status_error {
+        ui.colored_label(page::theme(ui).warning, error);
+    }
+    if review.services.is_empty() {
+        ui.label("The config has no available service definitions.");
+        return;
+    }
+    summary(ui, review);
+    service_rows(ui, &review.services);
+    if review.public_ports != Some(false) {
+        ui.colored_label(page::theme(ui).warning, "Published ports can bypass host firewall rules.");
+    }
+}
+
+fn summary(ui: &mut Ui, review: &Review) {
+    let p = page::theme(ui);
+    let port_note = match review.public_ports {
+        Some(true) => "Public binding",
+        None => "Exposure unknown",
+        Some(false) if review.port_count == 0 => "No mappings",
+        Some(false) => "Loopback only",
+    };
+    let counts = review.container_counts;
+    let running = counts.map_or("—".to_owned(), |(running, total)| {
+        format!("{running} of {total}")
+    });
+    let metrics = [
+        ("Services", review.services.len().to_string(), review.service_names.as_str()),
+        (
+            "Running",
+            running,
+            if counts.is_none() {
+                "Status unavailable"
+            } else {
+                ""
+            },
+        ),
+        ("Published ports", review.port_count.to_string(), port_note),
+    ];
+    let columns = if ui.available_width() >= 300.0 { 3 } else { 1 };
+    for row in metrics.chunks(columns) {
+        ui.columns(row.len(), |columns| {
+            for (column, (label, value, note)) in columns.iter_mut().zip(row) {
+                detail_card(column, |ui| {
+                    ui.set_min_height(52.0);
+                    page::truncated(ui, RichText::new(*label).small().color(p.text_muted))
+                        .on_hover_text(*label);
+                    ui.label(RichText::new(value).strong());
+                    if *label == "Running" {
+                        if let Some((running, total)) = counts.filter(|&(_, total)| total > 0) {
+                            let (track, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 3.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(track, 2.0, p.bg_button);
+                            let mut fill = track;
+                            fill.set_width(track.width() * running as f32 / total as f32);
+                            ui.painter().rect_filled(fill, 2.0, p.success);
+                        }
+                    }
+                    if !note.is_empty() {
+                        page::truncated(ui, RichText::new(*note).small().color(p.text_muted))
+                            .on_hover_text(*note);
+                    }
+                });
+            }
+        });
+    }
+}
+
+pub(super) fn status_chip(ui: &mut Ui, counts: Option<(usize, usize)>, p: &crate::theme::ThemePalette) {
+    match counts {
+        None => chip(ui, "Unavailable", p.text_muted),
+        Some((0, 0)) => chip(ui, "Not created", p.text_muted),
+        Some((0, total)) => chip(ui, &format!("○ Stopped 0/{total}"), p.text_muted),
+        Some((running, total)) => {
+            let color = if running == total { p.success } else { p.warning };
+            chip(ui, &format!("● Running {running}/{total}"), color);
+        }
+    }
+}
+
+fn service_rows(ui: &mut Ui, services: &[Service]) {
+    let table_width = ui.available_width().max(430.0);
+    egui::ScrollArea::horizontal()
+        .id_salt("compose-service-table")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_width(table_width);
+            service_table(ui, services, table_width);
+        });
+}
+
+fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {
+    let p = page::theme(ui);
+    let width = table_width - 54.0;
+    let widths = [width * 0.19, width * 0.28, width * 0.25, width * 0.28];
+    page::table_header(ui, ["Service", "Image", "Status", "Ports"], widths);
+    let row_height = ui.spacing().interact_size.y;
+    let badge_height = ui.text_style_height(&egui::TextStyle::Small) + 4.0;
+    let centered = egui::Layout::left_to_right(egui::Align::Center);
+    for service in services {
+        ui.push_id(&service.name, |ui| {
+            egui::Frame::none()
+                .fill(p.bg_subtle)
+                .rounding(10.0)
+                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), row_height),
+                        centered,
+                        |ui| {
+                            page::table_label(
+                                ui,
+                                widths[0],
+                                egui::Label::new(RichText::new(&service.name).strong()),
+                            )
+                            .on_hover_text(&service.name);
+                            page::cell(ui, &service.source, widths[1], p.text_primary);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(widths[2], badge_height),
+                                centered,
+                                |ui| {
+                                    ui.set_min_width(widths[2]);
+                                    status_chip(ui, service.status, &p);
+                                },
+                            );
+                            page::table_label(
+                                ui,
+                                widths[3],
+                                egui::Label::new(RichText::new(&service.port_caption).monospace()),
+                            )
+                            .on_hover_text(&service.port_tooltip);
+
+                            crate::docker::ui_kit::row_menu(ui, |ui| {
+                                if ui.button("Copy service name").clicked() {
+                                    ui.ctx().copy_text(service.name.clone());
+                                    ui.close_menu();
+                                }
+                                if !service.ports.is_empty()
+                                    && ui.button("Copy port mappings").clicked()
+                                {
+                                    ui.ctx().copy_text(
+                                        service
+                                            .ports
+                                            .iter()
+                                            .map(|port| port.label.as_str())
+                                            .collect::<Vec<_>>()
+                                            .join("\n"),
+                                    );
+                                    ui.close_menu();
+                                }
+                            });
+                        },
+                    );
+                });
+        });
+    }
+}

@@ -1,0 +1,177 @@
+//! Coordinate the networks inventory and its action dialogs.
+
+mod actions;
+mod dialog_confirm;
+mod dialog_connect;
+mod dialog_create;
+mod dialog_disconnect;
+mod dialog_remove;
+mod backend;
+mod tab_overview;
+mod view;
+#[cfg(test)]
+mod tests;
+
+use backend::*;
+
+use super::{
+    containers::{cell, chip},
+    ui_kit::requests::{refresh_due, Read},
+    jobs::{Job, JobOutput, JobQueue, JobTarget, Mutations, Preflight},
+    page, Engine,
+};
+use egui::{RichText, Ui};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    Compose,
+    System,
+}
+
+#[derive(Clone)]
+enum Action {
+    Create {
+        name: String,
+    },
+    Remove {
+        network: Network,
+    },
+    Connect {
+        network: Network,
+        container: Option<(String, String)>,
+    },
+    Disconnect {
+        network: Network,
+        container: (String, String),
+    },
+}
+
+impl Action {
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "Create Network",
+            Self::Remove { .. } => "Remove Network",
+            Self::Connect { .. } => "Connect Container",
+            Self::Disconnect { .. } => "Disconnect Container",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Networks {
+    target: Option<JobTarget>,
+    inventory: Option<Inventory>,
+    pending: Option<Read<Inventory>>,
+    refreshed: Option<(Instant, u64)>,
+    pub(super) error: Option<String>,
+    search: String,
+    filter: Filter,
+    visible: page::FilteredIndex<Filter>,
+    selected: Option<String>,
+    form: Option<Action>,
+    form_error: Option<String>,
+    records: Mutations,
+}
+
+impl Networks {
+    pub fn invalidate(&mut self) {
+        self.refreshed = None;
+    }
+
+    pub(super) fn pause_reads(&mut self) {
+        if self.pending.take().is_some() {
+            self.invalidate();
+        }
+    }
+
+    pub fn close_form(&mut self) {
+        self.form = None;
+        self.form_error = None;
+    }
+
+    pub fn open_create(&mut self, engine: &Engine) {
+        self.switch_target(engine.job_target());
+        self.open(Action::Create {
+            name: String::new(),
+        });
+    }
+
+    fn open(&mut self, form: Action) {
+        self.form = Some(form);
+        self.form_error = None;
+    }
+
+    fn switch_target(&mut self, target: JobTarget) {
+        if self.target.as_ref() != Some(&target) {
+            let records = std::mem::take(&mut self.records);
+            *self = Self {
+                target: Some(target),
+                records,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        revision: u64,
+        queue: &mut JobQueue,
+        stale: bool,
+        tabs: Option<egui::Rect>,
+    ) -> Option<String> {
+        let target = engine.job_target();
+        self.switch_target(target.clone());
+        let update = self.records.poll(&target);
+        let busy = update.busy;
+        if let Some(job) = update.latest {
+            job.show_operation(ui, "Network", "Outcome unknown. Refresh before trying again.",
+                "Docker refused the network operation. Refresh and check the selected network and container.");
+        }
+        if update.changed {
+            self.invalidate();
+        }
+        if let Some(inventory) = Read::poll_inventory(&mut self.pending, &mut self.error, &mut self.visible) {
+            if self.selected.as_ref().is_some_and(|id| {
+                !inventory.networks.iter().any(|network| &network.id == id)
+            }) {
+                self.selected = None;
+                self.close_form();
+            }
+            self.inventory = Some(inventory);
+        }
+        if !stale && self.pending.is_none()
+            && refresh_due(ui, &mut self.refreshed, revision, Duration::from_secs(2))
+        {
+            self.pending = Some(Read::start(ui, engine, inventory));
+        }
+
+        let blocked = stale || busy || self.error.is_some();
+        let (mut selection, mut action, mut focus) = (None, None, None);
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
+            page::Pane::List => selection = self.list(ui),
+            page::Pane::Detail => (action, focus) = self.details(ui, blocked),
+        });
+        if let Some(id) = selection {
+            if self.selected.as_deref() != Some(&id) {
+                self.close_form();
+            }
+            self.selected = Some(id);
+        }
+        if let Some(action) = action {
+            self.open(action);
+        }
+        self.confirm(ui, engine, engine_name, queue, blocked);
+        focus
+    }
+
+}

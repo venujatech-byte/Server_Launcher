@@ -48,6 +48,11 @@ fn viewport_id() -> egui::ViewportId {
 type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn idle_for_close(&self) -> bool {
+        self.state.try_lock().is_ok_and(|s| !s.open)
+    }
+
     pub(crate) fn open(
         &mut self,
         ctx: &Context,
@@ -58,18 +63,7 @@ impl LogsWindow {
         let mut state = self.state.lock().unwrap();
         let was_open = state.open;
         if !was_open || state.machine != machine {
-            let replacement = Viewer {
-                open: true,
-                machine,
-                wrap: state.wrap,
-                timestamps: state.timestamps,
-                show_filters: state.show_filters,
-                machines: std::mem::take(&mut state.machines),
-                scroll_generation: state.scroll_generation.wrapping_add(1),
-                ..Viewer::default()
-            };
-            retire(std::mem::replace(&mut *state, replacement));
-            launcher_logs::request_recent_history(&state.machine, state.history_from);
+            state.select_machine(machine);
         }
         state.caption = caption;
         state.configured_servers = servers.into_iter().collect();
@@ -127,6 +121,7 @@ impl LogsWindow {
                             state.render(ctx);
                         }
                         if !state.open {
+                            state.release_machine();
                             // The parent owns this viewport and must stop declaring it.
                             ctx.request_repaint_of(egui::ViewportId::ROOT);
                         }
@@ -176,15 +171,17 @@ enum Range {
     Week,
     Custom,
     Recent,
+    All,
 }
 
-const RANGES: [(Range, &str); 6] = [
+const RANGES: [(Range, &str); 7] = [
     (Range::QuarterHour, "Last 15 min"),
     (Range::Hour, "Last hour"),
     (Range::Today, "Today"),
     (Range::Week, "Last 7 days"),
     (Range::Custom, "Custom range"),
     (Range::Recent, "Last 24 hours"),
+    (Range::All, "All retained"),
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -268,6 +265,7 @@ impl Filters {
                     date.with_timezone(&Utc)
                 }),
             Range::Week => now - ChronoDuration::days(7),
+            Range::All => return Ok((None, None)),
             Range::Custom => {
                 let (start, end) = (parse_date(&self.from)?, parse_date(&self.until)?);
                 if matches!((start, end), (Some(start), Some(end)) if start > end) {
@@ -381,61 +379,57 @@ fn run_id(entry: &Entry) -> Option<u64> {
 fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, String> {
     let search = Search::new(filters)?;
     let (since, until) = filters.bounds().map_err(str::to_owned)?;
-    let mut results = Results {
-        total: all.len(),
-        ..Default::default()
-    };
-    let mut matching_output = BTreeSet::new();
-    // The logger snapshot already resolves command updates by entry ID.
-    let mut statuses = HashMap::new();
-    let has_query = !matches!(search, Search::Empty);
     let start = all.partition_point(|entry| since.is_some_and(|since| entry.ts < since));
     let end = all.partition_point(|entry| until.is_none_or(|until| entry.ts <= until));
-    for entry in all {
-        if let Some(id) = run_id(entry) {
-            match entry.kind {
-                Kind::Output => {
-                    results.output.entry(id).or_default().push(entry.clone());
-                    if has_query
-                        && since.is_none_or(|since| entry.ts >= since)
-                        && until.is_none_or(|until| entry.ts <= until)
-                        && search.matches(&entry.message)
-                    {
-                        matching_output.insert(id);
-                    }
+    let scope = &all[start..end];
+    let mut results = Results {
+        total: scope.len(),
+        ..Default::default()
+    };
+    // A run may start before the selected interval. Only status exclusions
+    // require looking up such a parent for the output inside that interval.
+    let mut statuses = HashMap::new();
+    if !filters.statuses.is_empty() {
+        for run in all[..end].iter().filter_map(|e| e.command.as_ref()) {
+            statuses.insert(run.run_id, run.status);
+        }
+    }
+    let mut matching_output = BTreeSet::new();
+    if !matches!(search, Search::Empty) {
+        for entry in scope {
+            if entry.kind == Kind::Output && search.matches(&entry.message) {
+                if let Some(id) = run_id(entry) {
+                    matching_output.insert(id);
                 }
-                Kind::Command => {
-                    if let Some(run) = &entry.command {
-                        statuses.insert(
-                            id,
-                            match run.status {
-                                Status::Killed => Status::Failed,
-                                status => status,
-                            },
-                        );
-                    }
-                }
-                Kind::Log => {}
             }
         }
     }
-    for entry in &all[start..end] {
+    for entry in scope {
         let id = run_id(entry);
         if !(search.matches(&entry.message)
             || entry.kind == Kind::Command && id.is_some_and(|id| matching_output.contains(&id)))
         {
             continue;
         }
-        let status = id.and_then(|id| statuses.get(&id)).copied();
+        let status = entry
+            .command
+            .as_ref()
+            .map(|run| run.status)
+            .or_else(|| id.and_then(|id| statuses.get(&id).copied()))
+            .map(|status| {
+                if status == Status::Killed {
+                    Status::Failed
+                } else {
+                    status
+                }
+            });
         let chip_matches = filters.chip.includes(entry);
         let source_matches = !filters.sources.contains(&entry.source);
-        let server_matches = filters.servers.is_empty()
-            || entry
-                .server
-                .as_ref()
-                .is_some_and(|server| !filters.servers.contains(server));
-        let status_matches = filters.statuses.is_empty()
-            || status.is_some_and(|status| !filters.statuses.contains(&status));
+        let server_matches = entry
+            .server
+            .as_ref()
+            .is_none_or(|s| !filters.servers.contains(s));
+        let status_matches = status.is_none_or(|s| !filters.statuses.contains(&s));
         if chip_matches && server_matches && status_matches {
             *results.sources.entry(entry.source).or_default() += 1;
         }
@@ -469,10 +463,23 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
             Level::Debug => 6,
         }] += 1;
         if chip_matches {
+            if let Some(run) = &entry.command {
+                results.output.entry(run.run_id).or_default();
+            }
             results.entries.push(entry.clone());
         }
     }
-    // Snapshots are chronological, including the output grouped above.
+    // Keep command context in chronological order for expansion and copy.
+    // Never clone unrelated history or lines outside the selected interval.
+    if !results.output.is_empty() {
+        for entry in scope {
+            if entry.kind == Kind::Output {
+                if let Some(lines) = run_id(entry).and_then(|id| results.output.get_mut(&id)) {
+                    lines.push(entry.clone());
+                }
+            }
+        }
+    }
     if filters.group == Group::None && filters.sort == Sort::Time {
         if !filters.oldest {
             results.entries.reverse();
@@ -669,7 +676,8 @@ struct Viewer {
     applied: Option<Filters>,
     task: Option<mpsc::Receiver<FilterReply>>,
     next_poll: Instant,
-    refresh_requested: bool,
+    loading: Option<mpsc::Receiver<io::Result<()>>>,
+    history_error: Option<String>,
     last_scroll: Option<Instant>,
     last_filter: DateTime<Local>,
     new_logs: bool,
@@ -712,7 +720,8 @@ impl Default for Viewer {
             applied: None,
             task: None,
             next_poll: Instant::now(),
-            refresh_requested: false,
+            loading: None,
+            history_error: None,
             last_scroll: None,
             last_filter: Local::now(),
             new_logs: true,
@@ -728,7 +737,7 @@ impl Default for Viewer {
             laid_out: None,
             wrap_metrics: (760.0, true, 7.5, 16.0),
             detail: None,
-            history_from: Some(Utc::now() - ChronoDuration::hours(24)),
+            history_from: None,
             configured_servers: BTreeSet::new(),
             server_names: Vec::new(),
         }
@@ -807,11 +816,39 @@ impl Viewer {
         if self.task.is_some() {
             return;
         }
-        let filter_changed = self.applied.as_ref() != Some(&self.filters);
         let layout = self.layout_key();
         let layout_changed = self.laid_out.as_ref() != Some(&layout);
-        let manual_refresh = std::mem::take(&mut self.refresh_requested);
+        let manual_refresh = match self.loading.as_ref().map(mpsc::Receiver::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => false,
+            Some(reply) => {
+                self.history_error = match reply {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(format!(
+                        "Could not read saved logs: {error}. Refresh to retry."
+                    )),
+                    Err(_) => Some("Saved log read canceled. Refresh to retry.".into()),
+                };
+                self.loading = None;
+                self.applied = None;
+                true
+            }
+        };
+        let filter_changed = self.applied.as_ref() != Some(&self.filters);
         let refresh_due = manual_refresh || (!self.paused && now >= self.next_poll);
+        let wider = filter_changed
+            && self
+                .filters
+                .bounds()
+                .is_ok_and(|(from, _)| from < self.history_from);
+        if self.loading.is_none()
+            && (wider
+                || refresh_due
+                    && !manual_refresh
+                    && self.history_error.is_none()
+                    && launcher_logs::history_due(&self.machine))
+        {
+            self.reload_history();
+        }
         if refresh_due {
             self.next_poll = now
                 + if self.entries.len() >= 30_000 {
@@ -833,7 +870,7 @@ impl Viewer {
         };
         let expired = match self.filters.range {
             Range::Today => wall_now.date_naive() != self.last_filter.date_naive(),
-            Range::Custom => false,
+            Range::Custom | Range::All => false,
             _ => wall_now.signed_duration_since(self.last_filter) >= ChronoDuration::seconds(5),
         };
         let refilter = manual_refresh || filter_changed || (refresh_due && (changed || expired));
@@ -852,7 +889,7 @@ impl Viewer {
         if refilter {
             self.last_filter = wall_now;
         }
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let (revision, entries) =
                 if refilter && fetch_entries && launcher_logs::revision(&machine) != Some(revision)
                 {
@@ -916,7 +953,7 @@ impl Viewer {
                 self.header(ui, compact);
                 ui.add_space(4.0);
                 self.search_row(ui);
-                if let Some(error) = &self.error {
+                if let Some(error) = self.error.as_ref().or(self.history_error.as_ref()) {
                     ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
                         .on_hover_text(error);
                 }
@@ -990,6 +1027,8 @@ impl Viewer {
                             retire(std::mem::take(&mut self.results));
                             retire(std::mem::take(&mut self.entries));
                             retire(self.task.take());
+                            self.loading = None;
+                            self.history_error = None;
                             self.rows.clear();
                             self.expanded.clear();
                             self.applied = None;
@@ -1052,7 +1091,7 @@ impl Viewer {
             }
         }
         if scroll_idle.is_zero() {
-            if self.task.is_some() {
+            if self.task.is_some() || self.loading.is_some() {
                 ctx.request_repaint_after(LIVE_REFRESH);
             } else if !self.paused {
                 ctx.request_repaint_after(
@@ -1062,6 +1101,7 @@ impl Viewer {
                 );
             }
             if self.task.is_none()
+                && self.loading.is_none()
                 && (self.applied.as_ref() != Some(&self.filters)
                     || (self.error.is_none() && self.laid_out.as_ref() != Some(&self.layout_key())))
             {
@@ -1138,8 +1178,8 @@ impl Viewer {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let refresh =
                     icon_button(ui, lucide::REFRESH_CW, "Refresh logs", None, [26.0, 24.0]);
-                if refresh.clicked() {
-                    self.refresh_requested = true;
+                if refresh.clicked() && self.loading.is_none() {
+                    self.reload_history();
                     ui.ctx().request_repaint();
                 }
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
@@ -1152,21 +1192,10 @@ impl Viewer {
         });
         if let Some(index) = next {
             let (machine, caption, servers) = self.machines[index].clone();
-            let replacement = Self {
-                open: true,
-                machine,
-                caption,
-                machines: std::mem::take(&mut self.machines),
-                show_filters: self.show_filters,
-                wrap: self.wrap,
-                timestamps: self.timestamps,
-                scroll_generation: self.scroll_generation.wrapping_add(1),
-                configured_servers: servers.into_iter().collect(),
-                ..Self::default()
-            };
-            retire(std::mem::replace(self, replacement));
+            self.select_machine(machine);
+            self.caption = caption;
+            self.configured_servers = servers.into_iter().collect();
             self.refresh_server_names();
-            launcher_logs::request_recent_history(&self.machine, self.history_from);
             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
             ui.ctx().request_repaint();
         }
@@ -1223,11 +1252,7 @@ impl Viewer {
                 self.filters.regex = !self.filters.regex;
             }
             ui.label(RichText::new("Time").color(MUTED));
-            let previous = self.filters.range;
             select(ui, "logs-range", &mut self.filters.range, &RANGES, 136.0);
-            if self.filters.range != previous {
-                self.request_range();
-            }
             if control(
                 ui,
                 if self.paused {
@@ -1251,36 +1276,48 @@ impl Viewer {
                 ui.label(RichText::new("Local time").color(MUTED));
                 let width =
                     ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).clamp(80.0, 165.0);
-                let from = ui.add_sized(
+                ui.add_sized(
                     [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.from)
                         .hint_text("From YYYY-MM-DD HH:MM")
                         .vertical_align(egui::Align::Center),
                 );
-                let until = ui.add_sized(
+                ui.add_sized(
                     [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.until)
                         .hint_text("To YYYY-MM-DD HH:MM")
                         .vertical_align(egui::Align::Center),
                 );
-                if from.changed() || until.changed() {
-                    self.request_range();
-                }
             });
         }
     }
 
-    fn request_range(&mut self) {
-        if let Ok((start, _)) = self.filters.bounds() {
-            let wider = match (start, self.history_from) {
-                (None, Some(_)) => true,
-                (Some(start), Some(loaded)) => start < loaded - ChronoDuration::seconds(5),
-                _ => false,
-            };
-            if wider {
-                launcher_logs::request_history(&self.machine, start);
-                self.history_from = start;
-            }
+    fn release_machine(&mut self) {
+        launcher_logs::release_history(&self.machine);
+        let idle = Self {
+            machines: std::mem::take(&mut self.machines),
+            show_filters: self.show_filters,
+            wrap: self.wrap,
+            timestamps: self.timestamps,
+            scroll_generation: self.scroll_generation.wrapping_add(1),
+            ..Self::default()
+        };
+        retire(std::mem::replace(self, idle));
+    }
+
+    fn select_machine(&mut self, machine: Machine) {
+        if self.open {
+            self.release_machine();
+        }
+        self.open = true;
+        self.machine = machine;
+        self.reload_history();
+    }
+
+    fn reload_history(&mut self) {
+        if let Ok((from, _)) = self.filters.bounds() {
+            self.history_from = from;
+            self.loading = Some(launcher_logs::request_history(&self.machine, from));
         }
     }
 
@@ -1422,15 +1459,18 @@ impl Viewer {
         if self.rows.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    if self.applied.is_none() && self.task.is_some() {
+                    if self.loading.is_some() || self.applied.is_none() && self.task.is_some() {
                         ui.label(
                             RichText::new(format!("Loading logs for {}…", self.caption))
                                 .color(MUTED),
                         );
                     } else if self.results.total == 0 {
                         ui.label(
-                            RichText::new(format!("No logs recorded for {}.", self.caption))
-                                .color(MUTED),
+                            RichText::new(format!(
+                                "No logs for {} in this time range.",
+                                self.caption
+                            ))
+                            .color(MUTED),
                         );
                     } else {
                         ui.label(RichText::new("No logs match your filters").color(MUTED));
@@ -1468,7 +1508,7 @@ impl Viewer {
         self.new_logs = false;
         ui.spacing_mut().item_spacing.y = 0.0;
         let total_height = *self.row_positions.last().unwrap_or(&0.0);
-        let scroll = area.show_viewport(ui, |ui, viewport| {
+        area.show_viewport(ui, |ui, viewport| {
             ui.set_min_height(total_height);
             let start = self
                 .row_positions
@@ -1524,16 +1564,6 @@ impl Viewer {
                 self.expanded.insert(run);
             }
             ui.ctx().request_repaint();
-        }
-        let reached_older = if newest_from_top {
-            scroll.state.offset.y + scroll.inner_rect.height() >= scroll.content_size.y - 24.0
-                && scroll.state.offset.y > 24.0
-        } else {
-            scroll.state.offset.y < 12.0
-        };
-        if reached_older && self.history_from.is_some() {
-            self.history_from = None;
-            launcher_logs::request_history(&self.machine, None);
         }
     }
 
@@ -1801,7 +1831,7 @@ impl Viewer {
         self.copy_task = Some(receiver);
         let results = self.results.clone();
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let mut text = entry
                 .as_ref()
                 .map_or_else(String::new, |entry| entry.message.clone());
@@ -1823,15 +1853,21 @@ impl Viewer {
             ui.add(egui::Label::new(RichText::new(notice).color(MUTED)).truncate())
                 .on_hover_text(notice);
         }
-        let filters_ready = self.applied.as_ref() == Some(&self.filters)
+        let filters_ready = self.loading.is_none()
+            && self.history_error.is_none()
+            && self.applied.as_ref() == Some(&self.filters)
             && self.edited.is_none()
             && self.error.is_none();
-        let summary = RichText::new(format!(
-            "Showing {} of {} entries · {} filters active",
-            self.results.entries.len(),
-            self.results.total,
-            self.filters.active()
-        ))
+        let summary = RichText::new(if self.loading.is_some() {
+            "Loading saved logs…".to_owned()
+        } else {
+            format!(
+                "Showing {} of {} entries · {} filters active",
+                self.results.entries.len(),
+                self.results.total,
+                self.filters.active()
+            )
+        })
         .color(MUTED);
         if ui.available_width() >= 960.0 {
             ui.horizontal(|ui| {
@@ -1894,7 +1930,7 @@ impl Viewer {
                 let (sender, receiver) = mpsc::channel();
                 self.export_task = Some(receiver);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_file_name(format!("launcher-logs.{format}"))
                         .add_filter(format, &[format])
@@ -2538,6 +2574,79 @@ mod tests {
         };
         let positions = size_rows(&rows, &results, &layout);
         assert!(positions[2] - positions[1] > ROW_HEIGHT);
+    }
+
+    #[test]
+    fn exclusions_do_not_hide_unrelated_or_unassigned_events() {
+        let mut unassigned = (*entry(2, "", Level::Info, "launcher event")).clone();
+        unassigned.server = None;
+        let all = [
+            entry(1, "API", Level::Info, "server event"),
+            Arc::new(unassigned),
+        ];
+        let mut filters = Filters {
+            range: Range::Recent,
+            servers: BTreeSet::from(["API".into()]),
+            ..Default::default()
+        };
+        for statuses in [BTreeSet::new(), BTreeSet::from([Status::Failed])] {
+            filters.statuses = statuses;
+            let results = filter_entries(&all, &filters).unwrap();
+            assert_eq!(results.entries.len(), 1);
+            assert_eq!(results.entries[0].id, 2);
+            assert_eq!(results.sources[&Source::Launcher], 1);
+        }
+    }
+
+    #[test]
+    fn output_search_and_copy_respect_the_window_and_cross_boundary_status() {
+        let now = Utc::now();
+        let mut command = (*entry(1, "API", Level::Info, "build")).clone();
+        command.kind = Kind::Command;
+        command.ts = now - ChronoDuration::hours(2);
+        command.command = Some(launcher_logs::CommandRun {
+            run_id: 1,
+            cmd: "build".into(),
+            args: Vec::new(),
+            cwd: String::new(),
+            pid: None,
+            started_at: command.ts,
+            ended_at: Some(now),
+            duration_ms: None,
+            exit_code: None,
+            status: Status::Killed,
+        });
+        let line = |id, ts, text| {
+            let mut e = (*entry(id, "API", Level::Info, text)).clone();
+            e.ts = ts;
+            e.run_id = Some(1);
+            e.kind = Kind::Output;
+            Arc::new(e)
+        };
+        let all = [
+            Arc::new(command),
+            line(2, now - ChronoDuration::minutes(5), "first"),
+            line(3, now, "last"),
+        ];
+        let mut filters = Filters {
+            range: Range::Custom,
+            until: (now - ChronoDuration::minutes(1)).to_rfc3339(),
+            query: "first".into(),
+            ..Default::default()
+        };
+        let results = filter_entries(&all, &filters).unwrap();
+        assert_eq!(results.output[&1].len(), 1);
+        assert_eq!(results.output[&1][0].id, 2);
+        assert_eq!((results.total, results.entries.len()), (2, 2));
+        filters.query = "last".into();
+        assert!(filter_entries(&all, &filters).unwrap().entries.is_empty());
+        filters.query.clear();
+        filters.range = Range::Hour;
+        let results = filter_entries(&all, &filters).unwrap();
+        assert_eq!(results.entries.len(), 2);
+        assert!(results.output.is_empty());
+        filters.statuses.insert(Status::Failed);
+        assert!(filter_entries(&all, &filters).unwrap().entries.is_empty());
     }
 
     #[test]

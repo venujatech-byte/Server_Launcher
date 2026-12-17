@@ -1,0 +1,222 @@
+//! Draws the searchable container list and its row controls.
+
+use super::{
+    chip,
+    Containers, DetailTab, Filter, RowAction,
+};
+use crate::docker::page;
+use egui::{RichText, Ui};
+
+fn columns(available: f32, spacing: f32) -> [f32; 4] {
+    // Leave room for row padding, the scroll bar, and the menu button.
+    let width = (available - 56.0 - spacing).max(0.0);
+    let status = if width >= 290.0 {
+        94.0
+    } else if width >= 160.0 {
+        76.0
+    } else {
+        0.0
+    };
+    let image = if width >= 290.0 { width * 0.25 } else { 0.0 };
+    let ports = if width >= 435.0 { width * 0.28 } else { 0.0 };
+    let name = crate::docker::ui_kit::name_width(width, spacing, &[status, image, ports]);
+    [name, status, image, ports]
+}
+
+impl Containers {
+    pub(super) fn list(
+        &mut self,
+        ui: &mut Ui,
+        stale: bool,
+        busy: bool,
+        remote: bool,
+    ) -> Option<(String, RowAction)> {
+        let mut chosen = None;
+        egui::Frame::none()
+            .fill(page::theme(ui).bg_card)
+            .rounding(12.0)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        for (filter, label, count) in [
+                            (Filter::Stopped, "Stopped", self.stopped_count),
+                            (Filter::Running, "Running", self.running_count),
+                            (Filter::All, "All", self.rows.len()),
+                        ] {
+                            let caption =
+                                if self.count().is_some() && ui.max_rect().width() >= 390.0 {
+                                    format!("{label}  {count}")
+                                } else {
+                                    label.into()
+                                };
+                            page::filter(ui, &mut self.filter, filter, &caption);
+                        }
+                        crate::docker::ui_kit::search_field(
+                            ui,
+                            &mut self.search,
+                            "Search by name, image or port",
+                            ui.available_width(),
+                        );
+                    },
+                );
+                let loading = self.rows.is_empty() && self.inventory.is_some();
+                page::inventory_status(ui, self.inventory_error.as_deref(), loading, "Loading containers…");
+                if self.rows.is_empty() {
+                    if !loading && self.inventory_error.is_none() {
+                        ui.label("No containers on this engine.");
+                    }
+                    return;
+                }
+                if self.visible.update(
+                    &self.search,
+                    self.filter,
+                    &self.rows,
+                    |row, filter, search| {
+                        let state = match filter {
+                            Filter::All => true,
+                            Filter::Running => row.state == "running",
+                            Filter::Stopped => row.is_stopped(),
+                        };
+                        state
+                            && (search.is_empty()
+                                || row.name.to_lowercase().contains(search)
+                                || row.image.to_lowercase().contains(search)
+                                || row.id.contains(search)
+                                || row.ports.to_ascii_lowercase().contains(search))
+                    },
+                ) {
+                    self.public_visible = self
+                        .visible
+                        .rows
+                        .iter()
+                        .any(|&index| self.rows[index].scope().0);
+                }
+                if self.visible.rows.is_empty() {
+                    ui.label("No containers match these filters.");
+                    return;
+                }
+                let p = page::theme(ui);
+                let widths = columns(ui.available_width(), ui.spacing().item_spacing.x);
+                let [name_width, status_width, image_width, ports_width] = widths;
+                let labels = ["Container", "Status", "Image", "Ports"];
+                page::table_header(ui, std::array::from_fn(|i| {
+                    if i == 0 || widths[i] > 0.0 { labels[i] } else { "" }
+                }), widths);
+                let label_height = ui.text_style_height(&egui::TextStyle::Body);
+                let small_height = ui.text_style_height(&egui::TextStyle::Small);
+                let two_lines = (label_height + small_height + 2.0).ceil();
+                let content_height = (two_lines + 6.0).max(ui.spacing().interact_size.y);
+                let row_height = content_height + 8.0;
+                let footer_height = if self.public_visible { 48.0 } else { 24.0 };
+                egui::ScrollArea::vertical()
+                    .max_height((ui.available_height() - footer_height).max(0.0))
+                    .show_rows(ui, row_height, self.visible.rows.len(), |ui, range| {
+                        for index in range {
+                            let row = &self.rows[self.visible.rows[index]];
+                            if page::table_row(
+                                ui,
+                                &row.id,
+                                &row.name,
+                                index,
+                                self.selected.as_deref() == Some(&row.id),
+                                !stale,
+                                content_height,
+                                |ui| {
+                                    let name_height = if row.status.is_empty() {
+                                        label_height
+                                    } else {
+                                        two_lines
+                                    };
+                                    page::column(ui, name_width, name_height, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        page::truncated(ui, RichText::new(&row.name).strong().color(p.text_primary))
+                                            .on_hover_text(&row.name);
+                                        if !row.status.is_empty() {
+                                            page::truncated(ui, RichText::new(&row.status).small().color(p.text_muted));
+                                        }
+                                    });
+                                    let color = match row.state.as_str() {
+                                        "running" => p.success,
+                                        "paused" | "restarting" => p.warning,
+                                        _ => p.text_muted,
+                                    };
+                                    if status_width > 0.0 {
+                                        page::column(ui, status_width, small_height + 4.0, |ui| {
+                                            let state = match row.state.as_str() {
+                                                "running" => "Running",
+                                                "exited" | "dead" | "created" => "Stopped",
+                                                "paused" => "Paused",
+                                                "restarting" => "Restarting",
+                                                state => state,
+                                            };
+                                            let dot =
+                                                if row.state == "running" { "●" } else { "○" };
+                                            chip(ui, &format!("{dot} {state}"), color);
+                                        });
+                                    }
+                                    if image_width > 0.0 {
+                                        page::cell(ui, &row.image, image_width, p.text_primary);
+                                    }
+                                    let (public, label) = row.scope();
+                                    if ports_width > 0.0 {
+                                        let color = if public { p.warning } else { p.text_primary };
+                                        let ports_height = if label.is_some() {
+                                            two_lines
+                                        } else {
+                                            label_height
+                                        };
+                                        page::column(ui, ports_width, ports_height, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            page::truncated(ui, RichText::new(row.port_text()).monospace().color(color))
+                                                .on_hover_text(&row.ports);
+                                            if let Some(label) = label {
+                                                page::truncated(
+                                                    ui,
+                                                    RichText::new(label).small().color(if public { p.warning } else { p.text_muted }),
+                                                );
+                                            }
+                                        });
+                                    }
+                                    if let Some(action) = super::row_menu::show(
+                                        ui, row, widths, color, stale,
+                                        !stale && !busy && self.inventory_error.is_none(), remote,
+                                    ) {
+                                        chosen = Some((row.id.clone(), action));
+                                    }
+                                },
+                            ) {
+                                chosen =
+                                    Some((row.id.clone(), RowAction::Show(DetailTab::Overview)));
+                            }
+                        }
+                    });
+                let visible = self.visible.rows.len();
+                let total = self.rows.len();
+                let summary = if visible != total {
+                    format!("Showing {visible} of {total} containers")
+                } else if visible == 1 {
+                    "1 container".to_owned()
+                } else if self.running_count == total {
+                    format!("{total} containers, all running")
+                } else {
+                    format!("{total} containers")
+                };
+                ui.label(RichText::new(summary).small().color(p.text_muted));
+                if self.public_visible {
+                    ui.label(
+                        RichText::new("Public bindings can bypass host firewall rules.")
+                            .small()
+                            .color(p.warning),
+                    );
+                }
+            });
+        chosen
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,15 @@
+# Remote script sudo handoff
+
+## F-740: script password into verified SSH stdin
+
+Both former remote-script implementations interpolated a sudo password into a remote shell command. The dedicated pipe path forces an already trusted SSH host key and disables PTY allocation, including settings inherited from SSH configuration. The password is one line of stdin, not command-line text, a shell here-doc payload, or a sudo password environment variable. The remote setup reads it with `IFS= read -r`, uses a private mode-0700 random directory and a mode-0600 data file, and leaves a helper and a PATH-local sudo adapter containing no password. They are removed on normal completion or handled signals. Remote scripts receive EOF on stdin on this path. Regular PATH-resolved sudo is supported; absolute sudo, custom shell flags, alternative privilege providers, restricted policies or a no-exec /tmp may need manual setup. Do not use this on a host you do not trust. A hard interruption can leave a private file; the remote account and its administrators are still trusted.
+
+Checks: locked all-target Cargo check on Linux and Windows GNU; shell syntax; synthetic loopback OpenSSH on 127.0.0.1 with transient keys and a fake sudo adapter. The fixture compared exact password bytes without printing them, verified directory/file modes, script stdin EOF, exit status and cleanup. A separate shell-only fixture rejected truncated passwords. No real privileged command, user PC, or live host was used. Native sudo policy and interrupted cleanup still require a disposable host test.
+
+## F-741: existing stdin credential consumers
+
+Remote reboot, shutdown, process-control fallback, service administration, and desktop setup credential input now also select the verified, non-PTY SSH builder where they send authentication data. Plain commands keep their previous builder. Validate the sudo line before piping to avoid truncated/extra data; an absent credential preserves the existing passwordless flow. Local privilege handling and Docker source were not changed. This is a stricter transport requirement, so an unknown SSH key must be trusted separately before privileged use. Locked Linux and GNU Windows workspace checks passed; no real process control, reboot, or native sudo action ran.
+
+## F-742: redact the in-app remote script console
+
+The centralized log path already scrubs registered secrets, but the in-app script console used the unchanged stream. Apply the same per-run redaction to displayed stdout/stderr without changing the bytes consumed by the stream reader. Wipe the in-memory list of registered redaction strings when the final run handle is dropped. This protects recognized literal copies in the console; it is not a guarantee against a script or untrusted host deliberately transforming a secret or recording it itself. A disposable Linux launcher-core fixture passed for a registered synthetic secret and an unaffected ordinary line; locked Linux and GNU Windows workspace checks passed.

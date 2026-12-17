@@ -1,0 +1,75 @@
+//! Render the resource list, details, and attachment state.
+
+use super::*;
+
+impl Volumes {
+    pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
+        let mut chosen = None;
+        page::panel(ui, |ui| {
+            self.filter.show(ui, &mut self.search, "Search volumes");
+            let loading = self.current.is_none() && self.pending.is_some();
+            page::inventory_status(ui, self.list_error.as_deref(), loading, "Loading volumes…");
+            let Some(inventory) = &self.current else { return };
+            if let Err(error) = &inventory.attachments {
+                ui.colored_label(page::theme(ui).warning, error);
+            }
+            if inventory.rows.is_empty() {
+                ui.label("No volumes on this engine.");
+                return;
+            }
+            let width = (ui.available_width() - 34.0).max(0.0);
+            let name_width = width * 0.39;
+            let driver_width = width * 0.19;
+            let used_width = width - name_width - driver_width;
+            page::table_header(ui, ["Volume", "Driver", "Used by"], [name_width, driver_width, used_width]);
+            self.visible.update(
+                &self.search,
+                self.filter,
+                &inventory.rows,
+                |row, filter, query| {
+                    let used = inventory.attachments_for(&row.name).map(|items| !items.is_empty());
+                    filter.matches(used) && row.name.to_lowercase().contains(query)
+                },
+            );
+            if self.visible.rows.is_empty() {
+                ui.label("No volumes match these filters.");
+                return;
+            }
+            let row_content = ui.spacing().interact_size.y.max(20.0);
+            self.visible.show_rows(ui, "docker-volume-list", row_content, |ui, visible, source| {
+                let row = &inventory.rows[source];
+                let attached = inventory.attachments_for(&row.name);
+                let selected = self.selected.as_deref() == Some(&row.name);
+                if page::table_row(
+                    ui,
+                    &row.name,
+                    &row.name,
+                    visible,
+                    selected,
+                    !stale,
+                    row_content,
+                    |ui| {
+                        crate::docker::ui_kit::name_cell(ui, &row.name, name_width);
+                        cell(
+                            ui,
+                            &row.driver,
+                            driver_width,
+                            page::theme(ui).text_primary,
+                        );
+                        match attached {
+                            Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
+                            Some(items) => {
+                                let names = attachment_names(items);
+                                cell(ui, &names, used_width, page::theme(ui).success);
+                            }
+                            None => chip(ui, "Unknown", page::theme(ui).warning),
+                        }
+                    },
+                ) {
+                    chosen = Some(row.name.clone());
+                }
+            });
+        });
+        chosen
+    }
+}

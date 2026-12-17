@@ -207,6 +207,16 @@ packages. An active job runs through its native package manager and reports
 status in the Apps task log. Search results use matching installed app artwork
 when available.
 
+### Docker and Dockerize
+
+Use the **Docker** workspace in the native Linux and Windows editions to
+manage a local Docker engine or an engine on a saved Linux SSH host. Open
+**Dockerize** beside **Folder** in Servers to review Docker files and build
+an image for a supported Vite project.
+
+See the [Docker support matrix and troubleshooting guide](docs/docker/README.md)
+and [desktop verification procedures](docs/docker/VERIFICATION.md).
+
 ### 📊 System Resource & Port Monitoring
 - **Live Performance Metrics**: Real-time per-process **CPU %** and **RAM (MB)** utilization tracking with cached lookup for near-zero CPU scroll overhead.
 - **Top Apps & Process Properties**: Inspect resource-heavy processes, view detailed command arguments, working directories, open files, memory maps, and property files with responsive non-blocking background inspection.
@@ -255,30 +265,31 @@ when available.
 
 ```text
 Server_Launcher/
-├── server_launcher_rust/          # Native Rust + egui 0.29 Desktop Application
-│   ├── Cargo.toml                 # Dependencies & package configuration
-│   └── src/
-│       ├── main.rs                # Application entrypoint & runtime setup
-│       ├── app.rs                 # Primary GUI layouts, panels, and viewports
-│       ├── theme.rs               # 7-palette theme engine & visuals
-│       ├── service.rs             # Subprocess lifecycle, log pipes & metrics
-│       ├── systemd.rs             # SystemD unit controller, journalctl & unit creation
-│       ├── sensors.rs             # Hardware sensors collector (CPU/GPU power, battery, temps)
-│       ├── scripts.rs             # Custom script manager & execution runner
-│       ├── commands.rs            # Saved command vault & integrated terminal sessions
-│       ├── scanner.rs             # Local port scanner & sysinfo monitor
-│       ├── remote.rs              # Remote SSH connector & port inspector
-│       ├── remote_desktop/         # RDP/VNC profiles, viewers, input, clipboard, capture, tunnels
-│       ├── modals.rs              # Add/edit dialogs, SSH modal, Command Palette
-│       ├── autostart.rs           # System boot/login autostart (XDG & Windows)
-│       └── config.rs              # Configuration schema & JSON persistence
-│
-├── server_launcher_linux.py       # Python Tkinter Desktop GUI (Linux optimized)
-├── server_launcher.py             # Python Tkinter Desktop GUI (Cross-platform)
-├── server_launcher_tui.py         # Terminal User Interface edition
-├── install_desktop_icon.sh        # Linux desktop launcher installer (.desktop)
-├── servers.json                   # Saved server configurations & theme settings
-└── assets/                        # Application icons & branding assets
+├── Cargo.toml / Cargo.lock        # Shared workspace, release profile and dependency lock
+├── server_launcher_rust/
+│   ├── Cargo.toml                # Linux desktop package
+│   ├── src/                      # Entry point, UI, and Linux adapters
+│   └── web/                      # Original Linux Cockpit frontend
+├── server_launcher_windows/
+│   ├── Cargo.toml                # Windows desktop package
+│   ├── src/                      # Entry point, UI, and Windows adapters
+│   └── web/                      # Original Windows Cockpit frontend
+├── shared/
+│   ├── Cargo.toml                # Small launcher-core library
+│   ├── launcher_logs.rs          # Shared logging engine
+│   ├── config.rs                 # Saved configuration schema and persistence
+│   ├── service/                  # Process lifecycle, streams and health probes
+│   ├── systemd/                  # Service and unit management
+│   ├── procmgr/                  # Process inspection and native safeguards
+│   ├── scanner.rs                # Port and process inspection shared by both apps
+│   ├── remote_desktop/           # Shared backend protocols, tunnels and setup
+│   └── docker/                   # Docker engines, resources, jobs and Dockerize
+├── docs/                         # Architecture, audit and verification details
+├── server_launcher_linux.py       # Legacy Python desktop GUI (Linux)
+├── server_launcher.py             # Legacy Python desktop GUI (cross-platform)
+├── server_launcher_tui.py         # Legacy Python terminal UI
+├── install_desktop_icon.sh        # Linux desktop launcher installer
+└── assets/                        # Application icons and branding
 ```
 
 ---

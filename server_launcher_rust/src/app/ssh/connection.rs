@@ -1,5 +1,18 @@
 use super::*;
 
+fn needs_ssh_check(status: Option<&Result<String, String>>, manual: bool) -> bool {
+    status.is_none_or(|result| manual && result.is_err())
+}
+
+#[test]
+fn only_manual_refresh_retries_a_cached_ssh_failure() {
+    let timeout = Err("SSH probe exceeded its deadline".to_owned());
+    assert!(!needs_ssh_check(Some(&timeout), false));
+    assert!(needs_ssh_check(Some(&timeout), true));
+    assert!(!needs_ssh_check(Some(&Ok(String::new())), true));
+    assert!(needs_ssh_check(None, false));
+}
+
 impl LauncherApp {
     pub(in crate::app) fn remote_host_lifetime(&self, host: &SshRemoteHost) -> Option<Arc<()>> {
         if !self.ssh_hosts.iter().any(|configured| configured == host) {
@@ -36,6 +49,8 @@ impl LauncherApp {
     }
 
     pub(in crate::app) fn invalidate_remote_host(&mut self, id: &str) {
+        self.docker_page.retain_ssh_profiles(&self.ssh_hosts);
+        self.ssh_dockerize_projects.retain(|(host, _), _| host != id);
         self.remote_host_lifetimes.lock().unwrap().remove(id);
         self.clear_remote_host_caches(id);
         self.remote_services_user.remove(id);
@@ -52,17 +67,17 @@ impl LauncherApp {
         }
     }
 
-    pub(in crate::app) fn ensure_remote_connected(&self, host: &SshRemoteHost) {
+    pub(in crate::app) fn ensure_remote_connected(&self, host: &SshRemoteHost, manual: bool) {
         let is_testing = {
             let connecting = self.remote_connecting.lock().unwrap();
             connecting.contains(&host.id)
         };
-        let has_status = {
+        let needs_check = {
             let status = self.remote_connection_status.lock().unwrap();
-            status.contains_key(&host.id)
+            needs_ssh_check(status.get(&host.id), manual)
         };
 
-        if !is_testing && !has_status {
+        if !is_testing && needs_check {
             self.test_remote_host(host);
         }
     }
@@ -81,7 +96,7 @@ impl LauncherApp {
         let timeout = self.ssh_probe_timeouts.connection_test_seconds;
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
-        std::thread::spawn(move || {
+        launcher_core::runtime_work::spawn(move || {
             let res = test_ssh_connection(&host_clone, timeout);
             let lifetimes = lifetimes_arc.lock().unwrap();
             if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) { return; }
@@ -123,7 +138,7 @@ impl LauncherApp {
         let stopped = self.remote_stopped_servers.clone();
         let scanning = self.remote_scanning.clone();
         let lifetimes = self.remote_host_lifetimes.clone();
-        std::thread::spawn(move || loop {
+        launcher_core::runtime_work::spawn(move || loop {
             std::thread::sleep(request.0.saturating_duration_since(Instant::now()));
             let current = lifetimes.lock().unwrap();
             if !remote_host_lifetime_matches(&current, &host.id, &lifetime) { break; }
@@ -164,7 +179,12 @@ impl LauncherApp {
 
     pub(in crate::app) fn delete_ssh_host(&mut self, id: &str) {
         let Some(position) = self.ssh_hosts.iter().position(|host| host.id == id) else { return };
-        self.ssh_hosts.remove(position);
+        let removed = self.ssh_hosts.remove(position);
+        // Never tear down live work if the encrypted (or legacy) save failed.
+        if !self.try_persist_config() {
+            self.ssh_hosts.insert(position, removed);
+            return;
+        }
         self.desktop_sessions.close_host(id);
         self.machine_sidebar_tabs.remove(id);
         self.cancel_remote_commands(id);
@@ -194,6 +214,5 @@ impl LauncherApp {
         if self.selected_machine == id {
             self.selected_machine = "local".into();
         }
-        self.persist_config();
     }
 }

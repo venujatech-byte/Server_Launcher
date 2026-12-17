@@ -1,0 +1,153 @@
+//! Draws the selected Compose project header and dispatches detail tabs.
+
+use super::{dialog_project::blocked_request, transport::capture_with_cancel, *};
+
+impl Compose {
+    pub(super) fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, stale: bool) {
+        page::panel(ui, |ui| {
+            let Some(project) = self.selected.as_ref() else {
+                ui.label("Open or select a Compose project to review it.");
+                return;
+            };
+            let p = page::theme(ui);
+            ui.horizontal_wrapped(|ui| {
+                page::truncated(ui, RichText::new(&project.name).heading().strong())
+                    .on_hover_text(&project.name);
+                if let Some(review) = self.review.as_ref().and_then(|result| result.as_ref().ok()) {
+                    if review.container_counts.is_some() {
+                        tab_services::status_chip(ui, review.container_counts, &p);
+                    }
+                }
+                let host = engine_name
+                    .rsplit_once(" · ")
+                    .map_or(engine_name, |(name, _)| name);
+                ui.scope(|ui| chip(ui, &format!("{}  {host}", crate::lucide::SERVER), p.info))
+                    .response
+                    .on_hover_text(engine_name);
+            });
+            egui::Frame::none()
+                .fill(p.bg_input)
+                .rounding(9.0)
+                .inner_margin(5.0)
+                .show(ui, |ui| {
+                    for file in &project.files {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(p.text_muted, crate::lucide::FILE_TEXT);
+                            crate::docker::ui_kit::copy_value(ui, file, "Copy Compose file path");
+                        });
+                    }
+                });
+            self.actions.controls(
+                ui,
+                engine,
+                project,
+                stale,
+                self.review
+                    .as_ref()
+                    .and_then(|review| review.as_ref().ok()?.effective_digest),
+            );
+            self.actions.show_status(ui, engine, project);
+            let mut tabs = |ui: &mut Ui| {
+                page::detail_tab(ui, &mut self.detail, Detail::Services, "Services");
+                page::detail_tab(ui, &mut self.detail, Detail::Config, "Config");
+                page::detail_tab(ui, &mut self.detail, Detail::Logs, "Logs");
+            };
+            let mut review_clicked = false;
+            let mut controls = |ui: &mut Ui, reverse: bool| {
+                for validate in if reverse {
+                    [true, false]
+                } else {
+                    [false, true]
+                } {
+                    if validate {
+                        let blocked = blocked_request(
+                            stale,
+                            self.pending_validation.is_some(),
+                            "Validation is running.",
+                        );
+                        if page::action_clicked(
+                            ui, blocked.is_none(),
+                            page::focus_button(egui::Button::new(format!(
+                                "{}  Validate config",
+                                crate::lucide::SHIELD
+                            ))),
+                            blocked.unwrap_or_default(),
+                        ) {
+                            self.validation = None;
+                            let project = project.clone();
+                            self.pending_validation = Some(PendingRead::start(ui, engine, move |engine, cancel| {
+                                capture_with_cancel(compose_query(&engine, project.docker(&engine, "config").arg("--quiet")),
+                                    "Compose could not validate the config. Check the YAML, required variables and related files.", Some(cancel)).map(|_| ())
+                            }));
+                        }
+                    } else {
+                        let blocked = blocked_request(
+                            stale,
+                            self.pending_review.is_some(),
+                            "A config review is running.",
+                        );
+                        if page::action_clicked(
+                            ui, blocked.is_none(),
+                            page::focus_button(egui::Button::new(format!(
+                                "{}  Review config",
+                                crate::lucide::EYE
+                            ))),
+                            blocked.unwrap_or_default(),
+                        ) {
+                            review_clicked = true;
+                        }
+                    }
+                }
+            };
+            if ui.available_width() >= 455.0 {
+                ui.horizontal(|ui| {
+                    tabs(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        controls(ui, true)
+                    });
+                });
+            } else {
+                ui.horizontal_wrapped(tabs);
+                ui.horizontal_wrapped(|ui| controls(ui, false));
+            }
+            if review_clicked {
+                self.request_review(ui, engine, project.clone());
+            }
+            match &self.validation {
+                Some(Ok(())) => {
+                    ui.horizontal(|ui| chip(ui, "Config valid", p.success))
+                        .inner
+                }
+                Some(Err(error)) => {
+                    ui.colored_label(p.danger, error);
+                }
+                None if self.pending_validation.is_some() => {
+                    ui.spinner();
+                }
+                None => {}
+            }
+            if self.detail == Detail::Logs {
+                if let Some(project) = &self.selected {
+                    tab_logs::render(ui, &mut self.logs, engine, project, stale);
+                }
+                return;
+            }
+            self.logs.close();
+            egui::ScrollArea::vertical()
+                .id_salt("compose-details")
+                .max_height(ui.available_height())
+                .show(ui, |ui| match &self.review {
+                    Some(Ok(review)) if self.detail == Detail::Config => {
+                        tab_config::render(ui, review)
+                    }
+                    Some(Ok(review)) => tab_services::render(ui, review),
+                    Some(Err(error)) => {
+                        ui.colored_label(page::theme(ui).danger, error);
+                    }
+                    None => {
+                        ui.spinner();
+                    }
+                });
+        });
+    }
+}

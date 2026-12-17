@@ -1,0 +1,291 @@
+//! Detects Dockerize project metadata and supported package managers.
+
+mod manifests;
+mod remote;
+pub(in crate::docker) use remote::detect_remote;
+
+use crate::docker::context_upload::{is_link, open_regular};
+use serde_json::Value;
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+
+const CONFIG_LIMIT: u64 = 256 * 1024;
+const LOCK_LIMIT: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::docker) enum PackageManager {
+    Npm,
+    Yarn,
+    Pnpm,
+    Bun,
+}
+
+impl PackageManager {
+    fn parse(value: &str) -> Option<Self> {
+        match value.split('@').next()? {
+            "npm" => Some(Self::Npm),
+            "yarn" => Some(Self::Yarn),
+            "pnpm" => Some(Self::Pnpm),
+            "bun" => Some(Self::Bun),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::docker) enum LockStatus {
+    Locked {
+        manager: PackageManager,
+        file: &'static str,
+    },
+    Unlocked,
+    Conflicting,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::docker) struct Facts {
+    pub(in crate::docker) manifests: manifests::Manifests,
+    pub(in crate::docker) name: Option<String>,
+    pub(in crate::docker) manager: Option<PackageManager>,
+    pub(in crate::docker) lock: LockStatus,
+    pub(in crate::docker) node: Option<String>,
+    pub(in crate::docker) vite: bool,
+    pub(in crate::docker) framework: Option<&'static str>,
+    pub(in crate::docker) output: Option<String>,
+    pub(in crate::docker) manual_reason: Option<&'static str>,
+    pub(in crate::docker) existing_dockerfile: bool,
+    pub(in crate::docker) existing_ignore: bool,
+    pub(in crate::docker) existing_recipe_ignore: bool,
+    pub(in crate::docker) existing_compose: bool,
+}
+
+const LOCKS: &[(&str, PackageManager)] = &[
+    ("package-lock.json", PackageManager::Npm),
+    ("npm-shrinkwrap.json", PackageManager::Npm),
+    ("yarn.lock", PackageManager::Yarn),
+    ("pnpm-lock.yaml", PackageManager::Pnpm),
+    ("bun.lock", PackageManager::Bun),
+    ("bun.lockb", PackageManager::Bun),
+];
+
+const VITE_CONFIG: &[&str] = &[
+    "vite.config.js", "vite.config.mjs", "vite.config.cjs",
+    "vite.config.ts", "vite.config.mts", "vite.config.cts",
+];
+
+pub(in crate::docker) fn detect_local(root: &Path) -> Result<Facts, String> {
+    let metadata = fs::symlink_metadata(root).map_err(problem)?;
+    if !metadata.is_dir() || is_link(&metadata) {
+        return Err("Choose a regular project directory.".into());
+    }
+    let root = root.canonicalize().map_err(problem)?;
+    detect(
+        |name| project_file(&root, name).map(|item| item.is_some()),
+        |name, limit| {
+            let Some((path, metadata)) = project_file(&root, name)? else {
+                return Ok(None);
+            };
+            if metadata.len() > limit {
+                return Err(format!("{name} exceeds the detection size limit."));
+            }
+            let file = open_regular(&path, &metadata).map_err(problem)?;
+            let mut contents = String::new();
+            file.take(limit + 1)
+                .read_to_string(&mut contents)
+                .map_err(problem)?;
+            if contents.len() as u64 > limit {
+                return Err(format!("{name} grew beyond the detection size limit."));
+            }
+            Ok(Some(contents))
+        },
+    )
+}
+
+fn project_file(
+    root: &Path,
+    name: &str,
+) -> Result<Option<(std::path::PathBuf, fs::Metadata)>, String> {
+    let path = root.join(name);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !is_link(&metadata) => {
+            if !path.canonicalize().map_err(problem)?.starts_with(root) {
+                return Err(format!("{name} resolves outside the project."));
+            }
+            Ok(Some((path, metadata)))
+        }
+        Ok(_) => Err(format!("{name} must be a regular file inside the project.")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(problem(error)),
+    }
+}
+
+fn problem(error: io::Error) -> String {
+    format!("Could not read project metadata: {error}")
+}
+
+pub(in crate::docker) fn detect(
+    mut exists: impl FnMut(&str) -> Result<bool, String>,
+    mut read: impl FnMut(&str, u64) -> Result<Option<String>, String>,
+) -> Result<Facts, String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let mut read = |name: &str, limit| {
+        let text = read(name, limit)?;
+        if let Some(data) = &text {
+            digest.update(name.as_bytes());
+            digest.update(Sha256::digest(data.as_bytes()));
+        }
+        Ok::<_, String>(text)
+    };
+    let package = read("package.json", CONFIG_LIMIT)?
+        .map(|contents| {
+            serde_json::from_str::<Value>(&contents)
+                .map_err(|_| "package.json is not valid JSON.".to_owned())
+        })
+        .transpose()?;
+    if package.as_ref().is_some_and(|metadata| !metadata.is_object()) {
+        return Err("package.json must contain a JSON object.".into());
+    }
+    let metadata = package.as_ref().unwrap_or(&Value::Null);
+    let string = |value: &Value| value.as_str()
+        .filter(|value| !value.trim().is_empty()).map(str::to_owned);
+    let declared_manager = metadata.get("packageManager");
+    let declared = declared_manager.and_then(Value::as_str).and_then(PackageManager::parse);
+    let mut found = Vec::new();
+    for &entry in LOCKS {
+        if exists(entry.0)? { found.push(entry); }
+    }
+    let mut bad_npm_lock = false;
+    let lock = match found.as_slice() {
+        [] => LockStatus::Unlocked,
+        &[(file, manager)] if declared_manager.is_none() || declared == Some(manager) => {
+            if manager == PackageManager::Npm {
+                bad_npm_lock = read(file, LOCK_LIMIT)?
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    .and_then(|lock| lock["lockfileVersion"].as_u64())
+                    .is_none_or(|version| !(1..=3).contains(&version));
+            }
+            LockStatus::Locked { manager, file }
+        }
+        _ => LockStatus::Conflicting,
+    };
+    let manager = declared.or_else(|| match lock {
+        LockStatus::Locked { manager, .. } => Some(manager),
+        LockStatus::Unlocked if declared_manager.is_none() && package.is_some() => Some(PackageManager::Npm),
+        _ => None,
+    });
+    let dependency = |name: &str| {
+        ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .any(|group| metadata[group].get(name).is_some())
+    };
+    let vite = dependency("vite");
+    let framework = vite.then(|| {
+        [
+            ("react", "React + Vite"),
+            ("vue", "Vue + Vite"),
+            ("svelte", "Svelte + Vite"),
+            ("solid-js", "Solid + Vite"),
+        ]
+        .into_iter()
+        .find_map(|(package, label)| dependency(package).then_some(label))
+        .unwrap_or("Vite")
+    });
+    let mut vite_configs = Vec::new();
+    if vite {
+        for file in VITE_CONFIG {
+            if let Some(config) = read(file, CONFIG_LIMIT)? {
+                vite_configs.push(config);
+            }
+        }
+    }
+    let ssr = [
+        "next",
+        "nuxt",
+        "astro",
+        "@sveltejs/kit",
+        "@remix-run/dev",
+        "@vitejs/plugin-rsc",
+        "vite-plugin-ssr",
+        "vike",
+    ]
+    .iter()
+    .any(|name| dependency(name))
+        || metadata["scripts"]["build"].as_str().is_some_and(|script| {
+            script
+                .split_whitespace()
+                .any(|word| word == "--ssr" || word.starts_with("--ssr="))
+        })
+        || vite_configs.iter().any(|config| {
+            let compact: String = config.chars().filter(|ch| !ch.is_whitespace()).collect();
+            compact.contains("ssr:true") || compact.contains("ssrBuild:true")
+        });
+    let mut manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
+    let manual_reason = if package.is_none() {
+        Some("No package.json. Use an existing or manual Dockerfile.")
+    } else if lock == LockStatus::Conflicting {
+        Some("Package manager declarations and lockfiles conflict.")
+    } else if bad_npm_lock {
+        Some("The npm lockfile is missing valid lockfile metadata.")
+    } else if manager != Some(PackageManager::Npm) {
+        Some("This package manager needs an existing or manual Dockerfile.")
+    } else if metadata.get("workspaces").is_some() {
+        Some("Workspaces need an existing or manual Dockerfile.")
+    } else if ssr {
+        Some("Server-rendered projects need an existing or manual Dockerfile.")
+    } else if !vite || (!manifests.scripts.contains("build") && !manifests.scripts.contains("dev")) {
+        Some("Automatic templates require a Vite project with a build or development script.")
+    } else {
+        None
+    };
+    let output = if !vite {
+        None
+    } else if vite_configs.is_empty() {
+        Some("dist".into())
+    } else if vite_configs.len() == 1 {
+        literal_output(&vite_configs[0])
+    } else {
+        None
+    };
+    manifests.digest = digest.finalize().into();
+    manifests.workspace = metadata.get("workspaces").is_some();
+    manifests.bad_lock = bad_npm_lock;
+    Ok(Facts {
+        name: string(&metadata["name"]),
+        manager,
+        lock,
+        node: string(&metadata["engines"]["node"]),
+        vite,
+        framework,
+        output,
+        manual_reason,
+        existing_dockerfile: exists("Dockerfile")?,
+        existing_ignore: exists(".dockerignore")?,
+        existing_recipe_ignore: exists("Dockerfile.dockerignore")?,
+        existing_compose: manifests.compose_file().is_some(),
+        manifests,
+    })
+}
+
+pub(super) fn literal_output(config: &str) -> Option<String> {
+    static LITERAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let regex = LITERAL.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?m)\boutDir\s*:\s*(?:"([A-Za-z0-9_./-]+)"|'([A-Za-z0-9_./-]+)')\s*[,}]"#,
+        )
+        .unwrap()
+    });
+    if config.matches("outDir").count() != 1 {
+        return None;
+    }
+    let captures = regex.captures(config)?;
+    let value = captures.get(1).or_else(|| captures.get(2))?.as_str();
+    (!value.starts_with('/')
+        && value
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..")))
+    .then(|| value.to_owned())
+}

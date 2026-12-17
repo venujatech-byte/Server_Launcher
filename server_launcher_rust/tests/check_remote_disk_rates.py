@@ -6,18 +6,25 @@ import ipaddress
 import subprocess
 import types
 import os
+import re
 from pathlib import Path
 from unittest.mock import patch
 
 workspace = Path(__file__).resolve().parents[2]
 
-def collector(path):
-    source = (workspace / path).read_text()
-    return source.split('let script = r#"python3 -c \'\n', 1)[1].split("\n'\n\"#;", 1)[0]
-
-script = collector('server_launcher_rust/src/sensors.rs')
-assert collector('server_launcher_windows/src/sensors.rs') == script
-node = ast.parse(script)
+# The Rust macro joins raw script fragments and injects just one edition-specific
+# RAPL filter. Both editions must parse; disk and network code is shared.
+template = (workspace / 'shared/sensors/remote_linux.rs').read_text()
+template = template.split('concat!(r#"', 1)[1].rsplit('"#)', 1)[0]
+template = re.sub(r'"#, "( *)", r#"', r'\1', template)
+slot = '"#, $rapl_filter, r#"'
+assert template.count(slot) == 1
+for edition in ('server_launcher_rust', 'server_launcher_windows'):
+    source = (workspace / edition / 'src/sensors.rs').read_text()
+    assert 'include!("../../shared/sensors/remote_linux.rs");' in source
+    rapl = source.split('remote_linux_sensor_script!(', 1)[1]
+    script = template.replace(slot, rapl.split('r#"', 1)[1].split('"#', 1)[0])
+    node = ast.parse(script)
 start = script.index('disk_rates = {}\nfor dev, (r2, w2) in d2.items():')
 end = script.index('\ndef disk_rate_for_source', start)
 counters = {
@@ -104,7 +111,7 @@ inventory = {'glob': NoInventory(), 'disks': [{'name': '/dev/sda1', 'mount': '/'
 exec(script[inventory_start:inventory_end], inventory)
 assert inventory['phys_disks'] == []
 # Optional interface data comes from the matching interface and tolerates missing files.
-network_start = script.index('networks = []\ntotal_rx_rate = 0.0')
+network_start = script.index('networks = []\nnetwork_rates_available =')
 network_end = script.index('\nif rapl_sources', network_start)
 metadata = {
     '/sys/class/net/wlan0/mtu': '1500',
@@ -112,11 +119,12 @@ metadata = {
     '/sys/class/net/wlan0/address': '00:11:22:aa:bb:cc',
     '/sys/class/net/eth0/mtu': 'invalid',
 }
-network_env = {'os': os, 'n1': {'wlan0': (100, 200)},
+network_env = {'os': os, 'n_stats_available': True, 'n1': {'wlan0': (100, 200)},
                'n2': {'wlan0': (200, 400), 'eth0': (2, 3)},
                't_net_elapsed': 2.0, 'read_optional_text': metadata.get, 'network_addresses': addresses}
 with patch('os.path.exists', side_effect=lambda path: path == '/sys/class/net/wlan0/wireless'):
     exec(script[network_start:network_end], network_env)
+assert not network_env['network_rates_available']  # eth0 has no baseline
 wifi, ethernet = network_env['networks']
 assert wifi['is_wireless'] and wifi['mtu'] == 1500 and wifi['link_state'] == 'up'
 assert wifi['mac_address'] == '00:11:22:aa:bb:cc' and wifi['tx_rate'] == 100.0

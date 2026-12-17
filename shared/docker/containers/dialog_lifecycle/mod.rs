@@ -1,0 +1,198 @@
+//! Review container lifecycle actions and recheck their state before dispatch.
+
+use super::{
+    dialog_remove, dialog_rename,
+    lifecycle_backend::{actions, dependencies, identity, submit, verify_review, Action, Review},
+};
+use crate::docker::{
+    jobs::{Job, JobQueue, JobState},
+    page, Engine,
+};
+use egui::{RichText, Ui};
+use serde_json::Value;
+
+impl Action {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::Stop => "Stop",
+            Self::Restart => "Restart",
+            Self::Pause => "Pause",
+            Self::Unpause => "Unpause",
+            Self::Rename => "Rename",
+            Self::Remove => "Remove",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Lifecycle {
+    review: Option<Review>,
+    jobs: Vec<Record>,
+    error: Option<String>,
+}
+
+struct Record {
+    job: Job,
+    previous: JobState,
+    notification: Option<String>,
+}
+
+impl Lifecycle {
+    pub fn clear_review(&mut self) {
+        self.review = None;
+        self.error = None;
+    }
+
+    pub(super) fn take_completed(&mut self, engine: &Engine) -> bool {
+        let target = engine.job_target();
+        let mut completed = false;
+        for record in &mut self.jobs {
+            if let Some(state) = record.job.state_on(&target) {
+                completed |= record.previous.active() && !state.active();
+                record.previous = state;
+            }
+        }
+        self.jobs
+            .retain(|record| record.previous.active() || record.notification.is_some());
+        completed
+    }
+
+    pub(in crate::docker) fn take_notification(&mut self) -> Option<(String, bool)> {
+        self.jobs.iter_mut().find_map(|record| {
+            let (status, is_error) = match record.job.state() {
+                JobState::Queued | JobState::Running => return None,
+                JobState::Succeeded => ("succeeded.", false),
+                JobState::Failed => ("failed. See Jobs for details.", true),
+                JobState::Canceled => ("was canceled.", false),
+                JobState::Unknown => (
+                    "has an unknown outcome. Check the engine before retrying.",
+                    true,
+                ),
+            };
+            let action = record.notification.take()?;
+            Some((format!("{action} {status}"), is_error))
+        })
+    }
+
+    pub(super) fn busy(&self, engine: &Engine) -> bool {
+        let target = engine.job_target();
+        self.jobs.iter().rev()
+            .find_map(|record| record.job.state_on(&target))
+            .is_some_and(JobState::active)
+    }
+
+    pub(super) fn review_action(
+        &mut self,
+        details: &Value,
+        action: Action,
+    ) -> Result<(), &'static str> {
+        let (id, name, state) = identity(details)
+            .filter(|(_, _, state)| actions(state).contains(&action))
+            .ok_or("This action is no longer available for the container.")?;
+        self.error = None;
+        self.review = Some(Review {
+            action,
+            id: id.into(),
+            name: name.into(),
+            state: state.into(),
+            rename_to: String::new(),
+            dependencies: dependencies(details),
+        });
+        Ok(())
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &Ui,
+        engine: &Engine,
+        engine_name: &str,
+        details: Option<&Value>,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) {
+        let busy = self.busy(engine);
+        let Some(review) = self.review.as_mut() else {
+            return;
+        };
+        let verification = if stale {
+            Err("Wait for a fresh container inspection.".into())
+        } else {
+            details
+                .ok_or_else(|| "Wait for container details.".to_owned())
+                .and_then(|details| verify_review(review, details))
+        };
+        let label = review.action.label();
+        let mut close = false;
+        let title = format!("{label} container");
+        let destructive = matches!(review.action, Action::Stop | Action::Remove);
+        let icon = match review.action {
+            Action::Start | Action::Unpause => crate::lucide::PLAY,
+            Action::Stop => crate::lucide::STOP_FILLED,
+            Action::Restart => crate::lucide::REFRESH_CW,
+            Action::Pause => crate::lucide::PAUSE,
+            Action::Rename => crate::lucide::PENCIL,
+            Action::Remove => crate::lucide::TRASH,
+        };
+        crate::docker::ui_kit::action_dialog(
+            ui, "docker-container-lifecycle-confirm", &title, 304.0, icon, destructive, |ui, p| {
+                ui.add(egui::Label::new(RichText::new(engine_name).color(p.text_muted)).truncate())
+                    .on_hover_text(engine_name);
+                egui::Frame::none()
+                    .fill(p.bg_input)
+                    .rounding(6.0)
+                    .inner_margin(6.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        page::truncated(ui, RichText::new(&review.name).monospace())
+                            .on_hover_text(&review.name);
+                    });
+                for dependency in &review.dependencies {
+                    page::truncated(ui, RichText::new(dependency).small().color(p.text_muted))
+                        .on_hover_text(dependency);
+                }
+                let valid = match review.action {
+                    Action::Remove => {
+                        dialog_remove::render(ui);
+                        true
+                    }
+                    Action::Rename => {
+                        dialog_rename::render(ui, &mut review.rename_to, &review.name)
+                    }
+                    _ => true,
+                };
+                if let Err(error) = &verification {
+                    ui.colored_label(page::theme(ui).warning, error);
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(page::theme(ui).danger, error);
+                }
+                if crate::docker::ui_kit::action_footer(
+                    ui, label, destructive,
+                    valid && !busy && verification.is_ok(), &mut close, "Cancel",
+                    verification.as_ref().err().map(String::as_str).unwrap_or(
+                        "Wait for the current job or enter a valid new name.",
+                    ),
+                ) {
+                    match submit(engine, queue, review) {
+                        Ok(job) => {
+                            self.jobs.push(Record {
+                                job,
+                                previous: JobState::Queued,
+                                notification: Some(format!("{label} {}", review.name)),
+                            });
+                            close = true;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+            },
+        );
+        if close {
+            self.clear_review();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

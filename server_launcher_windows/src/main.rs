@@ -1,10 +1,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 pub mod adb;
 mod app;
-#[path = "../../shared/launcher_logs.rs"]
-mod launcher_logs;
+pub(crate) use launcher_core::launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
+#[path = "../../shared/docker/mod.rs"]
+#[allow(dead_code)]
+mod docker;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/window_chrome.rs"]
 mod window_chrome;
@@ -12,79 +14,37 @@ pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
 pub mod commands;
+#[path = "../../shared/config.rs"]
 mod config;
+#[path = "../../shared/lucide.rs"]
 pub mod lucide;
 mod modals;
+#[path = "../../shared/power.rs"]
 pub mod power;
+#[path = "../../shared/procmgr/mod.rs"]
 pub mod procmgr;
 mod remote;
 pub mod remote_desktop;
 mod scanner;
 pub mod scripts;
 pub mod sensors;
+#[path = "../../shared/service/mod.rs"]
 mod service;
+#[cfg(not(unix))]
+mod service_platform;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
+#[path = "../../shared/systemd/mod.rs"]
 pub mod systemd;
 mod tauri_app;
+#[path = "../../shared/theme.rs"]
 pub mod theme;
 #[path = "../../shared/updater.rs"]
 mod updater;
 pub mod wifi;
 
-use app::LauncherApp;
-use config::ConfigFile;
+use app::{LauncherApp, StartupSettings};
 use eframe::egui;
-use theme::ThemeMode;
-
-fn write_ssh_askpass_secret() -> Result<(), String> {
-    use std::{io::Write, path::PathBuf};
-    use zeroize::Zeroizing;
-
-    let password = if let Ok(password) = std::env::var("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD") {
-        let prompt = std::env::args().nth(1).unwrap_or_default();
-        if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
-            return Err("OpenSSH requested a credential other than the entered password.".into());
-        }
-        Zeroizing::new(password)
-    } else {
-        let path = std::env::var_os("SERVER_LAUNCHER_ASKPASS_CONFIG")
-            .map(PathBuf::from)
-            .ok_or_else(|| "Credential helper configuration is missing.".to_owned())?;
-        let id = std::env::var("SERVER_LAUNCHER_ASKPASS_HOST")
-            .map_err(|_| "Credential helper host is missing.")?;
-        let mut config = ConfigFile::load_from_file(&path);
-        let host = config
-            .ssh_hosts
-            .iter_mut()
-            .find(|host| host.id == id)
-            .ok_or_else(|| "Saved SSH host was not found.".to_owned())?;
-        let binding = ssh_credentials::binding(host);
-        if let Ok(expected) = std::env::var("SERVER_LAUNCHER_ASKPASS_BINDING") {
-            if expected != binding {
-                return Err("The saved SSH host has changed.".into());
-            }
-            let prompt = std::env::args().nth(1).unwrap_or_default();
-            if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
-                return Err("OpenSSH requested a credential other than the saved password.".into());
-            }
-        }
-        if let Some(reference) = host.credential_ref.as_deref() {
-            Zeroizing::new(ssh_credentials::load(reference, &binding)?)
-        } else {
-            Zeroizing::new(std::mem::take(&mut host.password))
-        }
-    };
-    if password.is_empty() || password.contains(['\n', '\r', '\0']) {
-        return Err("Saved SSH password is unavailable or invalid for askpass.".into());
-    }
-    let mut output = std::io::stdout().lock();
-    output
-        .write_all(password.as_bytes())
-        .and_then(|()| output.write_all(b"\n"))
-        .and_then(|()| output.flush())
-        .map_err(|_| "Could not return the saved SSH password to OpenSSH.".to_owned())
-}
 
 pub fn load_app_icon() -> Option<egui::IconData> {
     let png_bytes = include_bytes!("../assets/icon.png");
@@ -248,10 +208,15 @@ X-GNOME-UsesNotifications=true\n",
 pub fn ensure_linux_desktop_integration() {}
 
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = launcher_core::disable_process_dumps() {
+        eprintln!("Could not disable Linux process dumps: {error}");
+    }
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some()
         || std::env::var_os("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD").is_some()
     {
-        if let Err(error) = write_ssh_askpass_secret() {
+        let entered = std::env::var("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD").ok();
+        if let Err(error) = ssh_credentials::write_ssh_askpass_secret(entered) {
             eprintln!("Server Launcher SSH askpass failed: {error}");
             std::process::exit(1);
         }
@@ -262,10 +227,9 @@ fn main() -> eframe::Result<()> {
         apps::winget_job::run();
     }
     let mut session_args = std::env::args_os().skip(1);
-    if session_args
-        .next()
-        .is_some_and(|arg| arg == "--remote-session")
-    {
+    let session_mode = session_args.next();
+    let inherited = session_mode.as_deref().is_some_and(|arg| arg == "--remote-session-stdin");
+    if inherited || session_mode.as_deref().is_some_and(|arg| arg == "--remote-session") {
         use remote_desktop::credentials::DesktopProtocol;
         let host = session_args.next().and_then(|arg| arg.into_string().ok());
         let protocol = match session_args
@@ -286,7 +250,7 @@ fn main() -> eframe::Result<()> {
                 .is_some_and(|arg| arg == "--test-pattern");
             #[cfg(target_os = "linux")]
             remote_desktop::prepare_viewer_display_backend();
-            return remote_desktop::viewer::run(&host, protocol, &path, &theme, test_pattern);
+            return remote_desktop::viewer::run(&host, protocol, &path, &theme, test_pattern, inherited);
         }
         eprintln!("Invalid remote desktop session arguments.");
         return Ok(());
@@ -333,13 +297,8 @@ fn main() -> eframe::Result<()> {
         "Server Launcher",
         native_options,
         Box::new(|cc| {
-            let config_path = ConfigFile::default_path();
-            let config_file = ConfigFile::load_from_file(&config_path);
-            let initial_theme = config_file
-                .theme
-                .as_deref()
-                .map(ThemeMode::from_id_str)
-                .unwrap_or_default();
+            let settings = StartupSettings::open_legacy();
+            let initial_theme = settings.theme();
             cc.egui_ctx
                 .set_visuals(initial_theme.palette().egui_visuals());
 
@@ -381,7 +340,7 @@ fn main() -> eframe::Result<()> {
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
             cc.egui_ctx.set_style(style);
 
-            Ok(Box::new(LauncherApp::new(cc)))
+            Ok(Box::new(LauncherApp::new(cc, settings)))
         }),
     )?;
     launcher_logs::flush();

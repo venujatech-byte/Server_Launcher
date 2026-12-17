@@ -111,25 +111,32 @@ fn fetch_legacy_release() -> Result<Manifest, String> {
     }
     let release: GitHubRelease = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("Invalid GitHub release response: {error}"))?;
+    legacy_manifest(release)
+}
+
+fn legacy_manifest(release: GitHubRelease) -> Result<Manifest, String> {
     let version = release
         .tag_name
         .strip_prefix('v')
         .ok_or("Release has no version tag")?
         .to_owned();
     let mut platforms = HashMap::new();
+    let mut legacy_zip = None;
+    let linux_prefix = format!("server-launcher-{version}-linux-x64.");
     for asset in release.assets {
         let name = asset.name.to_ascii_lowercase();
+        let linux = name.strip_prefix(&linux_prefix);
         let key = if name.contains("x64") && name.ends_with("-setup.exe") {
             "windows-x64-exe"
         } else if name.contains("x64") && name.ends_with(".msi") {
             "windows-x64-msi"
-        } else if name == "server_launcher-windows-x86_64.zip" {
+        } else if matches!(name.as_str(), "server_launcher-windows-x86_64.zip" | "server_launcher-windows-x86_64-update.zip") {
             "windows-x64-zip"
-        } else if name.contains("amd64") && name.ends_with(".deb") {
+        } else if linux == Some("deb") || (name.contains("amd64") && name.ends_with(".deb")) {
             "linux-x64-deb"
-        } else if name.contains("x86_64") && name.ends_with(".rpm") {
+        } else if linux == Some("rpm") || (name.contains("x86_64") && name.ends_with(".rpm")) {
             "linux-x64-rpm"
-        } else if name.contains("amd64") && name.ends_with(".appimage") {
+        } else if linux == Some("appimage") || (name.contains("amd64") && name.ends_with(".appimage")) {
             "linux-x64-appimage"
         } else {
             continue;
@@ -139,18 +146,24 @@ fn fetch_legacy_release() -> Result<Manifest, String> {
             .as_deref()
             .and_then(|value| value.strip_prefix("sha256:"))
         {
-            let previous = platforms.insert(
-                key.to_owned(),
-                Asset {
-                    url: asset.browser_download_url,
-                    sha256: digest.to_owned(),
-                    size: asset.size,
-                },
-            );
+            let asset = Asset {
+                url: asset.browser_download_url,
+                sha256: digest.to_owned(),
+                size: asset.size,
+            };
+            // Full archives may contain installer extras that are rejected by update staging.
+            let previous = if name == "server_launcher-windows-x86_64.zip" {
+                legacy_zip.replace(asset)
+            } else {
+                platforms.insert(key.to_owned(), asset)
+            };
             if previous.is_some() {
                 return Err(format!("GitHub lists multiple packages for {key}"));
             }
         }
+    }
+    if let Some(asset) = legacy_zip {
+        platforms.entry("windows-x64-zip".to_owned()).or_insert(asset);
     }
     Ok(Manifest { version, platforms })
 }
@@ -458,6 +471,15 @@ type Staged = (Package, tempfile::TempDir, PathBuf);
 static PENDING: Mutex<Option<Staged>> = Mutex::new(None);
 const STATE_ID: &str = "server_launcher_update_state";
 
+#[cfg(target_os = "linux")]
+pub(crate) fn idle_for_close(ctx: &egui::Context) -> bool {
+    PENDING.try_lock().is_ok_and(|pending| pending.is_none())
+        && ctx.data(|data| data.get_temp::<Arc<Mutex<State>>>(egui::Id::new(STATE_ID)))
+            .is_none_or(|state| state.try_lock().is_ok_and(|s| {
+                matches!(*s, State::Idle | State::Current | State::Available(..) | State::Failed(_))
+            }))
+}
+
 pub(crate) fn close_for_update(ctx: &egui::Context) {
     let Some(state) = ctx.data(|data| data.get_temp::<Arc<Mutex<State>>>(egui::Id::new(STATE_ID)))
     else {
@@ -655,7 +677,7 @@ pub(crate) fn render(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
                 *current = State::Checking;
                 let state = Arc::clone(&state);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     let result = match fetch_update() {
                         Ok(Some(manifest)) => State::Available(manifest, package_for_install()),
                         Ok(None) => State::Current,
@@ -723,7 +745,7 @@ pub(crate) fn render(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
                 *current = State::Downloading;
                 let state = Arc::clone(&state);
                 let ctx = ui.ctx().clone();
-                std::thread::spawn(move || {
+                launcher_core::runtime_work::spawn(move || {
                     *state.lock().unwrap() =
                         download(package, &asset).unwrap_or_else(State::Failed);
                     ctx.request_repaint();
@@ -746,5 +768,56 @@ mod tests {
             "linux-x64-deb"
         );
         assert!(linux_package("ID=arch\n").is_none());
+    }
+}
+
+#[cfg(test)]
+mod legacy_release_tests {
+    use super::{legacy_manifest, GitHubAsset, GitHubRelease};
+
+    #[test]
+    fn recognizes_versioned_linux_packages_without_guessing() {
+        let release = |names: &[&str]| GitHubRelease {
+            tag_name: "v1.2.3".into(),
+            assets: names.iter().map(|&name| GitHubAsset {
+                name: name.into(),
+                browser_download_url: name.into(),
+                digest: Some(format!("sha256:{}", "a".repeat(64))),
+                size: 1,
+            }).collect(),
+        };
+        let names = [
+            "server-launcher-1.2.3-linux-x64.deb",
+            "server-launcher-1.2.3-linux-x64.rpm",
+            "server-launcher-1.2.3-linux-x64.AppImage",
+            "server-launcher-1.2.4-linux-x64.deb",
+            "server-launcher-1.2.3-linux-x64.extra.rpm",
+            "server-launcher-1.2.3-linux-arm64.AppImage",
+        ];
+        let assets = legacy_manifest(release(&names)).unwrap().platforms;
+        assert_eq!(assets.len(), 3);
+        assert_eq!(assets["linux-x64-deb"].url, names[0]);
+        assert_eq!(assets["linux-x64-rpm"].url, names[1]);
+        assert_eq!(assets["linux-x64-appimage"].url, names[2]);
+        assert!(legacy_manifest(release(&[names[0], "legacy_amd64.deb"])).is_err());
+        let mut missing_digest = release(&names[..1]);
+        missing_digest.assets[0].digest = None;
+        assert!(legacy_manifest(missing_digest).unwrap().platforms.is_empty());
+    }
+
+    #[test]
+    fn prefers_the_staging_compatible_archive_in_either_order() {
+        let api_asset = |suffix: &str| GitHubAsset {
+            name: format!("server_launcher-windows-x86_64{suffix}.zip"),
+            browser_download_url: suffix.to_owned(),
+            digest: Some(format!("sha256:{}", "a".repeat(64))),
+            size: 1,
+        };
+        for assets in [vec![api_asset(""), api_asset("-update")], vec![api_asset("-update"), api_asset("")]] {
+            let manifest = legacy_manifest(GitHubRelease { tag_name: "v0.1.0".into(), assets }).unwrap();
+            assert_eq!(manifest.platforms["windows-x64-zip"].url, "-update");
+        }
+        let manifest = legacy_manifest(GitHubRelease { tag_name: "v0.1.0".into(), assets: vec![api_asset("")] }).unwrap();
+        assert_eq!(manifest.platforms["windows-x64-zip"].url, "");
     }
 }

@@ -1,8 +1,11 @@
 use super::*;
 
+#[path = "../../../shared/app/ssh/listeners.rs"]
 mod listeners;
+#[path = "../../../shared/app/ssh/files/mod.rs"]
 mod files;
 pub(crate) use files::{DesktopDirectoryPicker, DesktopTransfer};
+#[path = "../../../shared/app/ssh/terminal.rs"]
 mod terminal;
 mod connection;
 
@@ -27,7 +30,7 @@ impl LauncherApp {
         };
 
         // Ensure background connection check has started
-        self.ensure_remote_connected(&host);
+        self.ensure_remote_connected(&host, false);
 
         let status = {
             let map = self.remote_connection_status.lock().unwrap();
@@ -49,6 +52,7 @@ impl LauncherApp {
             }
         }
 
+        let mut project_folder = None;
         ui.vertical(|ui| {
             // Trigger autostart scripts for this SSH host if connected
             if let Some(Ok(_)) = &status {
@@ -105,12 +109,14 @@ impl LauncherApp {
                     let ui = &mut body_ui;
                     // Left panel content for active tab
                     match self.active_sidebar_tab {
-                        SidebarTab::Servers => self.render_remote_servers_left_panel(ui, &host),
+                        SidebarTab::Servers => {
+                            project_folder = self.render_remote_servers_left_panel(ui, &host);
+                        }
                         SidebarTab::Scripts => self.render_scripts_left_panel(ui, Some(&host.id)),
                         SidebarTab::Commands => self.render_commands_left_panel(ui, Some(&host.id)),
                         SidebarTab::SystemMD => self.render_systemd_left_panel(ui, Some(&host.id)),
                         SidebarTab::Sensors => self.render_sensors_left_panel(ui, Some(&host.id)),
-                        SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                        SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => unreachable!(),
                     }
                 });
 
@@ -134,7 +140,7 @@ impl LauncherApp {
                         SidebarTab::Commands => self.render_commands_right_panel(ui, Some(&host.id)),
                         SidebarTab::SystemMD => self.render_systemd_right_panel(ui, Some(&host.id)),
                         SidebarTab::Sensors => self.render_sensors_right_panel(ui, Some(&host.id)),
-                        SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                        SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => unreachable!(),
                     }
                 });
             });
@@ -147,5 +153,10 @@ impl LauncherApp {
                 self.render_workspace_header(ui, header_rect, Some(&host.id));
             }
         });
+        if let Some(directory) = project_folder {
+            self.queue_remote_project_folder(ui.ctx(), &host, directory);
+            self.active_sidebar_tab = SidebarTab::Files;
+            ui.ctx().request_repaint();
+        }
     }
 }

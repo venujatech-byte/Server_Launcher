@@ -1,11 +1,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const app = fs.readFileSync('web/app.js', 'utf8');
-const start = app.indexOf('    function isForegroundApp(');
-const source = app.slice(start, app.indexOf('    // 11 Subtab Views', start));
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/tabs/diagnosis/top-apps.js'), 'utf8');
+const source = app.slice(app.indexOf('function prepareTopApps('));
 function render(processes = [], changes = {}) {
-  return vm.runInNewContext(`${source}\ntopAppsTable()`, {
+  return vm.runInNewContext(`${source}\nprepareTopApps({ processes, s, memUsage }).topAppsTable()`, {
     processes, s: { cpu_cores: 8, cpu_usage_pct: 44 }, memUsage: 60, Set,
     state: { sensorHistory: [], sensorsCadence: 5000, topAppsExpandedGroups: new Set(), ...changes },
     escapeHtml: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;'),

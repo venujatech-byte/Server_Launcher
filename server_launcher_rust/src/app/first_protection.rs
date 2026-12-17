@@ -167,7 +167,6 @@ impl LocalDependencies {
 pub(super) struct Controls {
     handoff: Option<Handoff>,
     pending: Option<Stamp>,
-    checked: bool,
     error: Option<String>,
 }
 
@@ -195,27 +194,9 @@ impl LauncherApp {
             return;
         }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Migrate active settings to a vault").strong());
-        ui.label("Check which settings can move into the encrypted vault. Supported remote connections use SSH keys or direct RDP without a saved password.");
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Check eligibility").clicked() {
-                let result = self.check_first_protection(ui.ctx());
-                self.cold_close.first_use.checked = result.is_ok();
-                self.cold_close.first_use.error = result.err();
-            }
-            if ui
-                .add_enabled(
-                    self.cold_close.first_use.checked,
-                    egui::Button::new("Restart to review protection"),
-                )
-                .clicked()
-            {
-                self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
-                self.cold_close.first_use.checked = self.cold_close.first_use.error.is_none();
-            }
-        });
-        if self.cold_close.first_use.checked {
-            ui.label("Eligible for review. Restarting opens a review before any settings change.");
+        ui.label("Checks your saved settings and restarts to a migration review if they are eligible. Supported remote connections use SSH keys or direct RDP without a saved password.");
+        if ui.button("Migrate legacy JSON to vault").clicked() {
+            self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
         }
         if let Some(reason) = &self.cold_close.first_use.error {
             ui.label(reason);
@@ -231,7 +212,6 @@ impl LauncherApp {
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show() == rfd::MessageDialogResult::Yes;
             if confirmed {
-                self.cold_close.first_use.checked = false;
                 match self.make_legacy_directory_private() {
                     Ok(()) => self.cold_close.first_use.error = None,
                     Err(reason) => self.cold_close.first_use.error = Some(reason),
@@ -255,7 +235,7 @@ impl LauncherApp {
         })
     }
 
-    fn check_first_protection(&mut self, ctx: &Context) -> Result<Stamp, String> {
+    fn check_first_protection(&self) -> Result<Stamp, String> {
         if self.config_load_error.is_some() {
             return Err("Resolve the settings load error before checking protection eligibility.".into());
         }
@@ -264,13 +244,13 @@ impl LauncherApp {
         {
             return Err(UNAVAILABLE.into());
         }
-        self.idle_desktop(ctx)?;
         let (root, _) = root_and_environment()?;
         inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))
     }
 
     fn restart_for_first_protection(&mut self, ctx: &Context) -> Result<(), String> {
-        let stamp = self.check_first_protection(ctx)?;
+        let stamp = self.check_first_protection()?;
+        self.idle_desktop(ctx)?;
         self.seal_desktop(ctx)?;
         self.cold_close.first_use.pending = Some(stamp);
         Ok(())

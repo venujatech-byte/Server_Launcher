@@ -6,8 +6,8 @@ impl LauncherApp {
             return;
         }
         settings_card(ui, palette, |ui| {
-            ui.label(RichText::new("Active configuration").size(13.0).strong().color(palette.text_primary));
-            ui.label("The active configuration is not encrypted by the backup feature. A startup lock is not available.");
+            panel_title(ui, palette, "Legacy JSON profile");
+            panel_help(ui, palette, "Your active settings are stored in servers.json.");
             #[cfg(target_os = "linux")]
             {
                 self.first_protection_controls(ui);
@@ -15,7 +15,7 @@ impl LauncherApp {
                     _actions.do_import = true;
                     self.settings_active_tab = SettingsTab::Backup;
                 }
-                panel_help(ui, palette, "Import an older servers.json to review its records, then return here to check vault eligibility.");
+                panel_help(ui, palette, "To migrate a different file, import it first and then return here.");
             }
             if ui.button("Open encrypted backups").clicked() {
                 self.settings_active_tab = SettingsTab::Backup;

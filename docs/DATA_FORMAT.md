@@ -8,7 +8,7 @@ A **protected Linux profile** uses `.launcher-vault/settings.slvault`. Unlock an
 
 On Linux, open **Settings → Security**. Use **Choose older settings file** to review and import a historical JSON file when needed. This uses the legacy merge described below, so check the preview for its scope. If the active profile folder uses older permissions, **Make profile folder private** can set its mode to `0700` after approval. The active `servers.json` must be a single-link regular file with mode `0600`.
 
-Save changes and finish running tasks, then choose **Check eligibility**. If it succeeds, choose **Restart to review protection**. The launcher rechecks eligibility and the exact saved settings before opening the review. Typed legacy server arrays and local settings with an omitted empty `ssh_hosts` list are supported.
+Save changes and finish running tasks, then choose **Migrate legacy JSON to vault**. The launcher checks the exact saved settings and restarts to a separate review if it can migrate safely. Typed legacy server arrays and local settings with an omitted empty `ssh_hosts` list are supported.
 
 The migration accepts SSH key or agent connections and supported direct RDP without saved passwords. Verified RDP pins for matching direct endpoints move into the encrypted vault. Migration refuses unverified or unsupported trust records, saved remote passwords, enabled VNC, SSH-tunneled or gateway RDP, ADB, Docker sudo preferences, remote package history, host-linked scripts and commands, and automatic startup. Keep the original profile intact if eligibility fails. First-time setup is available on Linux.
 

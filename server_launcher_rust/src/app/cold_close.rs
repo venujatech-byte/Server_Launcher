@@ -146,7 +146,7 @@ impl LauncherApp {
             || self.dockerize_review.is_some()
             || self.docker_page.cold_close_queue().is_none()
         {
-            return Err("Docker activity cannot be verified in this session. Finish your jobs and close the app normally.");
+            return Err("Docker or Dockerize was used in this session. Finish any jobs, quit Server Launcher normally, and reopen Settings → Security before opening Docker again.");
         }
         if !runtime_work::idle() {
             return Err(BUSY);

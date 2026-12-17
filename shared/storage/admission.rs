@@ -131,10 +131,10 @@ fn admit_with(
     let StrictJson(raw) = serde_json::from_slice(source).map_err(|_| INVALID)?;
     // Admit canonical settings objects, not alternate import formats that
     // generate keys, coerce types, or reinterpret arbitrary dictionaries.
-    let hosts = raw
-        .get("ssh_hosts")
-        .and_then(Value::as_array)
-        .ok_or(INVALID)?;
+    let hosts: &[Value] = match raw.get("ssh_hosts") {
+        Some(hosts) => hosts.as_array().ok_or(INVALID)?,
+        None => &[],
+    };
     if !raw.get("servers").is_some_and(Value::is_array)
         || raw.get("backup_version").is_some()
         || raw.get("credentials").is_some()

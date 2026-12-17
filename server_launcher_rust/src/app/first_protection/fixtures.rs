@@ -101,7 +101,7 @@ mod tests {
         let mut controls = Controls {
             handoff: Some(handoff.clone()),
             pending: Some(stamp),
-            error: None,
+            ..Controls::default()
         };
         assert!(handoff.0.take().is_none());
         controls.certify_exit();

@@ -60,6 +60,15 @@ fn first_use_source_must_still_match_the_unmodified_live_snapshot() {
 }
 
 #[test]
+fn first_use_accepts_older_local_settings_without_ssh_hosts() {
+    let source = r#"{"servers":[]}"#;
+    let (_fixture, root, path) = fixture(source);
+    let stamp = inspect_first_protection(&root, &live_config(source)).unwrap();
+    let (_review, _) = review_first_protection(root, &stamp).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+}
+
+#[test]
 fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials() {
     for (setting, diagnostic) in [
         (r#""app_autostart":true"#, "automatic startup"),

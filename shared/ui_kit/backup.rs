@@ -95,7 +95,7 @@ impl LauncherApp {
             let help = if protected {
                 "Export the last saved vault settings with a separate backup passphrase. Unsaved edits are not included."
             } else {
-                "Protect a copy with a separate passphrase. This does not encrypt your active configuration."
+                "Encrypt a copy with a separate passphrase. Your active settings remain readable. You can merge backups with saved logins into an unprotected profile. Protected startup restore requires a backup without saved logins."
             };
             ui.label(RichText::new(help).size(11.0).color(palette.text_muted));
             if backup_input_paused(ui) {
@@ -115,7 +115,7 @@ impl LauncherApp {
                         self.backup_ui = BackupUiState { prompt: Some(BackupPrompt::new(path, true)), notice: None };
                     }
                 }
-                if !protected && ui.button("Preview a backup").clicked() && self.legacy_backup_picker_allowed() {
+                if !protected && ui.button("Review a backup").clicked() && self.legacy_backup_picker_allowed() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup", "json"]).pick_file()
                     {
@@ -149,17 +149,29 @@ impl LauncherApp {
                         self.export_encrypted_backup(&prompt.path, prompt.password.secret())
                             .map(|()| "Encrypted backup saved.".to_owned())
                     } else {
-                        self.preview_backup(&prompt.path, prompt.password.secret()).map(|preview| format!(
-                            "{}: {} servers, {} SSH hosts, {} ADB devices, {} scripts, {} saved commands, {} autostart items. Nothing was restored.",
-                            if preview.encrypted { "Encrypted backup" } else { "Legacy JSON" },
-                            preview.servers, preview.ssh_hosts, preview.adb_devices, preview.scripts,
-                            preview.saved_commands, preview.autostart_items,
-                        ))
+                        self.review_backup(&prompt.path, prompt.password.secret(), |preview| {
+                            debug_assert!(preview.encrypted);
+                            let description = format!(
+                                "{} servers, {} SSH hosts, {} ADB devices, {} scripts, {} saved commands and {} autostart items.\n\nMatching records will be updated. Saved logins in the backup will be stored in the system credential store. This merge leaves Docker sudo preferences, package history, global Remote Desktop and log settings unchanged. Only merge trusted backups. Saved commands can run at startup.",
+                                preview.servers, preview.ssh_hosts, preview.adb_devices, preview.scripts,
+                                preview.saved_commands, preview.autostart_items,
+                            );
+                            rfd::MessageDialog::new()
+                                .set_title("Merge encrypted backup?")
+                                .set_description(description)
+                                .set_buttons(rfd::MessageButtons::YesNo)
+                                .show() == rfd::MessageDialogResult::Yes
+                        })
                     };
                     prompt.password.clear();
                     prompt.confirmation.clear();
                     self.backup_ui.notice = Some(match result {
-                        Ok(message) => (message, false),
+                        Ok(message) => {
+                            let palette = self.palette();
+                            ui.ctx().set_visuals(palette.egui_visuals());
+                            self.last_applied_palette = Some(palette);
+                            (message, false)
+                        }
                         Err(error) => {
                             if !prompt.export {
                                 prompt.retry.rejected(Instant::now());

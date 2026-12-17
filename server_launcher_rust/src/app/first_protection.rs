@@ -172,6 +172,7 @@ impl LocalDependencies {
 pub(super) struct Controls {
     handoff: Option<Handoff>,
     pending: Option<Stamp>,
+    checked: bool,
     error: Option<String>,
 }
 
@@ -199,26 +200,48 @@ impl LauncherApp {
             return;
         }
         ui.add_space(8.0);
-        ui.label("Eligible local profiles can encrypt their active settings. Restarting opens a review before anything is changed.");
-        if ui.button("Restart to review protection").clicked() {
-            self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
+        ui.label("First-time protection supports local profiles without saved logins, remote connections, devices, or automatic startup.");
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Check eligibility").clicked() {
+                let result = self.check_first_protection(ui.ctx());
+                self.cold_close.first_use.checked = result.is_ok();
+                self.cold_close.first_use.error = result.err();
+            }
+            if ui
+                .add_enabled(
+                    self.cold_close.first_use.checked,
+                    egui::Button::new("Restart to review protection"),
+                )
+                .clicked()
+            {
+                self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
+                self.cold_close.first_use.checked = self.cold_close.first_use.error.is_none();
+            }
+        });
+        if self.cold_close.first_use.checked {
+            ui.label("Eligible for review. Restarting opens a review before any settings change.");
         }
         if let Some(reason) = &self.cold_close.first_use.error {
             ui.label(reason);
         }
     }
 
-    fn restart_for_first_protection(&mut self, ctx: &Context) -> Result<(), String> {
+    fn check_first_protection(&mut self, ctx: &Context) -> Result<Stamp, String> {
+        if self.config_load_error.is_some() {
+            return Err("Resolve the settings load error before checking protection eligibility.".into());
+        }
         if !matches!(self.settings_storage, AppSettingsStorage::Legacy(_))
-            || self.config_load_error.is_some()
             || self.config_path != ConfigFile::default_path()
         {
             return Err(UNAVAILABLE.into());
         }
         self.idle_desktop(ctx)?;
         let (root, _) = root_and_environment(&self.config_path)?;
-        let stamp =
-            inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))?;
+        inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))
+    }
+
+    fn restart_for_first_protection(&mut self, ctx: &Context) -> Result<(), String> {
+        let stamp = self.check_first_protection(ctx)?;
         self.seal_desktop(ctx)?;
         self.cold_close.first_use.pending = Some(stamp);
         Ok(())

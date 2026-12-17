@@ -66,6 +66,39 @@ impl Drop for BackupSecrets {
 }
 
 impl PortableBackup {
+    fn open_reviewed(
+        path: &Path,
+        password: &str,
+        confirm: impl FnOnce(&BackupPreview) -> bool,
+    ) -> Result<Option<Self>, String> {
+        use launcher_core::vault::Vault;
+        let data = Vault::open(path)?.unlock(password)?.read()?;
+        let backup = Self::from_bytes(&data)?;
+        drop(data);
+        Ok(confirm(&BackupPreview::new(&backup.config, true)).then_some(backup))
+    }
+
+    fn merge_into(mut self, app: &mut LauncherApp) -> Result<(usize, usize), String> {
+        use crate::remote_desktop::credentials::{DesktopProtocol, StagedCredentials};
+        use zeroize::Zeroizing;
+
+        // The legacy writer stages and rolls back SSH secrets during the save.
+        // Stage desktop secrets separately so a rejected merge discards them too.
+        let mut desktop = StagedCredentials::default();
+        for host in &mut self.config.ssh_hosts {
+            let secrets = self.credentials.get_mut(&host.id).ok_or("Missing backup entry.")?;
+            desktop.stage(host, DesktopProtocol::Rdp, Zeroizing::new(std::mem::take(&mut secrets.rdp)))?;
+            desktop.stage(host, DesktopProtocol::Vnc, Zeroizing::new(std::mem::take(&mut secrets.vnc)))?;
+        }
+        for host in &mut self.config.ssh_hosts {
+            let secrets = self.credentials.get_mut(&host.id).ok_or("Missing backup entry.")?;
+            host.password = std::mem::take(&mut secrets.ssh);
+        }
+        let result = app.merge_config(self.config, true)?;
+        desktop.keep();
+        Ok(result)
+    }
+
     fn capture(mut config: ConfigFile) -> Result<Self, String> {
         use crate::remote_desktop::credentials::{load, DesktopProtocol};
         let mut credentials = BTreeMap::new();
@@ -142,17 +175,26 @@ impl LauncherApp {
         write_verified_backup(path, password, &data)
     }
 
-    pub fn preview_backup(&self, path: &Path, password: &str) -> Result<BackupPreview, String> {
+    pub fn review_backup(
+        &mut self,
+        path: &Path,
+        password: &str,
+        confirm: impl FnOnce(&BackupPreview) -> bool,
+    ) -> Result<String, String> {
         self.require_legacy_settings_access()?;
-        use launcher_core::vault::Vault;
-        let encrypted = !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json"));
-        let cfg = if encrypted {
-            let data = Vault::open(path)?.unlock(password)?.read()?;
-            PortableBackup::from_bytes(&data)?.config
-        } else {
-            Self::read_json(path, crate::config::parse_import)?.0
+        if path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json")) {
+            let config = Self::read_json(path, crate::config::parse_import)?.0;
+            let preview = BackupPreview::new(&config, false);
+            return Ok(format!(
+                "Legacy JSON contains {} servers, {} SSH hosts, {} ADB devices, {} scripts and {} saved commands. Use Import legacy JSON to apply it.",
+                preview.servers, preview.ssh_hosts, preview.adb_devices, preview.scripts, preview.saved_commands,
+            ));
+        }
+        let Some(backup) = PortableBackup::open_reviewed(path, password, confirm)? else {
+            return Ok("Review cancelled.".into());
         };
-        Ok(BackupPreview::new(&cfg, encrypted))
+        let (added, updated) = backup.merge_into(self)?;
+        Ok(format!("Backup merged. Added {added} records and updated {updated}."))
     }
 }
 
@@ -210,6 +252,24 @@ mod backup_tests {
         let entry = format!(r#""host":{secret}"#);
         assert!(PortableBackup::from_bytes(payload(&entry).as_bytes()).is_ok());
         assert!(PortableBackup::from_bytes(payload(&format!("{entry},{entry}")).as_bytes()).is_err());
+    }
+
+    #[test]
+    fn portable_backup_requires_approval_after_authentication() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.slbackup");
+        let password = "an example passphrase";
+        let backup = PortableBackup::capture(ConfigFile::default()).unwrap();
+        write_verified_backup(&path, password, &serde_json::to_vec(&backup).unwrap()).unwrap();
+        assert!(PortableBackup::open_reviewed(&path, "wrong", |_| {
+            panic!("an unauthenticated backup must not reach review")
+        }).is_err());
+        assert!(PortableBackup::open_reviewed(&path, password, |preview| {
+            assert!(preview.encrypted);
+            assert_eq!(preview.servers, 0);
+            false
+        }).unwrap().is_none());
+        assert!(PortableBackup::open_reviewed(&path, password, |_| true).unwrap().is_some());
     }
 
     #[test]

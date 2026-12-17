@@ -554,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_startup_preserves_first_run_aliases_and_parse_errors() {
+    fn ordinary_startup_ignores_legacy_copies_and_preserves_aliases_and_parse_errors() {
         const CHILD: &str = "SL_TEST_DISPOSABLE_LEGACY_ROUTE";
         // Each mode is in a fresh child with a fixture-only HOME; never
         // mutate the test runner's ambient paths or start a desktop.
@@ -566,7 +566,7 @@ mod tests {
             assert_eq!(admission.settings.path, path);
             if mode == "missing" {
                 assert!(admission.lease.is_none());
-                assert_eq!(admission.settings.config.theme.as_deref(), Some("dracula"));
+                assert!(admission.settings.config.theme.is_none());
                 assert!(!path.parent().unwrap().exists());
             } else {
                 let directory = fs::File::open(path.parent().unwrap()).unwrap();
@@ -593,6 +593,9 @@ mod tests {
                 br#"{"servers":[],"theme":"dracula"}"#,
             )
             .unwrap();
+            for fallback in [cwd.join("servers.json"), cwd.join("../servers.json")] {
+                fs::write(fallback, br#"{"servers":[],"theme":"dracula"}"#).unwrap();
+            }
             if mode != "missing" {
                 let real = home.path().join("actual");
                 let profile = real.join("server-launcher");
@@ -606,7 +609,7 @@ mod tests {
                 fs::write(profile.join("servers.json"), source).unwrap();
             }
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .arg("ordinary_startup_preserves_first_run_aliases_and_parse_errors")
+                .arg("ordinary_startup_ignores_legacy_copies_and_preserves_aliases_and_parse_errors")
                 .current_dir(cwd)
                 .env_clear()
                 .env("HOME", home.path())

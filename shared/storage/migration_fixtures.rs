@@ -75,7 +75,7 @@ fn ambiguous_or_lossy_settings_leave_no_archive_and_keep_the_exact_source() {
             r#"{"servers":[],"ssh_hosts":[{"id":"a","name":"a","host":"h","credential_ref":null}]}"#,
             SECRETS,
         ),
-        (r#"{"servers":[]}"#, INVALID),
+        (r#"{"servers":[],"ssh_hosts":null}"#, INVALID),
         (r#"{"servers":[],"ssh_hosts":[],"servers":[]}"#, INVALID),
         (
             r#"{"servers":[],"ssh_hosts":[],"future":{"same":1,"\u0073ame":2}}"#,

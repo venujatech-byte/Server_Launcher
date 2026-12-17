@@ -36,7 +36,9 @@ impl LauncherApp {
         settings_card(ui, palette,
             |ui| {
                 panel_title(ui, palette, &format!("{} Legacy JSON", crate::lucide::PACKAGE));
-                panel_help(ui, palette, "This readable format may contain sensitive values in commands or environment variables. Prefer an encrypted backup when sharing or archiving.");
+                panel_help(ui, palette, "JSON exports omit saved logins and extension fields. Commands and environment variables may still contain sensitive values. Import merges supported records and preferences into your current settings.");
+                #[cfg(target_os = "linux")]
+                panel_help(ui, palette, "To bring back settings from an older Linux installation, select its servers.json using Import legacy JSON.");
 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;

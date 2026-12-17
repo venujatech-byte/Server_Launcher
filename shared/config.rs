@@ -402,7 +402,9 @@ impl ConfigFile {
         if let Some(config) = Self::read_legacy_config(path)? {
             return Ok(config);
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        // On Linux the per-user file is authoritative. Historical copies
+        // can be imported explicitly without silently reviving a deleted profile.
+        #[cfg(windows)]
         if Self::user_config_path().as_deref() == Some(path) {
             return Self::try_load_legacy_fallback();
         }
@@ -412,17 +414,11 @@ impl ConfigFile {
     /// The historical fallbacks after an absent selected per-user file,
     /// without attempting that per-user file. A caller that only observed a
     /// missing root must not race its later protected bootstrap by reading it.
-    #[cfg(any(windows, target_os = "linux"))]
-    pub(crate) fn try_load_legacy_fallback() -> Result<Self, String> {
+    #[cfg(windows)]
+    fn try_load_legacy_fallback() -> Result<Self, String> {
         // Read legacy settings until the first save to the per-user location.
         for legacy in [PathBuf::from("servers.json"), PathBuf::from("../servers.json")] {
             if let Some(config) = Self::read_legacy_config(&legacy)? {
-                return Ok(config);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
-            if let Some(config) = Self::read_legacy_config(&home.join("servers.json"))? {
                 return Ok(config);
             }
         }
@@ -444,7 +440,7 @@ impl ConfigFile {
             return Ok(None);
         };
         match fs::read_to_string(path) {
-            Ok(content) => serde_json::from_str(&content).map(Some)
+            Ok(content) => parse_saved_settings(&content).map(Some)
                 .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(format!("Could not read {}: {error}", path.display())),
@@ -485,6 +481,24 @@ impl ConfigFile {
         temp.persist(&target).map_err(|e| format!("Could not replace configuration: {e}"))?;
         Ok(())
     }
+}
+
+fn parse_saved_settings(content: &str) -> Result<ConfigFile, serde_json::Error> {
+    serde_json::from_str(content).or_else(|original_error| {
+        // Read the historical typed server list without the coercions used
+        // by the manual importer for external formats.
+        if !content.trim_start().starts_with('[') {
+            return Err(original_error);
+        }
+        let config = ConfigFile {
+            servers: serde_json::from_str(content)?,
+            ..ConfigFile::default()
+        };
+        match validate_ids(&config) {
+            Ok(()) => Ok(config),
+            Err(_) => Err(original_error),
+        }
+    })
 }
 
 /// Parse the whole document before callers update a single service or credential.
@@ -560,6 +574,14 @@ pub(crate) fn validate_ids(cfg: &ConfigFile) -> Result<(), String> {
 #[cfg(test)]
 mod import_fixtures {
     use super::*;
+
+    #[test]
+    fn startup_accepts_historical_typed_server_arrays() {
+        let array = r#"[{"key":"demo","name":"Demo","command":"demo"}]"#;
+        assert_eq!(parse_saved_settings(array).unwrap().servers[0].key, "demo");
+        assert!(parse_saved_settings(r#"{"mcpServers":{"demo":{"command":"demo"}}}"#).is_err());
+        assert!(parse_saved_settings(r#"[{"key":"demo","name":"Demo","command":"demo","port":70000}]"#).is_err());
+    }
 
     #[test]
     fn accepts_the_supported_legacy_shapes_and_roundtrips() {

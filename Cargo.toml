@@ -3,6 +3,10 @@ resolver = "2"
 members = ["server_launcher_rust", "server_launcher_windows", "shared"]
 exclude = ["vendor/zbus_xml"]
 
+[workspace.dependencies]
+# Linux uses the GTK runtime already shipped for Tauri. Portal confirmations need zenity.
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

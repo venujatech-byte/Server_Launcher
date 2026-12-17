@@ -121,6 +121,21 @@ pub(super) fn admit_for_runtime(source: &[u8]) -> Result<PortableBackup, String>
     })
 }
 
+/// First protection archives retain the exact historic server-list bytes.
+/// Normalize that one legacy shape for review and archive recovery.
+#[cfg(target_os = "linux")]
+pub(super) fn admit_migration_source(source: &[u8]) -> Result<PortableBackup, String> {
+    if source.len() > MAX_BYTES {
+        return Err(TOO_LARGE.into());
+    }
+    if source.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'[') {
+        return admit_for_runtime(source);
+    }
+    let StrictJson(servers) = serde_json::from_slice(source).map_err(|_| INVALID)?;
+    let canonical = canonical_json(&serde_json::json!({ "servers": servers }), b"")?;
+    admit_for_runtime(&canonical)
+}
+
 fn admit_with(
     source: &[u8],
     project: impl FnOnce(&Value, &mut ConfigFile) -> Result<(), String>,

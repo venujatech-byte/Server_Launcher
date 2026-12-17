@@ -64,8 +64,59 @@ fn first_use_accepts_older_local_settings_without_ssh_hosts() {
     let source = r#"{"servers":[]}"#;
     let (_fixture, root, path) = fixture(source);
     let stamp = inspect_first_protection(&root, &live_config(source)).unwrap();
-    let (_review, _) = review_first_protection(root, &stamp).unwrap();
+    let (_review, _, _) = review_first_protection(root, &stamp).unwrap();
     assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+}
+
+#[test]
+fn first_use_reviews_a_typed_legacy_server_array() {
+    let source = r#"[{"key":"legacy","name":"Legacy","command":"fixture only"}]"#;
+    let (_fixture, root, path) = fixture(source);
+    let mut config = ConfigFile {
+        servers: serde_json::from_str(source).unwrap(),
+        ..ConfigFile::default()
+    };
+    (config.theme, config.journal_refresh_interval) =
+        runtime_settings::RuntimeSettings::load(&config).saved_fields();
+    let stamp = inspect_first_protection(&root, &config).unwrap();
+    let (_, preview, _) = review_first_protection(root, &stamp).unwrap();
+    assert_eq!(preview.servers, 1);
+    assert_eq!(fs::read(path).unwrap(), source.as_bytes());
+}
+
+#[test]
+fn first_use_binds_direct_rdp_trust_to_the_review() {
+    use crate::remote_desktop::trust::{LegacyPinStore, PinStore};
+    let source = r#"{"servers":[],"ssh_hosts":[{"id":"rdp","name":"Direct","host":"fixture.invalid","rdp":{"enabled":true}}]}"#;
+    let (_fixture, root, path) = fixture(source);
+    let config = live_config(source);
+    let original = LegacyPinStore::new(&path, &config.ssh_hosts[0]);
+    original.persist(&"a".repeat(64)).unwrap();
+    let stamp = inspect_first_protection(&root, &config).unwrap();
+    let (_review, _, trust) = review_first_protection(root, &stamp).unwrap();
+    assert_eq!(trust.count(), 1);
+    assert!(trust.verify().is_ok());
+
+    fs::remove_dir_all(path.with_file_name("rdp-trust")).unwrap();
+    original.persist(&"b".repeat(64)).unwrap();
+    assert!(trust.verify().is_err());
+    assert_eq!(fs::read(path).unwrap(), source.as_bytes());
+}
+
+#[test]
+fn approved_permission_repair_tightens_only_the_inactive_directory() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (_fixture, root, path) = fixture(LOCAL);
+    let profile = path.parent().unwrap();
+    fs::set_permissions(profile, fs::Permissions::from_mode(0o755)).unwrap();
+    root.make_legacy_directory_private().unwrap();
+    assert_eq!(fs::metadata(profile).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(fs::read(&path).unwrap(), LOCAL.as_bytes());
+
+    fs::create_dir(profile.join(".launcher-vault.preparing")).unwrap();
+    fs::set_permissions(profile, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(root.make_legacy_directory_private().is_err());
+    assert_eq!(fs::metadata(profile).unwrap().mode() & 0o777, 0o755);
 }
 
 #[test]
@@ -74,7 +125,7 @@ fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials
         (r#""app_autostart":true"#, "automatic startup"),
         (
             r#""adb_devices":[{"id":"device","name":"fixture","serial":"not-a-device"}]"#,
-            "local profiles only",
+            "does not yet support ADB",
         ),
         (
             r#""scripts":[{"id":"s","name":"fixture","script":"not executed","autostart":true}]"#,
@@ -82,7 +133,7 @@ fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials
         ),
         (
             r#""saved_commands":[{"id":"c","name":"fixture","command":"not executed","host_id":"absent"}]"#,
-            "local profiles only",
+            "host-linked scripts and commands",
         ),
     ] {
         let source = format!(r#"{{"servers":[],"ssh_hosts":[],{setting}}}"#);
@@ -95,7 +146,7 @@ fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
     for (auth, diagnostic) in [
-        ("", "local profiles only"),
+        (r#","use_agent":false"#, "SSH key file or SSH agent"),
         (
             r#","credential_ref":"fixture-never-lookup""#,
             "saved credentials",
@@ -111,4 +162,48 @@ fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials
         assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn first_use_checks_each_remote_route_without_changing_the_source() {
+    use crate::remote_desktop::profile::{RdpProfile, VncProfile};
+
+    let mut config = live_config(
+        r#"{"servers":[],"ssh_hosts":[{"id":"h","name":"fixture","host":"fixture.invalid","use_agent":true}]}"#,
+    );
+    let source = serde_json::to_string(&config).unwrap();
+    let (_fixture, root, _) = fixture(&source);
+    assert!(inspect_first_protection(&root, &config).is_ok());
+
+    config.ssh_hosts[0].rdp = Some(RdpProfile {
+        enabled: true,
+        username: "reviewed-user".into(),
+        ..RdpProfile::default()
+    });
+    let source = serde_json::to_string(&config).unwrap();
+    let (_fixture, root, path) = fixture(&source);
+    let stamp = inspect_first_protection(&root, &config).unwrap();
+    let (_, preview, _) = review_first_protection(root, &stamp).unwrap();
+    assert_eq!(preview.ssh_hosts, 1);
+    assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+
+    config.ssh_hosts[0].rdp.as_mut().unwrap().tunnel_via_ssh = true;
+    let source = serde_json::to_string(&config).unwrap();
+    let (_fixture, root, _) = fixture(&source);
+    assert!(matches!(
+        inspect_first_protection(&root, &config),
+        Err(error) if error.contains("exact direct endpoint")
+    ));
+
+    config.ssh_hosts[0].rdp = None;
+    config.ssh_hosts[0].vnc = Some(VncProfile {
+        enabled: true,
+        ..VncProfile::default()
+    });
+    let source = serde_json::to_string(&config).unwrap();
+    let (_fixture, root, _) = fixture(&source);
+    assert!(matches!(
+        inspect_first_protection(&root, &config),
+        Err(error) if error.contains("enabled VNC")
+    ));
 }

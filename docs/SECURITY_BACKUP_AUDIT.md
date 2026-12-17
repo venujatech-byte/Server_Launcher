@@ -98,8 +98,9 @@ This was a source review with read-only local profile checks. No passwords, host
 | Finding | Change | Remaining limit |
 |---|---|---|
 | Encrypted backup recovery | Unprotected profiles can authenticate, review, and merge encrypted backups. The merge stores saved logins through the system credential store. | Protected startup still requires a backup without saved logins. |
-| First-time protection | Security checks eligibility before restart and rechecks it before opening the migration review. Older local files may omit the empty SSH host list. | Enrollment still requires a private local profile and does not migrate remote credentials or trust stores. |
+| First-time protection | Security offers legacy JSON selection, approved folder permission repair, and an eligibility check before restart. Migration supports typed legacy server arrays, SSH key or agent profiles, and verified pins for supported direct RDP. | Saved remote passwords, unsupported trust and remote routes, and profiles with other gated dependencies remain in legacy mode. |
 | Legacy JSON portability | New exports omit saved login references and write only the selected output file. | Older exports can still contain OS-specific references. |
 | Partial merge | Review dialogs now identify global settings and history that the merge leaves in place. | Legacy merges still cover records and selected preferences. |
 | Older JSON at startup | Settings loading accepts historical launcher arrays with valid typed records. | Server dictionaries and external formats still go through manual review. Protected enrollment continues to check for losses. |
 | Historical profile fallback | Linux leaves copies in historical locations alone when the per-user file is missing. Use **Import legacy JSON** to recover a copy explicitly. | Existing keyring entries are managed separately. |
+| File selection and confirmation | Linux uses GTK file and confirmation dialogs. The previous confirmation backend needed `zenity`, which was absent on the affected machine. | A GTK chooser accepted a disposable JSON path in GNOME. The full launcher flow still needs a live check. |

@@ -26,9 +26,10 @@ pub(in crate::app) fn confirm_ui(
     home: &Path,
     review: ReviewedMigration,
     preview: BackupPreview,
+    trust: MigrationTrust,
     factor: &str,
 ) -> io::Result<()> {
-    let flow = Review::new(review, preview, LocalDependencies::new(legacy, home));
+    let flow = Review::new(review, preview, trust, LocalDependencies::new(home));
     let mut window = SetupWindow {
         phase: Phase::Review(Box::new(flow)),
         accepted: Rc::new(Cell::new(false)),

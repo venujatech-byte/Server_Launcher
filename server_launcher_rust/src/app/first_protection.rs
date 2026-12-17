@@ -2,7 +2,7 @@
 //! and the normal password gate. No password crosses a process boundary.
 use super::{
     cold_close::NewPassword,
-    storage_backup::{inspect_first_protection, review_first_protection, BackupPreview},
+    storage_backup::{inspect_first_protection, review_first_protection, BackupPreview, MigrationTrust},
     AppSettingsStorage, ConfigFile, LauncherApp,
 };
 use eframe::egui::{self, Context, Ui, ViewportCommand};
@@ -122,7 +122,7 @@ fn read_stamp(mut ticket: File) -> io::Result<Stamp> {
     Ok(stamp)
 }
 
-fn root_and_environment(path: &Path) -> Result<(ConfigRoot, LocalDependencies), String> {
+fn root_and_environment() -> Result<(ConfigRoot, LocalDependencies), String> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|home| home.is_absolute())
@@ -135,21 +135,19 @@ fn root_and_environment(path: &Path) -> Result<(ConfigRoot, LocalDependencies), 
     let ConfigRootResolution::Resolved(root) = selected else {
         return Err(UNAVAILABLE.into());
     };
-    let dependencies = LocalDependencies::new(path, &home);
+    let dependencies = LocalDependencies::new(&home);
     dependencies.check()?;
     Ok((root, dependencies))
 }
 
 #[derive(Clone)]
 struct LocalDependencies {
-    trust: PathBuf,
     autostart: PathBuf,
 }
 
 impl LocalDependencies {
-    fn new(legacy: &Path, home: &Path) -> Self {
+    fn new(home: &Path) -> Self {
         Self {
-            trust: legacy.with_file_name("rdp-trust"),
             autostart: home.join(".config/autostart/server_launcher.desktop"),
         }
     }
@@ -157,9 +155,6 @@ impl LocalDependencies {
     fn check(&self) -> Result<(), String> {
         fn absent(path: &Path) -> bool {
             matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
-        }
-        if !absent(&self.trust) {
-            return Err("A legacy remote desktop trust store is present or cannot be verified. First-time protection was not started.".into());
         }
         if !absent(&self.autostart) {
             return Err("Turn off Start at login and check that the startup entry is accessible before reviewing protection.".into());
@@ -200,7 +195,8 @@ impl LauncherApp {
             return;
         }
         ui.add_space(8.0);
-        ui.label("First-time protection supports local profiles without saved logins, remote connections, devices, or automatic startup.");
+        ui.label(egui::RichText::new("Migrate active settings to a vault").strong());
+        ui.label("Check which settings can move into the encrypted vault. Supported remote connections use SSH keys or direct RDP without a saved password.");
         ui.horizontal_wrapped(|ui| {
             if ui.button("Check eligibility").clicked() {
                 let result = self.check_first_protection(ui.ctx());
@@ -224,6 +220,39 @@ impl LauncherApp {
         if let Some(reason) = &self.cold_close.first_use.error {
             ui.label(reason);
         }
+        if self.config_path.parent().is_some_and(|directory| {
+            fs::symlink_metadata(directory).is_ok_and(|metadata| {
+                metadata.is_dir() && metadata.mode() & 0o7777 != 0o700
+            })
+        }) && ui.button("Make profile folder private").clicked() {
+            let confirmed = rfd::MessageDialog::new()
+                .set_title("Make the profile folder private?")
+                .set_description("Give only your Linux account access to the Server Launcher profile folder. This changes the folder permissions to 0700 and keeps the settings files as they are.")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show() == rfd::MessageDialogResult::Yes;
+            if confirmed {
+                self.cold_close.first_use.checked = false;
+                match self.make_legacy_directory_private() {
+                    Ok(()) => self.cold_close.first_use.error = None,
+                    Err(reason) => self.cold_close.first_use.error = Some(reason),
+                }
+            }
+        }
+    }
+
+    fn make_legacy_directory_private(&self) -> Result<(), String> {
+        if !self.settings_storage.is_legacy() || self.config_path != ConfigFile::default_path() {
+            return Err(UNAVAILABLE.into());
+        }
+        let ConfigRootResolution::Resolved(root) = ConfigRoot::resolve(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        ).map_err(|_| UNAVAILABLE)? else {
+            return Err(UNAVAILABLE.into());
+        };
+        root.make_legacy_directory_private().map_err(|_| {
+            "Could not make the profile folder private. Verify that you own the folder and that servers.json is a private, regular file.".into()
+        })
     }
 
     fn check_first_protection(&mut self, ctx: &Context) -> Result<Stamp, String> {
@@ -236,7 +265,7 @@ impl LauncherApp {
             return Err(UNAVAILABLE.into());
         }
         self.idle_desktop(ctx)?;
-        let (root, _) = root_and_environment(&self.config_path)?;
+        let (root, _) = root_and_environment()?;
         inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))
     }
 
@@ -266,10 +295,9 @@ pub(crate) fn run(
         return Err(window_error(UNAVAILABLE));
     }
     let stamp = read_ticket(args).map_err(window_error)?;
-    let path = ConfigFile::default_path();
-    let review = root_and_environment(&path).and_then(|(root, dependencies)| {
-        let (review, preview) = review_first_protection(root, &stamp)?;
-        Ok(Review::new(review, preview, dependencies))
+    let review = root_and_environment().and_then(|(root, dependencies)| {
+        let (review, preview, trust) = review_first_protection(root, &stamp)?;
+        Ok(Review::new(review, preview, trust, dependencies))
     });
     let output = Rc::new(Cell::new(false));
     let accepted = output.clone();
@@ -299,6 +327,7 @@ pub(crate) fn run(
 struct Review {
     review: ReviewedMigration,
     preview: BackupPreview,
+    trust: MigrationTrust,
     password: Option<NewPassword>,
     expires: Instant,
     dependencies: LocalDependencies,
@@ -308,11 +337,13 @@ impl Review {
     fn new(
         review: ReviewedMigration,
         preview: BackupPreview,
+        trust: MigrationTrust,
         dependencies: LocalDependencies,
     ) -> Self {
         Self {
             review,
             preview,
+            trust,
             dependencies,
             password: None,
             expires: Instant::now() + REVIEW_TIMEOUT,
@@ -343,6 +374,7 @@ impl SetupWindow {
             review,
             password: Some(password),
             dependencies,
+            trust,
             ..
         } = *form
         else {
@@ -352,6 +384,7 @@ impl SetupWindow {
             .name("First protection".into())
             .spawn(move || {
                 dependencies.check()?;
+                trust.verify()?;
                 review.confirm(password.value().ok_or(UNAVAILABLE)?)
             }) {
             Ok(thread) => Phase::Saving(thread),
@@ -380,9 +413,12 @@ impl SetupWindow {
                 }
                 let counts = &form.preview;
                 ui.label(format!(
-                    "{} local servers · {} scripts · {} saved commands · {} package downloads",
-                    counts.servers, counts.scripts, counts.saved_commands, counts.downloads
+                    "{} servers · {} SSH hosts · {} scripts · {} saved commands · {} package downloads",
+                    counts.servers, counts.ssh_hosts, counts.scripts, counts.saved_commands, counts.downloads
                 ));
+                if form.trust.count() != 0 {
+                    ui.label(format!("{} verified direct RDP pins will be kept in the vault.", form.trust.count()));
+                }
                 ui.label("This encrypts the active settings and creates a separate encrypted copy of the original. Your existing servers.json stays on disk unchanged and readable. Logs and other files are not encrypted.");
                 ui.label("Protected profiles use encrypted backups instead of JSON import or export and cannot save remote login credentials.");
                 ui.label("Both encrypted files start with this password. Changing the vault password later does not change the original archive password.");

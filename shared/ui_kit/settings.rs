@@ -254,7 +254,7 @@ impl LauncherApp {
                             match self.settings_active_tab {
                                 SettingsTab::Appearance => self.settings_appearance(ui, palette, &mut actions),
                                 SettingsTab::Autostart => self.settings_startup(ui, palette, &mut actions),
-                                SettingsTab::Security => self.settings_security(ui, palette),
+                                SettingsTab::Security => self.settings_security(ui, palette, &mut actions),
                                 SettingsTab::Backup => self.settings_data_backup(ui, palette, &mut actions),
                                 SettingsTab::Shortcuts => settings_shortcuts(ui, palette),
                                 SettingsTab::RemoteDesktop => self.settings_remote_desktop(ui, palette),

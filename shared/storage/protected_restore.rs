@@ -159,7 +159,7 @@ fn plan(
     let incoming = match format {
         // The independent migration archive contains the original settings,
         // not a portable backup wrapper. Require the same admission as activation.
-        RestoreFormat::MigrationArchive => admission::admit_for_runtime(data)?.config,
+        RestoreFormat::MigrationArchive => admission::admit_migration_source(data)?.config,
         // A same-vault authenticated managed snapshot can carry a private
         // payload. Extract settings only; the destination keeps its authority.
         RestoreFormat::Portable if source.is_managed_snapshot() => admitted_config(data)?,

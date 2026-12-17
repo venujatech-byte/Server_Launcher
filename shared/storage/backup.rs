@@ -330,18 +330,37 @@ fn reviewed_config(
     Ok((payload, BackupPreview::new(&config, false)))
 }
 
-// Start conservatively with local profiles only. This is a feature gate,
-// not a statement that serializable remote or autostart data is invalid.
+// Admit only remote routes already supported by the protected runtime.
 #[cfg(target_os = "linux")]
 fn first_use_supported(config: &ConfigFile) -> Result<(), String> {
-    if !config.ssh_hosts.is_empty()
-        || !config.adb_devices.is_empty()
+    use crate::remote_desktop::{
+        credentials::DesktopProtocol,
+        session::{bootstrap, protected_direct},
+    };
+    for host in &config.ssh_hosts {
+        if host.key_path.trim().is_empty() && !host.use_agent {
+            return Err("Protection requires an SSH key file or SSH agent for each SSH host.".into());
+        }
+        if host.vnc.as_ref().is_some_and(|profile| profile.enabled) {
+            return Err("First-time protection does not yet support enabled VNC profiles.".into());
+        }
+        if host.rdp.as_ref().is_some_and(|profile| profile.enabled) {
+            protected_direct::scope(host).map_err(|error| error.to_string())?;
+            bootstrap::encode_protected_credential_free(
+                host,
+                DesktopProtocol::Rdp,
+                &config.remote_desktop,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    if !config.adb_devices.is_empty()
         || !config.docker_sudo_hosts.is_empty()
         || config.package_downloads.keys().any(|key| key != "local")
         || config.scripts.iter().any(|script| script.host_id.is_some())
         || config.saved_commands.iter().any(|command| command.host_id.is_some())
     {
-        return Err("First-time protection currently supports local profiles only, without SSH, remote desktop or device dependencies.".into());
+        return Err("First-time protection does not yet support ADB, Docker sudo preferences, remote package history, or host-linked scripts and commands.".into());
     }
     if config.app_autostart
         || config.servers.iter().any(|server| server.autostart)
@@ -353,6 +372,70 @@ fn first_use_supported(config: &ConfigFile) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) struct MigrationTrust {
+    path: PathBuf,
+    hosts: Vec<SshRemoteHost>,
+    pins: BTreeMap<String, String>,
+}
+
+#[cfg(target_os = "linux")]
+impl MigrationTrust {
+    fn read(path: PathBuf, hosts: Vec<SshRemoteHost>) -> Result<Self, String> {
+        let pins = crate::remote_desktop::trust::migration_pins(&path, &hosts)
+            .map_err(|_| "Legacy RDP trust includes a record that could not be verified for a supported direct connection.")?;
+        Ok(Self { path, hosts, pins })
+    }
+
+    fn bind(&self, source_stamp: &[u8; 32]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"Server Launcher first protection with RDP trust v1");
+        hash.update(source_stamp);
+        // Both fields have validated fixed lengths. BTreeMap gives stable order.
+        for (scope, fingerprint) in &self.pins {
+            hash.update(scope.as_bytes());
+            hash.update(fingerprint.as_bytes());
+        }
+        hash.finalize().into()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.pins.len()
+    }
+
+    pub(super) fn verify(&self) -> Result<(), String> {
+        if crate::remote_desktop::trust::migration_pins(&self.path, &self.hosts)
+            .is_ok_and(|current| current == self.pins)
+        {
+            Ok(())
+        } else {
+            Err("RDP trust changed during review. Reopen Server Launcher and review again.".into())
+        }
+    }
+
+    fn authority(&self) -> Result<active_payload::LocalAuthority, String> {
+        let rdp_pins = self.pins.iter().map(|(scope, pin)| {
+            Ok((
+                active_payload::Digest::try_from(scope.clone())?,
+                active_payload::Digest::try_from(pin.clone())?,
+            ))
+        }).collect::<Result<_, &str>>()?;
+        Ok(active_payload::LocalAuthority { rdp_pins })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reviewed_first_use(source: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, BackupPreview), String> {
+    let admitted = admission::admit_migration_source(source)?;
+    if admitted.config.declares_unknown_format() {
+        return Err("This version cannot protect the selected settings format.".into());
+    }
+    first_use_supported(&admitted.config)?;
+    let preview = BackupPreview::new(&admitted.config, false);
+    Ok((admission::encode(&admitted)?, preview))
+}
+
+#[cfg(target_os = "linux")]
 #[allow(dead_code)] // The Linux edition supplies the only first-use UI.
 pub(super) fn inspect_first_protection(
     root: &launcher_core::vault::profile::ConfigRoot,
@@ -361,14 +444,18 @@ pub(super) fn inspect_first_protection(
     let current = zeroize::Zeroizing::new(serde_json::to_vec(snapshot)
         .map_err(|_| "Could not verify the current settings.")?);
     let (current, _) = reviewed_config(&current, first_use_supported)?;
-    root.inspect_migration(|source| {
-        let (saved, _) = reviewed_config(source, first_use_supported)?;
+    let mut trust = None;
+    let stamp = root.inspect_migration(|source| {
+        let (saved, _) = reviewed_first_use(source)?;
         if current == saved {
+            let hosts = cold_startup::admitted_config(&saved)?.ssh_hosts;
+            trust = Some(MigrationTrust::read(root.legacy_settings_path(), hosts)?);
             Ok(())
         } else {
             Err("Save or discard your current changes before restarting for protection.".into())
         }
-    })
+    })?;
+    Ok(trust.ok_or("Could not review RDP trust for migration.")?.bind(&stamp))
 }
 
 #[cfg(target_os = "linux")]
@@ -376,12 +463,19 @@ pub(super) fn inspect_first_protection(
 pub(super) fn review_first_protection(
     root: launcher_core::vault::profile::ConfigRoot,
     expected: &[u8; 32],
-) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview), String> {
-    let (review, preview) = root.review_migration(|source| reviewed_config(source, first_use_supported))?;
-    if !review.matches_source(expected) {
+) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview, MigrationTrust), String> {
+    let path = root.legacy_settings_path();
+    let (review, (preview, trust)) = root.review_migration(|source| {
+        let (payload, preview) = reviewed_first_use(source)?;
+        let settings = active_payload::decode(&payload)?.settings;
+        let trust = MigrationTrust::read(path, settings.config.ssh_hosts.clone())?;
+        let candidate = active_payload::encode(&settings, &trust.authority()?)?;
+        Ok((candidate, (preview, trust)))
+    })?;
+    if &trust.bind(&review.source_stamp()) != expected {
         return Err("The saved settings changed during restart. Nothing was protected. Open Server Launcher and review again.".into());
     }
-    Ok((review, preview))
+    Ok((review, preview, trust))
 }
 
 #[cfg(test)]

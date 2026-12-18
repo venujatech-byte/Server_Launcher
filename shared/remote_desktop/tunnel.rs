@@ -57,6 +57,17 @@ impl Tunnel {
             .transpose()
             .map_err(io::Error::other)?
             .map(zeroize::Zeroizing::new);
+        Self::open_with_password(host, target_address, port, timeout, password.as_ref().map(|password| password.as_str()))
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn open_with_password(
+        host: &SshRemoteHost,
+        target_address: IpAddr,
+        port: u16,
+        timeout: Duration,
+        password: Option<&str>,
+    ) -> io::Result<Self> {
         let PreparedTunnel {
             stream,
             mut command,
@@ -66,7 +77,7 @@ impl Tunnel {
             target_address,
             port,
             timeout,
-            password.as_ref().map(|password| password.as_str()),
+            password,
             crate::remote::is_sshpass_available,
         )?;
         let child = command.spawn().map_err(|error| {
@@ -585,6 +596,18 @@ pub(crate) fn open(
             "SSH desktop tunnels are not available on this platform yet.",
         ))
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn open_with_password(
+    host: &SshRemoteHost,
+    target_address: IpAddr,
+    port: u16,
+    timeout: Duration,
+    password: Option<&str>,
+) -> io::Result<Box<dyn DesktopStream>> {
+    Tunnel::open_with_password(host, target_address, port, timeout, password)
+        .map(|stream| Box::new(stream) as Box<dyn DesktopStream>)
 }
 
 fn format_ssh_host(address: IpAddr) -> String {

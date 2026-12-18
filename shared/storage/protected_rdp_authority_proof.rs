@@ -70,14 +70,35 @@ impl TrustReview {
         previous: &str,
         presented: &str,
     ) -> Result<Self, String> {
+        Self::stage_replacement_for_route(owner, home, id, Route::Direct, previous, presented)
+    }
+
+    pub(in super::super) fn stage_replacement_for_route(
+        owner: &ProtectedStartup,
+        home: &Path,
+        id: &str,
+        route: Route,
+        previous: &str,
+        presented: &str,
+    ) -> Result<Self, String> {
         let previous: Pin = previous.to_owned().try_into()?;
-        let mut review = Self::stage(owner, home, id, Route::Direct, presented)?;
-        if previous == review.fingerprint
-            || owner.authority.rdp_pins.get(&review.endpoint) != Some(&previous)
-        {
+        let mut review = Self::stage(owner, home, id, route, presented)?;
+        if previous == review.fingerprint {
             return Err(REFUSED.into());
         }
-        review.replaces = Some(previous);
+        if owner.authority.rdp_pins.get(&review.endpoint) == Some(&previous) {
+            review.replaces = Some(previous);
+        } else if matches!(route, Route::Ssh(_)) && !owner.authority.rdp_pins.contains_key(&review.endpoint) {
+            let host = owner.config.ssh_hosts.iter().find(|host| host.id == id).ok_or(REFUSED)?;
+            let scope = crate::remote_desktop::rdp::pin_binding::legacy_tunnel(host).ok_or(REFUSED)?;
+            if owner.authority.rdp_pins.get(&Pin::try_from(scope)?) != Some(&previous) {
+                return Err(REFUSED.into());
+            }
+            // Explicitly approved replacement for this actual route. Keep
+            // the old migrated pin as the expected certificate elsewhere.
+        } else {
+            return Err(REFUSED.into());
+        }
         Ok(review)
     }
 
@@ -111,7 +132,8 @@ impl TrustReview {
     ) -> Result<(), String> {
         // The one-use approval token refers to this exact TLS-verified fingerprint.
         let fingerprint = String::from(self.fingerprint.clone());
-        self.confirm_with_admission(owner, home, Route::Direct, &fingerprint, &fingerprint,
+        let route = self.route;
+        self.confirm_with_admission(owner, home, route, &fingerprint, &fingerprint,
             claim_write, write)
     }
 
@@ -182,13 +204,16 @@ impl TrustReview {
         }
         // Any ambiguous outcome retires the original storage session. Never
         // send a success reply until the owned writer acknowledges durability.
-        let saved = write(owner.storage.take().ok_or(REFUSED)?, &amended)?;
+        let storage = owner.storage.take().ok_or(REFUSED)?;
+        owner.suspend_runtime_credentials();
+        let saved = write(storage, &amended)?;
         if saved.backup_payload()?.as_slice() != amended.as_slice() {
             return Err("The saved RDP pin could not be verified after reopening the vault.".into());
         }
         saved.selected_revision(home)?;
         owner.storage = Some(saved);
         owner.authority = authority;
+        owner.resume_runtime_credentials();
         Ok(())
     }
 }

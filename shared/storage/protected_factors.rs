@@ -9,11 +9,14 @@ impl ProtectedStartup {
     /// Leave an explicitly retired placeholder. Normal frame dispatch and
     /// edits must stay suspended until the worker returns the owned session.
     pub(crate) fn take_for_key_change(&mut self) -> Option<Box<Self>> {
+        let storage = self.storage.take()?;
+        self.suspend_runtime_credentials();
         Some(Box::new(Self {
-            storage: Some(self.storage.take()?),
+            storage: Some(storage),
             config: std::mem::take(&mut self.config),
             authority: std::mem::take(&mut self.authority),
             snapshot: self.snapshot,
+            runtime_credentials: std::mem::take(&mut self.runtime_credentials),
         }))
     }
 
@@ -54,13 +57,17 @@ impl ProtectedStartup {
         edit: impl FnOnce(ProtectedProfileSession) -> KeyChangeOutcome<ProtectedProfileSession>,
     ) -> Result<(), KeyChangeError> {
         use KeyChangeError::{Rejected, ReopenRequired};
-        match edit(self.storage.take().ok_or(ReopenRequired)?) {
+        let storage = self.storage.take().ok_or(ReopenRequired)?;
+        self.suspend_runtime_credentials();
+        match edit(storage) {
             KeyChangeOutcome::Changed(saved) => {
                 self.storage = Some(saved);
+                self.resume_runtime_credentials();
                 Ok(())
             }
             KeyChangeOutcome::Rejected(unchanged) => {
                 self.storage = Some(unchanged);
+                self.resume_runtime_credentials();
                 Err(Rejected)
             }
             KeyChangeOutcome::ReopenRequired => {

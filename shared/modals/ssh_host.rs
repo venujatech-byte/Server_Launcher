@@ -29,13 +29,10 @@ pub fn render_ssh_host_modal(
         || !state.password.is_empty()
         || !state.rdp_password.value.is_empty()
         || !state.vnc_password.value.is_empty()
-        || state.ssh_credential_ref.is_some()
-        || state.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some())
-        || state.vnc.as_ref().is_some_and(|p| p.credential_ref.is_some())
         || matches!(state.tab, RemotePcTab::Rdp | RemotePcTab::Vnc))
     {
         *state = Default::default();
-        return ModalAction::NotifyError("Protected settings require a key-only SSH draft.".into());
+        return ModalAction::NotifyError("Protected desktop and password editing is unavailable in this dialog. Open a saved connection from the machine list.".into());
     }
 
     if ctx.input(|i| i.key_pressed(Key::Escape))
@@ -263,6 +260,11 @@ pub fn render_ssh_host_modal(
                                 Some("SSH: enter a port from 1 to 65535.")
                             } else if state.user.trim().is_empty() {
                                 Some("SSH: enter a username.")
+                            } else if !legacy && state.saved_host.as_ref().is_some_and(|saved| {
+                                crate::remote_desktop::credentials::references(saved).next().is_some()
+                                    && crate::ssh_credentials::binding(saved) != crate::ssh_credentials::binding(&state.host_for_save())
+                            }) {
+                                Some("This host has saved logins bound to its address and SSH account. Keep the existing address and account while editing.")
                             } else if state.rdp.as_ref().is_some_and(|profile| {
                                 profile.enabled
                                     && (profile.port == 0
@@ -369,7 +371,9 @@ pub fn render_ssh_host_modal(
                             if state.editing_id.is_none() {
                                 host_obj.id = format!("ssh_{}", uuid_short());
                             }
-                            host_obj.credential_ref = None;
+                            if legacy {
+                                host_obj.credential_ref = None;
+                            }
 
                             if state.rdp_password.value.is_empty()
                                 && state.vnc_password.value.is_empty()

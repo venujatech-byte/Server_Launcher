@@ -120,20 +120,12 @@ fn approved_permission_repair_tightens_only_the_inactive_directory() {
 }
 
 #[test]
-fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials() {
+fn first_use_refuses_autostart_or_unsupported_credentials() {
     for (setting, diagnostic) in [
         (r#""app_autostart":true"#, "automatic startup"),
         (
-            r#""adb_devices":[{"id":"device","name":"fixture","serial":"not-a-device"}]"#,
-            "does not yet support ADB",
-        ),
-        (
             r#""scripts":[{"id":"s","name":"fixture","script":"not executed","autostart":true}]"#,
             "automatic startup",
-        ),
-        (
-            r#""saved_commands":[{"id":"c","name":"fixture","command":"not executed","host_id":"absent"}]"#,
-            "host-linked scripts and commands",
         ),
     ] {
         let source = format!(r#"{{"servers":[],"ssh_hosts":[],{setting}}}"#);
@@ -146,10 +138,10 @@ fn first_use_refuses_local_autostart_or_remote_dependencies_not_just_credentials
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
     for (auth, diagnostic) in [
-        (r#","use_agent":false"#, "SSH key file or SSH agent"),
+        (r#","use_agent":false"#, "key file or SSH agent"),
         (
             r#","credential_ref":"fixture-never-lookup""#,
-            "saved credentials",
+            "unsupported saved credential reference",
         ),
     ] {
         let source = format!(
@@ -190,10 +182,7 @@ fn first_use_checks_each_remote_route_without_changing_the_source() {
     config.ssh_hosts[0].rdp.as_mut().unwrap().tunnel_via_ssh = true;
     let source = serde_json::to_string(&config).unwrap();
     let (_fixture, root, _) = fixture(&source);
-    assert!(matches!(
-        inspect_first_protection(&root, &config),
-        Err(error) if error.contains("exact direct endpoint")
-    ));
+    assert!(inspect_first_protection(&root, &config).is_ok());
 
     config.ssh_hosts[0].rdp = None;
     config.ssh_hosts[0].vnc = Some(VncProfile {
@@ -202,8 +191,17 @@ fn first_use_checks_each_remote_route_without_changing_the_source() {
     });
     let source = serde_json::to_string(&config).unwrap();
     let (_fixture, root, _) = fixture(&source);
-    assert!(matches!(
-        inspect_first_protection(&root, &config),
-        Err(error) if error.contains("enabled VNC")
-    ));
+    assert!(inspect_first_protection(&root, &config).is_ok());
+}
+
+#[test]
+fn first_use_preserves_device_docker_and_remote_command_records() {
+    let source = r#"{"servers":[],"ssh_hosts":[{"id":"h","name":"fixture","host":"fixture.invalid"}],"adb_devices":[{"id":"device","name":"fixture","serial":"not-a-device"}],"docker_sudo_hosts":["fixture-binding"],"saved_commands":[{"id":"c","name":"fixture","command":"not executed","host_id":"h"}]}"#;
+    let (_fixture, root, path) = fixture(source);
+    let cfg = live_config(source);
+    let stamp = inspect_first_protection(&root, &cfg).unwrap();
+    let (_, preview, _) = review_first_protection(root, &stamp).unwrap();
+    assert_eq!(preview.adb_devices, 1);
+    assert_eq!(preview.saved_commands, 1);
+    assert_eq!(fs::read(path).unwrap(), source.as_bytes());
 }

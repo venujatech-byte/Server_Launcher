@@ -362,7 +362,7 @@ pub fn execute_remote_script(
 
     let logged_command = build_ssh_command(host, &plain_command);
     let run = Run::remote(&logged_command, Source::Launcher, &host.id, Some(&host.name));
-    run.redact_secret(&host.password);
+    crate::ssh_credentials::redact_host_secret(&run, &host);
     if let Some(sudo) = &sudo {
         sudo.redact(&run);
     }

@@ -131,7 +131,11 @@ pub(crate) fn migration_pins(
         let host = hosts.iter()
             .find(|host| pin_path(config_path, host).file_name() == Some(name.as_os_str()))
             .ok_or_else(invalid)?;
-        let scope = super::session::protected_direct::scope(host)?;
+        let scope = if let Some(scope) = super::rdp::pin_binding::legacy_tunnel(host) {
+            scope
+        } else {
+            super::session::protected_direct::scope(host)?
+        };
         let file = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -602,5 +606,23 @@ mod tests {
         fs::rename(&pin, &outside).unwrap();
         symlink(&outside, &pin).unwrap();
         assert!(migration_pins(&config, &[host]).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn migration_preserves_tunnel_pin_without_claiming_a_specific_listener() {
+        use crate::remote_desktop::rdp::pin_binding::{self, Route};
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("servers.json");
+        let host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Test","host":"example.test","rdp":{"enabled":true,"tunnel_via_ssh":true}}"#,
+        ).unwrap();
+        let pin = pin_path(&config, &host);
+        fs::create_dir_all(pin.parent().unwrap()).unwrap();
+        let fingerprint = "a".repeat(64);
+        fs::write(pin, &fingerprint).unwrap();
+        let legacy = pin_binding::legacy_tunnel(&host).unwrap();
+        assert_ne!(legacy, pin_binding::endpoint(&host, Route::Ssh("127.0.0.1:3389".parse().unwrap())).unwrap());
+        assert_eq!(migration_pins(&config, &[host]).unwrap(), [(legacy, fingerprint)].into());
     }
 }

@@ -170,7 +170,7 @@ fn refuse_saved_reference(parent: &Path) -> io::Result<()> {
         .write_all(UNSUPPORTED)?;
     let refused = review_first_protection(resolve(home.path())?, &[0; 32]).err();
     require(
-        refused.as_deref() == Some("Settings with saved credentials need a separate migration.")
+        refused.as_deref() == Some("Settings contain an inline password or an unsupported saved credential reference.")
             && fs::read(legacy)? == UNSUPPORTED
             && matches!(
                 ColdStartup::admit(&resolve(home.path())?, None),

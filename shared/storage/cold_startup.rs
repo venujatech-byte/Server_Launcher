@@ -29,6 +29,13 @@ pub(crate) struct ProtectedStartup {
     authority: LocalAuthority,
     storage: Option<ProtectedProfileSession>,
     snapshot: ProtectedSnapshotOutcome,
+    runtime_credentials: bool,
+}
+
+impl Drop for ProtectedStartup {
+    fn drop(&mut self) {
+        self.suspend_runtime_credentials();
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,25 +63,53 @@ impl LabRdpGrant<'_> {
 }
 
 impl ProtectedStartup {
+    pub(crate) fn enable_runtime_credentials(&mut self) {
+        self.runtime_credentials = true;
+        self.resume_runtime_credentials();
+    }
+
+    pub(super) fn suspend_runtime_credentials(&self) {
+        if self.runtime_credentials {
+            crate::ssh_credentials::retire_protected();
+        }
+    }
+
+    pub(super) fn resume_runtime_credentials(&self) {
+        if self.runtime_credentials && self.storage.is_some() {
+            crate::ssh_credentials::activate_protected(&self.config.ssh_hosts);
+        }
+    }
+
     pub(crate) fn direct_rdp_launch(
         &self,
         home: &std::path::Path,
         requested: &crate::config::SshRemoteHost,
         preferences: &crate::config::RemoteDesktopSettings,
     ) -> std::io::Result<crate::remote_desktop::session::protected_direct::Launch> {
-        use crate::remote_desktop::{credentials::DesktopProtocol, session::protected_direct::{self, Binding, Launch}};
+        self.desktop_launch(home, requested, preferences, crate::remote_desktop::credentials::DesktopProtocol::Rdp, None)
+    }
+
+    pub(crate) fn desktop_launch(
+        &self,
+        home: &std::path::Path,
+        requested: &crate::config::SshRemoteHost,
+        preferences: &crate::config::RemoteDesktopSettings,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        target: Option<std::net::IpAddr>,
+    ) -> std::io::Result<crate::remote_desktop::session::protected_direct::Launch> {
+        use crate::remote_desktop::session::{bootstrap, protected_direct::{self, Binding, Launch}};
         let refuse = || std::io::Error::other("Protected direct RDP needs the exact saved, unlocked host profile.");
         let owner = self.storage.as_ref().ok_or_else(refuse)?;
         if self.config.remote_desktop != *preferences || !self.config.ssh_hosts.iter().any(|saved| saved == requested) {
             return Err(refuse());
         }
-        let scope = protected_direct::scope(requested)?;
+        let scope = protected_direct::route_scope(requested, protocol, target)?;
         let revision = owner.selected_revision(home).map_err(std::io::Error::other)?;
-        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, observed_pin: None, review: None };
+        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, protocol, target, observed_pin: None, review: None };
         // Read only this encrypted authority; a legacy pin or ambient
         // credential reference cannot make an otherwise unavailable route valid.
         self.direct_rdp_pin(&binding).ok_or_else(refuse)?;
-        let frame = self.credential_free_viewer_frame(&requested.id, DesktopProtocol::Rdp)?;
+        let frame = bootstrap::encode_protected_owner(requested, protocol, preferences)?;
         Ok(Launch { binding, frame })
     }
 
@@ -83,11 +118,16 @@ impl ProtectedStartup {
         let storage = self.storage.as_ref()?;
         let host = self.config.ssh_hosts.iter().find(|h| h.id == binding.id)?;
         if !storage.selected_revision(&binding.home).ok()?.matches(&binding.revision)
-            || protected_direct::scope(host).ok()? != binding.scope {
+            || protected_direct::route_scope(host, binding.protocol, binding.target).ok()? != binding.scope {
             return None;
         }
         let scope = active_payload::Digest::try_from(binding.scope.clone()).ok()?;
-        Some(self.authority.rdp_pins.get(&scope).cloned().map(Into::into))
+        let pin = self.authority.rdp_pins.get(&scope).cloned().or_else(|| {
+            if binding.protocol != crate::remote_desktop::credentials::DesktopProtocol::Rdp || binding.target.is_none() { return None; }
+            let legacy = crate::remote_desktop::rdp::pin_binding::legacy_tunnel(host)?;
+            self.authority.rdp_pins.get(&active_payload::Digest::try_from(legacy).ok()?).cloned()
+        });
+        Some(pin.map(Into::into))
     }
 
     pub(crate) fn serve_direct_rdp_review(
@@ -97,6 +137,7 @@ impl ProtectedStartup {
         admission: crate::remote_desktop::session::protected_direct::RequestAdmission,
     ) -> crate::remote_desktop::session::protected_direct::PinReply {
         use crate::remote_desktop::session::protected_direct::{Approval, PinReply, PinRequest};
+        use crate::remote_desktop::credentials::{self, DesktopProtocol};
         use protected_rdp_authority_proof::{Route, TrustReview};
 
         let observed = binding.observed_pin.take();
@@ -106,20 +147,47 @@ impl ProtectedStartup {
             return if review.is_some_and(|(expected, _)| expected == ticket) { PinReply::Cancelled } else { PinReply::Denied };
         }
         let Some(current) = self.direct_rdp_pin(binding) else { return PinReply::Denied };
+        let Some(host) = self.config.ssh_hosts.iter().find(|host| host.id == binding.id) else { return PinReply::Denied };
+        let route = binding.target.map_or(Route::Direct, |target| Route::Ssh((target, host.rdp.as_ref().map_or(0, |profile| profile.port)).into()));
+        let password = |result: Result<Option<Zeroizing<String>>, String>, current_owner: bool, admission: crate::remote_desktop::session::protected_direct::RequestAdmission| {
+            use crate::remote_desktop::session::protected_direct::MAX_PASSWORD;
+            if !current_owner || !admission.claim_write() { return PinReply::Denied; }
+            match result {
+                Ok(Some(secret)) if !secret.is_empty() && secret.len() <= MAX_PASSWORD => PinReply::Password(secret),
+                Ok(None) => PinReply::Missing,
+                _ => PinReply::Denied,
+            }
+        };
         match request {
-            PinRequest::Lookup(scope) if scope == binding.scope => {
+            PinRequest::HasLogin if binding.protocol == DesktopProtocol::Rdp => {
+                if host.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some()) { PinReply::Saved } else { PinReply::Missing }
+            }
+            PinRequest::SshPassword if binding.target.is_some()
+                || (binding.protocol == DesktopProtocol::Rdp && host.rdp.as_ref().is_some_and(|profile| profile.audio == crate::remote_desktop::profile::Audio::Ssh))
+                || (binding.protocol == DesktopProtocol::Vnc && host.vnc.as_ref().is_some_and(|profile| profile.playback_over_ssh)) => {
+                let result = host.credential_ref.as_ref().map(|reference|
+                    crate::ssh_credentials::load(reference, &crate::ssh_credentials::binding(host)).map(Zeroizing::new)
+                ).transpose();
+                password(result, self.direct_rdp_pin(binding).is_some(), admission)
+            }
+            PinRequest::VncPassword if binding.protocol == DesktopProtocol::Vnc =>
+                password(credentials::load_exact(host, DesktopProtocol::Vnc), self.direct_rdp_pin(binding).is_some(), admission),
+            PinRequest::Login(pin) if binding.protocol == DesktopProtocol::Rdp
+                && current.as_deref() == Some(&pin) && observed.as_ref() == Some(&current) =>
+                password(credentials::load_exact(host, DesktopProtocol::Rdp), self.direct_rdp_pin(binding).is_some(), admission),
+            PinRequest::Lookup(scope) if binding.protocol == DesktopProtocol::Rdp && scope == binding.scope => {
                 binding.observed_pin = Some(current.clone());
                 current.map_or(PinReply::Missing, PinReply::Stored)
             }
             stage @ (PinRequest::Stage(_) | PinRequest::Replace { .. })
-                if observed.as_ref() == Some(&current) =>
+                if binding.protocol == DesktopProtocol::Rdp && observed.as_ref() == Some(&current) =>
             {
                 let plan = match (stage, current.as_deref()) {
                     (PinRequest::Stage(fingerprint), None) =>
-                        TrustReview::stage(self, &binding.home, &binding.id, Route::Direct, &fingerprint),
+                        TrustReview::stage(self, &binding.home, &binding.id, route, &fingerprint),
                     (PinRequest::Replace { previous, presented }, Some(saved))
                         if previous == saved && presented != saved =>
-                        TrustReview::stage_replacement(self, &binding.home, &binding.id, &previous, &presented),
+                        TrustReview::stage_replacement_for_route(self, &binding.home, &binding.id, route, &previous, &presented),
                     _ => return PinReply::Denied,
                 };
                 let Ok(plan) = plan else { return PinReply::Denied };
@@ -155,10 +223,12 @@ impl ProtectedStartup {
     }
 
     pub(crate) fn into_parts(
-        self,
+        mut self,
     ) -> Result<(ConfigFile, ProtectedProfileSession), ProtectedSaveFailure> {
+        self.suspend_runtime_credentials();
         self.storage
-            .map(|storage| (self.config, storage))
+            .take()
+            .map(|storage| (std::mem::take(&mut self.config), storage))
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
@@ -228,7 +298,13 @@ impl ProtectedStartup {
             return Err(ReopenRequired);
         }
         let (admitted, payload) = self.encode_candidate(candidate)?;
+        for host in &admitted.ssh_hosts {
+            if !self.config.ssh_hosts.contains(host) {
+                super::verify_host_credentials(host).map_err(|_| ProtectedSaveFailure::InvalidSettings)?;
+            }
+        }
         let storage = self.storage.take().ok_or(ReopenRequired)?;
+        self.suspend_runtime_credentials();
         let (storage, outcome) = storage.save_with_snapshot(&payload).map_err(|_| ReopenRequired)?;
         self.storage = Some(storage);
         // A throttled save did not retry a failed cleanup. Keep its warning
@@ -238,6 +314,7 @@ impl ProtectedStartup {
             self.snapshot = outcome;
         }
         self.config = admitted;
+        self.resume_runtime_credentials();
         Ok(())
     }
 
@@ -248,7 +325,9 @@ impl ProtectedStartup {
     ) -> Result<(), String> {
         let storage = self.storage.as_ref().ok_or("Reopen the protected vault before exporting.")?;
         let saved = active_payload::decode(&storage.backup_payload()?)?;
-        super::write_verified_backup(path, password, &admission::encode(&saved.settings)?)
+        super::verify_local_credentials(&saved.settings.config)?;
+        let portable = super::PortableBackup::capture_with(saved.settings.config, crate::remote_desktop::credentials::load_exact)?;
+        super::write_verified_backup(path, password, &admission::encode(&portable)?)
     }
 
     pub(crate) fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>, String> {
@@ -281,6 +360,7 @@ impl ProtectedStartup {
                 "Restore no longer matches its review.".into(),
             ));
         }
+        super::verify_local_credentials(&admitted).map_err(RestoreWriteFailure::Refused)?;
         let storage = self.storage.as_ref().ok_or_else(|| {
             RestoreWriteFailure::Refused("Reopen the protected vault before restoring.".into())
         })?;
@@ -293,6 +373,7 @@ impl ProtectedStartup {
             .ok_or_else(|| RestoreWriteFailure::Unconfirmed {
                 rollback_name: rollback.file_name().to_string_lossy().into_owned(),
             })?;
+        self.suspend_runtime_credentials();
         self.storage = Some(
             storage
                 .restore_with_rollback(&payload, source, &rollback)
@@ -301,6 +382,7 @@ impl ProtectedStartup {
                 })?,
         );
         self.config = admitted;
+        self.resume_runtime_credentials();
         Ok(rollback)
     }
 
@@ -315,7 +397,7 @@ impl ProtectedStartup {
             return Err(InvalidSettings);
         }
         let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
-        let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+        let admitted = admission::admit_bound_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
         let payload = active_payload::encode(&admitted, &self.authority)
             .map_err(|_| InvalidSettings)?;
         Ok((admitted.config, payload))
@@ -360,12 +442,15 @@ impl ColdStartup {
             Err(_) => return Self::Blocked(ColdStartupBlock::Authentication),
         };
         match active_payload::decode(&data) {
-            Ok(payload) => Self::Active(Box::new(ProtectedStartup {
-                config: payload.settings.config,
-                authority: payload.authority,
-                storage: Some(storage),
-                snapshot: ProtectedSnapshotOutcome::NotDue,
-            })),
+            Ok(payload) => {
+                Self::Active(Box::new(ProtectedStartup {
+                    config: payload.settings.config,
+                    authority: payload.authority,
+                    storage: Some(storage),
+                    snapshot: ProtectedSnapshotOutcome::NotDue,
+                    runtime_credentials: false,
+                }))
+            },
             Err(_) => Self::Blocked(ColdStartupBlock::InvalidSettings),
         }
     }

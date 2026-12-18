@@ -23,10 +23,11 @@ pub(crate) fn run_protected_direct(
     host: SshRemoteHost,
     settings: RemoteDesktopSettings,
     theme: &str,
+    protocol: DesktopProtocol,
     authority: Arc<super::session::protected_direct::Client>,
 ) -> eframe::Result<()> {
     let id = host.id.clone();
-    run_selected((Some(host), settings), &id, DesktopProtocol::Rdp,
+    run_selected((Some(host), settings), &id, protocol,
         ConnectionSource::ProtectedDirect(authority), theme, false)
 }
 

@@ -140,20 +140,21 @@ fn run(
                 password,
             )?
         } else if profile.tunnel_via_ssh {
-            let config_path = config_path.ok_or_else(|| error("The protected direct session cannot use an SSH tunnel."))?;
-            let target = super::probe::tunnel_target_for_session(
-                host,
-                DesktopProtocol::Rdp,
-                profile.port,
-            );
-            (
-                tunnel::open(
+            let socket = match &login {
+                ConnectionLogin::Legacy { path, .. } => tunnel::open(
                     host,
-                    target,
-                    profile.port,
-                    CONNECT_TIMEOUT,
-                    Some(config_path),
+                    super::probe::tunnel_target_for_session(host, DesktopProtocol::Rdp, profile.port),
+                    profile.port, CONNECT_TIMEOUT, Some(path),
                 )?,
+                #[cfg(target_os = "linux")]
+                ConnectionLogin::Protected { authority, .. } => {
+                    let target = authority.target().ok_or_else(|| error("Missing protected SSH route."))?;
+                    let secret = authority.ssh_password()?;
+                    tunnel::open_with_password(host, target, profile.port, CONNECT_TIMEOUT, secret.as_ref().map(|value| value.as_str()))?
+                }
+            };
+            (
+                socket,
                 SocketAddr::from(([127, 0, 0, 1], 0)),
             )
         } else {
@@ -331,7 +332,19 @@ fn run(
     };
     let _ssh_audio = if profile.audio == Audio::Ssh {
         if profile.username.trim().is_empty() || profile.username.trim() == host.user.trim() {
-            super::ssh_audio::start(host, state, ctx.clone())
+            match &login {
+                ConnectionLogin::Legacy { .. } => super::ssh_audio::start(host, state, ctx.clone()),
+                #[cfg(target_os = "linux")]
+                ConnectionLogin::Protected { authority, .. } => match authority.ssh_password() {
+                    Ok(secret) => super::ssh_audio::start_protected(host, secret.as_ref().map(|value| value.as_str()), state, ctx.clone()),
+                    Err(_) => {
+                        state.lock().unwrap().audio_status = Some(Arc::new(Mutex::new(
+                            "Protected SSH audio credentials are unavailable.",
+                        )));
+                        None
+                    }
+                }
+            }
         } else {
             state.lock().unwrap().audio_status = Some(Arc::new(Mutex::new(
                 "SSH audio requires the same SSH and RDP username.",
@@ -923,9 +936,10 @@ impl<'a> ConnectionLogin<'a> {
             Self::Legacy { .. } => Ok(None),
             #[cfg(target_os = "linux")]
             Self::Protected { authority, password } => {
-                super::session::protected_direct::scope(_host)?;
+                super::session::protected_direct::route_scope(_host, DesktopProtocol::Rdp, authority.target())?;
+                let has_login = password.is_some() || authority.has_login()?;
                 let pin = authority.pin()?;
-                if pin.is_some() && password.is_none() {
+                if pin.is_some() && !has_login {
                     return Err(authentication_error("Enter a password for this protected RDP session. It will not be saved."));
                 }
                 Ok(pin)
@@ -941,8 +955,13 @@ impl<'a> ConnectionLogin<'a> {
                 if Some(authority.exact_pin()?.as_str()) != _pin {
                     return Err(error("The protected RDP certificate pin changed before sign-in."));
                 }
-                let password = password.ok_or_else(|| authentication_error("A session password is required."))?;
-                set_connector_login(_config, _host, _profile, password);
+                if let Some(password) = password {
+                    set_connector_login(_config, _host, _profile, password);
+                } else {
+                    let password = authority.login_password(_pin.ok_or_else(|| error("Missing protected RDP pin."))?)?
+                        .ok_or_else(|| authentication_error("Enter a password for this protected RDP session. It will not be saved."))?;
+                    set_connector_login(_config, _host, _profile, &password);
+                }
                 Ok(())
             }
         }

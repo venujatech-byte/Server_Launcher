@@ -92,7 +92,7 @@ fn read_command(mut command: Command, password: Option<&str>, host: Option<&SshR
     let run = match host {
         Some(host) => {
             let run = Run::remote(&command, Source::ServiceManager, &host.id, Some(&host.name));
-            run.redact_secret(&host.password);
+            crate::ssh_credentials::redact_host_secret(&run, &host);
             run
         }
         None => Run::new(&command, Source::ServiceManager, None),

@@ -16,6 +16,8 @@ pub use listeners::*;
 #[path = "../../shared/remote/transport.rs"]
 mod transport;
 pub use transport::{build_ssh_command, is_sshpass_available};
+#[cfg(target_os = "linux")]
+pub(crate) use transport::build_ssh_command_with_password;
 pub(crate) use transport::{
     build_ssh_command_with_connect_timeout, build_ssh_pipe_command,
     ssh_transport, ssh_transport_with_keepalives,
@@ -54,7 +56,13 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
-    if has_password && is_sshpass_available() {
+    #[cfg(target_os = "linux")]
+    let protected = crate::ssh_credentials::protected_ssh_command(host, "ssh");
+    #[cfg(not(target_os = "linux"))]
+    let protected: Option<Command> = None;
+    if let Some(command) = protected {
+        cmd = command;
+    } else if has_password && is_sshpass_available() {
         cmd = Command::new("sshpass");
         cmd.arg("-e").arg("ssh");
         cmd.env("SSHPASS", host.password.trim());
@@ -117,7 +125,13 @@ fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> b
 
 /// Prepare a Command that executes a shell command on the remote host over SSH
 pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
-    let mut command = if !host.password.trim().is_empty() && is_sshpass_available() {
+    #[cfg(target_os = "linux")]
+    let protected = crate::ssh_credentials::protected_ssh_command(host, "scp");
+    #[cfg(not(target_os = "linux"))]
+    let protected: Option<Command> = None;
+    let mut command = if let Some(command) = protected {
+        command
+    } else if !host.password.trim().is_empty() && is_sshpass_available() {
         let mut command = Command::new("sshpass");
         command.args(["-e", "scp"]).env("SSHPASS", host.password.trim());
         command

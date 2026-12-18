@@ -259,7 +259,21 @@ impl Connection {
         let session_password = Arc::new(Mutex::new(session_password));
         Self::start_worker("Connecting to VNC…", reconnect, ctx, move |state, ctx| {
             let password = session_password.lock().unwrap().clone();
-            run(&host, &config_path, password, state, ctx)
+            run(&host, VncLogin::Legacy(&config_path), password, state, ctx)
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_protected(
+        host: SshRemoteHost,
+        authority: Arc<super::session::protected_direct::Client>,
+        session_password: Option<Zeroizing<String>>,
+        ctx: egui::Context,
+    ) -> Arc<Mutex<Self>> {
+        let reconnect = host.vnc.as_ref().is_some_and(|profile| profile.auto_reconnect);
+        Self::start_worker("Connecting to VNC…", reconnect, ctx, move |state, ctx| {
+            let _attempt = authority.claim_attempt()?;
+            run(&host, VncLogin::Protected(&authority), session_password.clone(), state, ctx)
         })
     }
 
@@ -431,9 +445,15 @@ impl Connection {
 
 include!("vnc/connection_policy.rs");
 
+enum VncLogin<'a> {
+    Legacy(&'a Path),
+    #[cfg(target_os = "linux")]
+    Protected(&'a super::session::protected_direct::Client),
+}
+
 fn run(
     host: &SshRemoteHost,
-    config_path: &std::path::Path,
+    login: VncLogin<'_>,
     session_password: Option<Zeroizing<String>>,
     state: &Arc<Mutex<Connection>>,
     ctx: &egui::Context,
@@ -451,8 +471,12 @@ fn run(
     }
     let password = match session_password {
         Some(password) => Some(password),
-        None => credentials::load(host, DesktopProtocol::Vnc)
-            .map_err(|message| authentication_error(&message))?,
+        None => match &login {
+            VncLogin::Legacy(_) => credentials::load(host, DesktopProtocol::Vnc)
+                .map_err(|message| authentication_error(&message))?,
+            #[cfg(target_os = "linux")]
+            VncLogin::Protected(authority) => authority.vnc_password()?,
+        },
     };
     if password.as_ref().is_some_and(|value| value.is_empty()) {
         return Err(authentication_error(
@@ -475,18 +499,23 @@ fn run(
         ));
     }
     let stream: Box<dyn DesktopStream> = if profile.tunnel_via_ssh {
-        let target = super::probe::tunnel_target_for_session(
-            host,
-            DesktopProtocol::Vnc,
-            profile.port,
-        );
-        tunnel::open(
-            host,
-            target,
-            profile.port,
-            TUNNEL_HANDSHAKE_TIMEOUT,
-            Some(config_path),
-        )?
+        match &login {
+            VncLogin::Legacy(config_path) => tunnel::open(
+                host,
+                super::probe::tunnel_target_for_session(host, DesktopProtocol::Vnc, profile.port),
+                profile.port,
+                TUNNEL_HANDSHAKE_TIMEOUT,
+                Some(config_path),
+            )?,
+            #[cfg(target_os = "linux")]
+            VncLogin::Protected(authority) => {
+                let password = authority.ssh_password()?;
+                tunnel::open_with_password(
+                    host, authority.target().ok_or_else(|| error("Missing reviewed VNC tunnel target."))?, profile.port,
+                    TUNNEL_HANDSHAKE_TIMEOUT, password.as_deref().map(String::as_str),
+                )?
+            }
+        }
     } else {
         Box::new(open_direct(
             host,
@@ -511,7 +540,19 @@ fn run(
     })?;
     drop(password);
     let _audio = if profile.playback_over_ssh {
-        super::ssh_audio::start(host, state, ctx.clone())
+        match &login {
+            VncLogin::Legacy(_) => super::ssh_audio::start(host, state, ctx.clone()),
+            #[cfg(target_os = "linux")]
+            VncLogin::Protected(authority) => match authority.ssh_password() {
+                Ok(password) => super::ssh_audio::start_protected(host, password.as_deref().map(String::as_str), state, ctx.clone()),
+                Err(_) => {
+                    state.lock().unwrap().audio_status = Some(Arc::new(Mutex::new(
+                        "Protected SSH audio credentials are unavailable.",
+                    )));
+                    None
+                }
+            },
+        }
     } else {
         None
     };

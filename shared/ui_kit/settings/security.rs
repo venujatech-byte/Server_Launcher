@@ -6,8 +6,9 @@ impl LauncherApp {
             return;
         }
         settings_card(ui, palette, |ui| {
-            panel_title(ui, palette, "Legacy JSON profile");
-            panel_help(ui, palette, "Your active settings are stored in servers.json.");
+            panel_title(ui, palette, "Password protection");
+            ui.colored_label(palette.warning, "Off · Legacy JSON profile");
+            panel_help(ui, palette, "Migrate your existing profile to set a password and require it at startup.");
             #[cfg(target_os = "linux")]
             {
                 self.first_protection_controls(ui);

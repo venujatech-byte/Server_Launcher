@@ -25,7 +25,13 @@ pub(crate) fn ssh_transport_with_keepalives(
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
-    if has_password && is_sshpass_available() {
+    #[cfg(target_os = "linux")]
+    let protected = crate::ssh_credentials::protected_ssh_command(host, "ssh");
+    #[cfg(not(target_os = "linux"))]
+    let protected: Option<Command> = None;
+    if let Some(command) = protected {
+        cmd = command;
+    } else if has_password && is_sshpass_available() {
         cmd = Command::new("sshpass");
         cmd.arg("-e").arg("ssh");
         cmd.env("SSHPASS", host.password.trim());
@@ -36,6 +42,11 @@ pub(crate) fn ssh_transport_with_keepalives(
         }
     }
 
+    configure_transport(&mut cmd, host, connect_timeout_seconds, missed_replies);
+    cmd
+}
+
+fn configure_transport(cmd: &mut Command, host: &SshRemoteHost, connect_timeout_seconds: u64, missed_replies: u8) {
     cmd.args(ssh_policy_args(host)).arg("-o").arg(format!("ConnectTimeout={connect_timeout_seconds}"))
         .arg("-o").arg("ServerAliveInterval=15")
         .arg("-o").arg(format!("ServerAliveCountMax={missed_replies}"))
@@ -44,8 +55,17 @@ pub(crate) fn ssh_transport_with_keepalives(
     if !host.key_path.trim().is_empty() {
         cmd.arg("-i").arg(host.key_path.trim());
     }
+}
 
-    cmd
+#[cfg(target_os = "linux")]
+pub(crate) fn build_ssh_command_with_password(
+    host: &SshRemoteHost,
+    remote_cmd: &str,
+    password: &str,
+) -> std::io::Result<Command> {
+    let mut command = crate::ssh_credentials::reviewed_ssh_password_command("ssh", password)?;
+    configure_transport(&mut command, host, 5, 2);
+    Ok(finish_command(host, remote_cmd, command))
 }
 
 pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {

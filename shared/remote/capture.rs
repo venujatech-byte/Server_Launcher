@@ -49,7 +49,7 @@ fn capture_probe(
     let run = match host {
         Some(host) => {
             let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
-            run.redact_secret(&host.password);
+            crate::ssh_credentials::redact_host_secret(&run, &host);
             run
         }
         None => Run::new(&command, Source::System, None),
@@ -65,7 +65,7 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
-    run.redact_secret(&host.password);
+    crate::ssh_credentials::redact_host_secret(&run, &host);
     ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, false, Some(run), None, None)
 }
 

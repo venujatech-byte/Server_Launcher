@@ -519,7 +519,7 @@ fn download_packages(
     let run = match host {
         Some(host) => {
             let run = crate::launcher_logs::Run::remote(&cmd, crate::launcher_logs::Source::System, &host.id, Some(&host.name));
-            run.redact_secret(&host.password);
+            crate::ssh_credentials::redact_host_secret(&run, &host);
             run
         }
         None => crate::launcher_logs::Run::new(&cmd, crate::launcher_logs::Source::System, None),

@@ -146,7 +146,11 @@ fn render_ssh_host_ssh_tab(
                     palette,
                 );
             } else {
-                ui.label("Protected settings use your SSH key or agent. No password is saved.");
+                ui.label(if state.ssh_credential_ref.is_some() {
+                    "Saved SSH password is available from the system credential store while the vault is unlocked."
+                } else {
+                    "Use an SSH key or agent for new protected hosts."
+                });
             }
 
             ui.add_space(12.0);

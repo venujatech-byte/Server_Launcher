@@ -204,10 +204,10 @@ fn run_owned_protected_viewer() -> eframe::Result<()> {
         return Err(eframe::Error::AppCreation("Protected viewer admission refused.".into()));
     }
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    let (host, settings, theme, authority) = remote_desktop::session::protected_direct::admit_child(&arguments)
+    let (host, settings, theme, protocol, authority) = remote_desktop::session::protected_direct::admit_child(&arguments)
         .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     remote_desktop::prepare_viewer_display_backend();
-    remote_desktop::viewer::run_protected_direct(host, settings, &theme, authority)
+    remote_desktop::viewer::run_protected_direct(host, settings, &theme, protocol, authority)
 }
 
 #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]

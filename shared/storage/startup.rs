@@ -29,9 +29,10 @@ impl StartupSettings {
     #[allow(dead_code)]
     pub(crate) fn from_protected(
         sidecar_path: PathBuf,
-        protected: Box<ProtectedStartup>,
+        mut protected: Box<ProtectedStartup>,
     ) -> Result<Self, String> {
         let config = protected.config().ok_or(PROTECTED_REOPEN)?.clone();
+        protected.enable_runtime_credentials();
         launcher_core::runtime_work::track_desktop_session();
         Ok(Self {
             path: sidecar_path,

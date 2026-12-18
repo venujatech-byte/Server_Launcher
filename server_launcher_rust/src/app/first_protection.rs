@@ -194,7 +194,7 @@ impl LauncherApp {
             return;
         }
         ui.add_space(8.0);
-        ui.label("Checks your saved settings and restarts to a migration review if they are eligible. Supported remote connections use SSH keys or direct RDP without a saved password.");
+        ui.label("Checks your saved settings and login bindings, then opens a separate review to set your startup password.");
         if ui.button("Migrate legacy JSON to vault").clicked() {
             self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
         }
@@ -397,10 +397,10 @@ impl SetupWindow {
                     counts.servers, counts.ssh_hosts, counts.scripts, counts.saved_commands, counts.downloads
                 ));
                 if form.trust.count() != 0 {
-                    ui.label(format!("{} verified direct RDP pins will be kept in the vault.", form.trust.count()));
+                    ui.label(format!("{} verified RDP trust records will be kept in the vault.", form.trust.count()));
                 }
                 ui.label("This encrypts the active settings and creates a separate encrypted copy of the original. Your existing servers.json stays on disk unchanged and readable. Logs and other files are not encrypted.");
-                ui.label("Protected profiles use encrypted backups instead of JSON import or export and cannot save remote login credentials.");
+                ui.label("Existing remote passwords remain in your system credential store. The vault encrypts their verified references and makes them available to the unlocked launcher.");
                 ui.label("Both encrypted files start with this password. Changing the vault password later does not change the original archive password.");
                 if paused {
                     ui.label("Focus this window to continue.");

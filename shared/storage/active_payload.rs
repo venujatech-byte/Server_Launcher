@@ -51,10 +51,12 @@ pub(super) fn encode(
     settings: &PortableBackup,
     authority: &LocalAuthority,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
-    if authority.rdp_pins.is_empty() {
+    let has_refs = settings.config.ssh_hosts.iter()
+        .flat_map(crate::remote_desktop::credentials::references).next().is_some();
+    if authority.rdp_pins.is_empty() && !has_refs {
         return admission::encode(settings);
     }
-    settings.validate()?;
+    settings.validate_settings(true)?;
     admission::canonical_json(
         &ActivePayload {
             settings,
@@ -79,7 +81,7 @@ pub(super) fn decode(authenticated: &[u8]) -> Result<ActivePayload, String> {
             authority: LocalAuthority::default(),
         }
     };
-    settings.validate()?;
+    settings.validate_settings(authenticated.starts_with(ACTIVE_V2))?;
     if settings
         .credentials
         .values()
@@ -90,7 +92,7 @@ pub(super) fn decode(authenticated: &[u8]) -> Result<ActivePayload, String> {
     let encoded =
         Zeroizing::new(serde_json::to_vec(&settings.config).map_err(|_| admission::INVALID)?);
     drop(settings);
-    let settings = admission::admit_for_runtime(&encoded)?;
+    let settings = admission::admit_bound_for_runtime(&encoded)?;
     // This checks the whole body, including duplicates in both maps,
     // ignored fields and changes from runtime settings normalization.
     if encode(&settings, &authority)?.as_slice() != authenticated {

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 pub(super) const MAX_BYTES: usize = 64 * 1024 * 1024; // Existing vault payload limit.
 const TOO_LARGE: &str = "Settings exceed the vault payload limit.";
 pub(super) const INVALID: &str = "Expected complete, unambiguous launcher settings.";
-pub(super) const SECRETS: &str = "Settings with saved credentials need a separate migration.";
+pub(super) const SECRETS: &str = "Settings contain an inline password or an unsupported saved credential reference.";
 pub(super) const LOSSY: &str = "Typed settings would drop or change an existing field.";
 pub(super) const RUNTIME_CHANGE: &str =
     "An explicit theme or journal interval would change on the next settings save.";
@@ -90,11 +90,20 @@ pub(super) fn preserves_source(source: &Value, round_trip: &Value) -> bool {
 // instruction to change the destination's settings.
 #[cfg(test)]
 pub(super) fn admit(source: &[u8]) -> Result<PortableBackup, String> {
-    admit_with(source, |_, _| Ok(()))
+    admit_with(source, false, |_, _| Ok(()))
 }
 
 pub(super) fn admit_for_runtime(source: &[u8]) -> Result<PortableBackup, String> {
-    admit_with(source, |raw, config| {
+    admit_runtime(source, false)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn admit_bound_for_runtime(source: &[u8]) -> Result<PortableBackup, String> {
+    admit_runtime(source, true)
+}
+
+fn admit_runtime(source: &[u8], local_references: bool) -> Result<PortableBackup, String> {
+    admit_with(source, local_references, |raw, config| {
         let (theme, journal_refresh_interval) = RuntimeSettings::load(config).saved_fields();
         if raw
             .get("theme")
@@ -129,15 +138,16 @@ pub(super) fn admit_migration_source(source: &[u8]) -> Result<PortableBackup, St
         return Err(TOO_LARGE.into());
     }
     if source.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'[') {
-        return admit_for_runtime(source);
+        return admit_bound_for_runtime(source);
     }
     let StrictJson(servers) = serde_json::from_slice(source).map_err(|_| INVALID)?;
     let canonical = canonical_json(&serde_json::json!({ "servers": servers }), b"")?;
-    admit_for_runtime(&canonical)
+    admit_bound_for_runtime(&canonical)
 }
 
 fn admit_with(
     source: &[u8],
+    local_references: bool,
     project: impl FnOnce(&Value, &mut ConfigFile) -> Result<(), String>,
 ) -> Result<PortableBackup, String> {
     if source.len() > MAX_BYTES {
@@ -161,7 +171,8 @@ fn admit_with(
     if hosts.iter().any(|host| {
         std::iter::once(host)
             .chain(["rdp", "vnc"].into_iter().filter_map(|name| host.get(name)))
-            .any(|entry| entry.get("password").is_some() || entry.get("credential_ref").is_some())
+            .any(|entry| entry.get("password").is_some()
+                || (!local_references && entry.get("credential_ref").is_some()))
     }) {
         return Err(SECRETS.into());
     }
@@ -196,7 +207,15 @@ fn admit_with(
         config,
         credentials,
     };
-    backup.validate()?;
+    backup.validate_settings(local_references)?;
+    if local_references {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        if backup.config.ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references)
+            .any(|reference| reference.len() != 24 || STANDARD.decode_slice(reference, &mut [0; 16]) != Ok(16))
+        {
+            return Err(SECRETS.into());
+        }
+    }
     Ok(backup)
 }
 

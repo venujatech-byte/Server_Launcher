@@ -132,6 +132,24 @@ pub(crate) fn encode_protected_credential_free(
     encode(host, protocol, settings)
 }
 
+/// The authenticated owner retains all OS credential references. Children
+/// receive only the selected profile; credentials come from the owner channel.
+#[cfg(target_os = "linux")]
+pub(crate) fn encode_protected_owner(
+    host: &SshRemoteHost,
+    protocol: DesktopProtocol,
+    settings: &RemoteDesktopSettings,
+) -> io::Result<Zeroizing<Vec<u8>>> {
+    if !host.password.is_empty() {
+        return Err(invalid());
+    }
+    let mut selected = host.clone();
+    selected.credential_ref = None;
+    if let Some(profile) = &mut selected.rdp { profile.credential_ref = None; }
+    if let Some(profile) = &mut selected.vnc { profile.credential_ref = None; }
+    encode(&selected, protocol, settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,7 +7,11 @@ pub enum ModalAction {
         Option<String>,
         crate::remote_desktop::credentials::StagedCredentials,
     ),
+    #[cfg(target_os = "linux")]
+    SaveProtectedSshHost(crate::config::SshRemoteHost, Option<String>, [zeroize::Zeroizing<String>; 3]),
     DeleteSshHost(String),
+    #[cfg(target_os = "linux")]
+    RevealSavedPassword(String, Option<crate::remote_desktop::credentials::DesktopProtocol>),
     OpenSavedDesktop {
         target: crate::config::SshRemoteHost,
         protocol: crate::remote_desktop::credentials::DesktopProtocol,

@@ -261,7 +261,7 @@ impl ColdRestorePanel {
         else {
             return;
         };
-        ui.label("Choose a private file (mode 0600) or a verified automatic copy. Backups containing saved login credentials are not supported.");
+        ui.label("Choose a private file (mode 0600) or a verified automatic copy. Saved login credentials are included when replacing settings.");
         for (label, extensions, format) in [
             (
                 "Open encrypted file",

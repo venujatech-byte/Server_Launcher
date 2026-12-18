@@ -275,10 +275,7 @@ pub(crate) fn run(
         return Err(window_error(UNAVAILABLE));
     }
     let stamp = read_ticket(args).map_err(window_error)?;
-    let review = root_and_environment().and_then(|(root, dependencies)| {
-        let (review, preview, trust) = review_first_protection(root, &stamp)?;
-        Ok(Review::new(review, preview, trust, dependencies))
-    });
+    let review = open_review(&stamp);
     let output = Rc::new(Cell::new(false));
     let accepted = output.clone();
     let scratch = tempfile::tempdir().map_err(window_error)?;
@@ -293,15 +290,36 @@ pub(crate) fn run(
     eframe::run_native(
         "Review settings protection",
         options,
-        Box::new(move |_| {
+        Box::new(move |cc| {
+            style_vault_window(&cc.egui_ctx);
+            let retry_stamp = review.is_err().then_some(stamp);
             let phase = match review {
                 Ok(review) => Phase::Review(Box::new(review)),
                 Err(reason) => Phase::Refused(reason),
             };
-            Ok(Box::new(SetupWindow { phase, accepted }))
+            Ok(Box::new(SetupWindow { phase, accepted, retry_stamp }))
         }),
     )?;
     Ok(output.get())
+}
+
+fn open_review(stamp: &Stamp) -> Result<Review, String> {
+    let (root, dependencies) = root_and_environment()?;
+    let (review, preview, trust) = review_first_protection(root, stamp)?;
+    Ok(Review::new(review, preview, trust, dependencies))
+}
+
+pub(super) fn style_vault_window(ctx: &egui::Context) {
+    // Appearance settings are encrypted until unlock, so use the default theme.
+    let palette = crate::theme::ThemeMode::Dark.palette();
+    ctx.set_visuals(palette.egui_visuals());
+    let mut style = (*ctx.style()).clone();
+    style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
+    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 8.0);
+    ctx.set_style(style);
 }
 
 struct Review {
@@ -341,6 +359,9 @@ enum Phase {
 struct SetupWindow {
     phase: Phase,
     accepted: Rc<Cell<bool>>,
+    // Only initial review failures may retry. A failed activation can
+    // leave staged evidence that needs a normal authenticated reopen.
+    retry_stamp: Option<Stamp>,
 }
 
 impl SetupWindow {
@@ -400,7 +421,7 @@ impl SetupWindow {
                     ui.label(format!("{} verified RDP trust records will be kept in the vault.", form.trust.count()));
                 }
                 ui.label("This encrypts the active settings and creates a separate encrypted copy of the original. Your existing servers.json stays on disk unchanged and readable. Logs and other files are not encrypted.");
-                ui.label("Existing remote passwords remain in your system credential store. The vault encrypts their verified references and makes them available to the unlocked launcher.");
+                ui.label("Verified remote passwords are copied into the encrypted vault. Existing system credential entries remain available for the migration archive.");
                 ui.label("Both encrypted files start with this password. Changing the vault password later does not change the original archive password.");
                 if paused {
                     ui.label("Focus this window to continue.");
@@ -467,9 +488,22 @@ impl SetupWindow {
                 ui.label(
                     "The original settings were retained. Check the profile before reopening.",
                 );
-                if ui.button("Close").clicked() {
-                    close(&ctx);
-                }
+                ui.horizontal(|ui| {
+                    if let Some(stamp) = self.retry_stamp {
+                        if ui.button("Retry review").clicked() {
+                            self.phase = match open_review(&stamp) {
+                                Ok(review) => {
+                                    self.retry_stamp = None;
+                                    Phase::Review(Box::new(review))
+                                }
+                                Err(reason) => Phase::Refused(reason),
+                            };
+                        }
+                    }
+                    if ui.button("Close").clicked() {
+                        close(&ctx);
+                    }
+                });
             }
         }
     }
@@ -481,7 +515,9 @@ impl eframe::App for SetupWindow {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none()
+            .fill(crate::theme::ThemeMode::Dark.palette().bg_app)
+            .inner_margin(egui::Margin::same(20.0))).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| self.show(ui));
         });
     }

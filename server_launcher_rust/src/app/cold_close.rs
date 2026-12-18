@@ -6,7 +6,7 @@ use crate::{
     remote_desktop::session::ViewerRetirement,
 };
 use eframe::egui::{self, Context, ViewportCommand};
-use launcher_core::runtime_work;
+use launcher_core::{runtime_work, vault::ConvenienceMode};
 use std::time::{Duration, Instant};
 
 mod factors;
@@ -33,13 +33,24 @@ const UNSAVED: &str = "The saved vault does not match this session. Check for un
 
 impl LauncherApp {
     pub(super) fn cold_close_controls(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Encrypted settings · Password lock");
-        if !matches!(&self.settings_storage, AppSettingsStorage::Protected(p) if p.config().is_some())
-        {
+        ui.strong("Encrypted settings");
+        let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
+            ui.label(super::PROTECTED_REOPEN);
+            return;
+        };
+        if profile.config().is_none() {
             ui.label(super::PROTECTED_REOPEN);
             return;
         }
-        ui.label("Closing ends this session. You need your password to reopen Server Launcher. Losing it could make your settings unrecoverable.");
+        let automatic = profile.convenience_mode() == ConvenienceMode::Automatic;
+        ui.label(match profile.convenience_mode() {
+            ConvenienceMode::Password => "Closing ends this session. You need your master password to reopen Server Launcher.",
+            ConvenienceMode::Pin => "Closing ends this session. Reopen with your PIN on this device or your master password.",
+            ConvenienceMode::Automatic => "Closing ends this session. Server Launcher opens automatically on this device.",
+        });
+        ui.label(
+            "Keep your master password safe. Losing it could make your settings unrecoverable.",
+        );
         if self
             .cold_close
             .confirm_until
@@ -50,13 +61,27 @@ impl LauncherApp {
                 if ui.button("Cancel").clicked() {
                     self.cold_close.confirm_until = None;
                 }
-                if ui.button("Confirm lock and close").clicked() {
+                if ui
+                    .button(if automatic {
+                        "Confirm close"
+                    } else {
+                        "Confirm lock and close"
+                    })
+                    .clicked()
+                {
                     self.cold_close.confirm_until = None;
                     self.cold_close.notice = self.begin_cold_close(ui.ctx()).err();
                 }
             });
         } else {
-            if ui.button("Lock and close").clicked() {
+            if ui
+                .button(if automatic {
+                    "Close session"
+                } else {
+                    "Lock and close"
+                })
+                .clicked()
+            {
                 self.cold_close.notice = None;
                 self.cold_close.confirm_until = Some(Instant::now() + Duration::from_secs(30));
                 ui.ctx().request_repaint_after(Duration::from_secs(30));

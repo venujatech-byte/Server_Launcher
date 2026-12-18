@@ -6,6 +6,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub(super) struct SecretField {
     secret: Zeroizing<String>,
     mask: String,
+    digits_only: bool,
 }
 
 impl SecretField {
@@ -19,11 +20,28 @@ impl SecretField {
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, id: &str, hint: &str) -> egui::Response {
+        self.digits_only = false;
+        self.show_limited(ui, id, hint, 256)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn show_pin(&mut self, ui: &mut egui::Ui, id: &str, hint: &str) -> egui::Response {
+        self.digits_only = true;
+        self.show_limited(ui, id, hint, 4)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn valid_pin(&self) -> bool {
+        self.secret.len() == 4 && self.secret.bytes().all(|b| b.is_ascii_digit())
+    }
+
+    fn show_limited(&mut self, ui: &mut egui::Ui, id: &str, hint: &str, limit: usize) -> egui::Response {
         let mut out = egui::TextEdit::singleline(self)
             .id_salt(id)
             .password(true)
-            .char_limit(256)
+            .char_limit(limit)
             .hint_text(hint)
+            .margin(egui::Margin::symmetric(10.0, 8.0))
             .desired_width(ui.available_width())
             .show(ui);
         out.state.clear_undoer();
@@ -52,7 +70,7 @@ impl egui::TextBuffer for SecretField {
     fn as_str(&self) -> &str { &self.mask }
 
     fn insert_text(&mut self, text: &str, at: usize) -> usize {
-        if text.chars().any(char::is_control) {
+        if text.chars().any(char::is_control) || (self.digits_only && !text.bytes().all(|b| b.is_ascii_digit())) {
             return 0;
         }
         let at = at.min(self.mask.len());
@@ -71,6 +89,19 @@ impl egui::TextBuffer for SecretField {
 
     // Undo history intentionally contains only masks; never restore them as a password.
     fn replace_with(&mut self, _: &str) {}
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pin_accepts_leading_zero_and_ascii_digits_only() {
+    use egui::TextBuffer;
+    let mut input = SecretField { digits_only: true, ..Default::default() };
+    assert_eq!(input.insert_text("a123", 0), 0);
+    assert_eq!(input.insert_text("0123", 0), 4);
+    assert!(input.valid_pin());
+    assert_eq!(input.as_str(), "****");
+    input.clear();
+    assert!(!input.valid_pin());
 }
 
 #[cfg(test)]

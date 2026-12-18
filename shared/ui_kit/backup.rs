@@ -93,9 +93,9 @@ impl LauncherApp {
         settings_card(ui, palette, |ui| {
             ui.label(RichText::new("Encrypted backup").size(13.0).strong().color(palette.text_primary));
             let help = if protected {
-                "Export the last saved vault settings with a separate backup passphrase. Portable backups containing saved logins can be merged into an unprotected profile and then migrated."
+                "Export the last saved vault settings with a separate backup passphrase. Portable backups can restore saved logins into a protected profile."
             } else {
-                "Encrypt a copy with a separate passphrase. Your active settings remain readable. You can merge backups with saved logins into an unprotected profile. Protected startup restore requires a backup without saved logins."
+                "Encrypt a copy with a separate passphrase. Your active settings remain readable. You can merge backups with saved logins into an unprotected profile. Protected startup restore also supports saved logins."
             };
             ui.label(RichText::new(help).size(11.0).color(palette.text_muted));
             if backup_input_paused(ui) {

@@ -4,7 +4,9 @@
 use super::{AppSettingsStorage, LauncherApp, SettingsTab};
 use crate::app::{vault_input::SecretField, ProtectedStartup};
 use eframe::egui::{self, Context, Ui, ViewportCommand};
-use launcher_core::vault::{KeyChangeError, RecoveryConfirmation, RecoveryProposal};
+use launcher_core::vault::{
+    ConvenienceMode, KeyChangeError, RecoveryConfirmation, RecoveryProposal,
+};
 use std::{
     path::Path,
     thread,
@@ -38,6 +40,12 @@ pub(super) enum Form {
     Password(SecretField, NewPassword),
     Reveal(RecoveryProposal),
     Confirm(RecoveryConfirmation, SecretField, SecretField),
+    Startup {
+        mode: ConvenienceMode,
+        current: SecretField,
+        pin: SecretField,
+        repeat: SecretField,
+    },
 }
 
 #[derive(Default)]
@@ -56,6 +64,14 @@ enum Action {
     Cancel,
 }
 
+fn mode_label(mode: ConvenienceMode) -> &'static str {
+    match mode {
+        ConvenienceMode::Password => "Password",
+        ConvenienceMode::Pin => "4-digit PIN",
+        ConvenienceMode::Automatic => "Open automatically",
+    }
+}
+
 impl Form {
     fn show(&mut self, ui: &mut Ui) -> Action {
         let (title, ready) = match self {
@@ -67,6 +83,52 @@ impl Form {
                     "Change password",
                     !current.secret().is_empty()
                         && new.value().is_some_and(|v| v != current.secret()),
+                )
+            }
+            Self::Startup {
+                mode,
+                current,
+                pin,
+                repeat,
+            } => {
+                ui.heading("Startup sign-in");
+                ui.label("Choose how to open your encrypted settings on this device. Your master password is still needed to change credentials or startup sign-in.");
+                ui.horizontal_wrapped(|ui| {
+                    for option in [
+                        ConvenienceMode::Password,
+                        ConvenienceMode::Pin,
+                        ConvenienceMode::Automatic,
+                    ] {
+                        if ui
+                            .selectable_label(*mode == option, mode_label(option))
+                            .clicked()
+                        {
+                            *mode = option;
+                            pin.clear();
+                            repeat.clear();
+                        }
+                    }
+                });
+                match mode {
+                    ConvenienceMode::Password => {
+                        ui.label("Require the master password at each startup.");
+                    }
+                    ConvenienceMode::Pin => {
+                        ui.label("A four-digit PIN uses this device's stored credential and offers less protection than the master password.");
+                    }
+                    ConvenienceMode::Automatic => {
+                        ui.label("Anyone who can access this unlocked Linux account may open your encrypted settings without your master password.");
+                    }
+                }
+                ui.label("Password viewing PIN (optional for startup with master password or automatic sign-in).");
+                pin.show_pin(ui, "startup_pin", "New four-digit PIN");
+                repeat.show_pin(ui, "startup_pin_repeat", "Repeat PIN");
+                current.show(ui, "current", "Current master password");
+                (
+                    "Save sign-in preference",
+                    !current.secret().is_empty()
+                        && ((*mode != ConvenienceMode::Pin && pin.secret().is_empty() && repeat.secret().is_empty())
+                            || (pin.valid_pin() && pin.secret() == repeat.secret())),
                 )
             }
             Self::Reveal(proposal) => {
@@ -138,6 +200,22 @@ impl Form {
             Self::Confirm(pending, key, current) => {
                 profile.confirm_recovery_key(home, pending, key.secret(), current.secret())
             }
+            Self::Startup {
+                mode,
+                current,
+                pin,
+                repeat,
+            } => {
+                let pin = if mode == ConvenienceMode::Pin || !pin.secret().is_empty() || !repeat.secret().is_empty() {
+                    if !pin.valid_pin() || pin.secret() != repeat.secret() {
+                        return Err(KeyChangeError::Rejected);
+                    }
+                    Some(pin.secret())
+                } else {
+                    None
+                };
+                profile.set_convenience(home, current.secret(), mode, pin)
+            }
             Self::Reveal(_) => Err(KeyChangeError::Rejected),
         }
     }
@@ -154,22 +232,38 @@ impl LauncherApp {
         } else {
             "Set up recovery key"
         };
+        let mode = profile.convenience_mode();
+        ui.strong("Startup sign-in");
+        ui.label(mode_label(mode));
+        ui.label(if profile.has_pin() { "Password viewing PIN is configured." } else { "Set a PIN to view saved connection passwords." });
         if self.cold_close.retry.waiting(ui, Instant::now()) {
             return;
         }
-        let (password, recovery) = ui
+        let mut require_sign_in = mode != ConvenienceMode::Automatic;
+        let toggle = ui.checkbox(&mut require_sign_in, "Require sign-in at startup").changed();
+        let (startup, password, recovery) = ui
             .horizontal_wrapped(|ui| {
                 (
+                    ui.button("Change startup sign-in").clicked(),
                     ui.button("Change password").clicked(),
                     ui.button(title).clicked(),
                 )
             })
             .inner;
-        if !password && !recovery {
+        if !toggle && !startup && !password && !recovery {
             return;
         }
         let form = self.idle_profile(ui.ctx()).and_then(|(home, profile)| {
-            if recovery {
+            if toggle || startup {
+                Ok(Form::Startup {
+                    mode: if toggle {
+                        if require_sign_in { ConvenienceMode::Password } else { ConvenienceMode::Automatic }
+                    } else { mode },
+                    current: Default::default(),
+                    pin: Default::default(),
+                    repeat: Default::default(),
+                })
+            } else if recovery {
                 profile
                     .propose_recovery_key(home)
                     .map(Form::Reveal)

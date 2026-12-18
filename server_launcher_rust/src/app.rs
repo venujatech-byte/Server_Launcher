@@ -24,6 +24,8 @@ pub(crate) mod first_protection;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/ui_kit/secret_field.rs"]
 mod vault_input;
+#[cfg(target_os = "linux")]
+mod saved_password_reveal;
 mod settings;
 #[cfg(debug_assertions)]
 #[path = "../../shared/frame_trace.rs"]
@@ -427,6 +429,8 @@ pub struct LauncherApp {
     remote_host_lifetimes: Arc<Mutex<HashMap<String, Arc<()>>>>,
     saved_host_credential_refs: BTreeSet<String>,
     ssh_host_modal: SshHostModalState,
+    #[cfg(target_os = "linux")]
+    saved_password_reveal: saved_password_reveal::State,
     desktop_sessions: crate::remote_desktop::session::Sessions,
     #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
     lab_rdp_trust: Option<storage_backup::cold_startup::LabRdpTrust>,

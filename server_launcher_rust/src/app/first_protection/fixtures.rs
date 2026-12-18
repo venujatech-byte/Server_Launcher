@@ -33,6 +33,7 @@ pub(in crate::app) fn confirm_ui(
     let mut window = SetupWindow {
         phase: Phase::Review(Box::new(flow)),
         accepted: Rc::new(Cell::new(false)),
+        retry_stamp: None,
     };
     let ctx = Context::default();
     {

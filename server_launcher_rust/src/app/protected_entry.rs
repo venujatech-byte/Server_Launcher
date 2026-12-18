@@ -9,7 +9,7 @@ use super::{
 };
 use launcher_core::vault::{
     profile::{ConfigRoot, ConfigRootResolution, LegacyAccess},
-    KeyChangeError,
+    ConvenienceMode, KeyChangeError,
 };
 use std::{
     cell::RefCell,
@@ -64,6 +64,15 @@ pub(crate) fn desktop(
             )
         })
         .flatten();
+    if let Some(authority) = root.as_ref() {
+        if ColdStartup::convenience_mode(authority) == ConvenienceMode::Automatic {
+            if let ColdStartup::Active(active) = ColdStartup::admit_convenience(authority, None) {
+                authority.recheck().map_err(error)?;
+                let settings = StartupSettings::from_protected(ConfigFile::default_path(), active).map_err(error)?;
+                return Ok(Some(Admission { settings, lease: None }));
+            }
+        }
+    }
     let accepted = Rc::new(RefCell::new(None));
     let output = accepted.clone();
     // Do not load persisted desktop state into the lock window or keep
@@ -71,8 +80,8 @@ pub(crate) fn desktop(
     let scratch = tempfile::tempdir().map_err(error)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([430.0, 300.0])
-            .with_min_inner_size([310.0, 200.0]),
+            .with_inner_size([460.0, 360.0])
+            .with_min_inner_size([360.0, 280.0]),
         persist_window: false,
         persistence_path: Some(scratch.path().join("gate.ron")),
         ..Default::default()
@@ -81,7 +90,10 @@ pub(crate) fn desktop(
     eframe::run_native(
         "Unlock Server Launcher",
         options,
-        Box::new(move |_| Ok(Box::new(LockWindow::new(authority, output)))),
+        Box::new(move |cc| {
+            super::first_protection::style_vault_window(&cc.egui_ctx);
+            Ok(Box::new(LockWindow::new(authority, output)))
+        }),
     )?;
     let Some(active) = accepted.take() else {
         return Ok(None);
@@ -126,6 +138,8 @@ struct LockWindow {
     failures: u32,
     retry_at: Instant,
     reset_done: bool,
+    pin_enabled: bool,
+    pin_login: bool,
 }
 
 impl LockWindow {
@@ -133,6 +147,9 @@ impl LockWindow {
         root: Option<Arc<ConfigRoot>>,
         output: Rc<RefCell<Option<Box<ProtectedStartup>>>>,
     ) -> Self {
+        let pin_enabled = root.as_ref().is_some_and(|root| {
+            ColdStartup::convenience_mode(root) == ConvenienceMode::Pin
+        });
         Self {
             root,
             output,
@@ -143,6 +160,8 @@ impl LockWindow {
             failures: 0,
             retry_at: Instant::now(),
             reset_done: false,
+            pin_enabled,
+            pin_login: pin_enabled,
         }
     }
 
@@ -156,6 +175,8 @@ impl LockWindow {
             || Instant::now() < self.retry_at
             || self.factor.secret().is_empty()
             || (action == Action::Reset) != self.recovery.is_some()
+            || (self.recovery.is_none() && self.pin_login
+                && (action != Action::Unlock || !self.factor.valid_pin()))
             || self
                 .recovery
                 .as_ref()
@@ -165,6 +186,7 @@ impl LockWindow {
         }
         let factor = std::mem::take(&mut self.factor);
         let replacement = self.recovery.as_mut().map(std::mem::take);
+        let pin_login = self.pin_login;
         self.reset_done = false;
         // The reset worker can return a receipt, never a signed-in session.
         let worker = thread::Builder::new()
@@ -184,7 +206,12 @@ impl LockWindow {
                         Err(KeyChangeError::ReopenRequired) => Outcome::Blocked,
                     };
                 }
-                match ColdStartup::admit(&root, Some(factor.secret())) {
+                let admission = if pin_login && action == Action::Unlock {
+                    ColdStartup::admit_convenience(&root, Some(factor.secret()))
+                } else {
+                    ColdStartup::admit(&root, Some(factor.secret()))
+                };
+                match admission {
                     ColdStartup::Active(active) => match action {
                         Action::Unlock => Outcome::Unlock(active),
                         Action::Restore => Outcome::Restore(active),
@@ -228,7 +255,10 @@ impl LockWindow {
             Outcome::Reset => {
                 self.recovery = None;
                 self.reset_done = true;
+                self.pin_login = false;
+                self.pin_enabled = self.root.as_ref().is_some_and(|root| ColdStartup::convenience_mode(root) == ConvenienceMode::Pin);
                 self.failures = 0;
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(460.0, 360.0)));
             }
             Outcome::Rejected => {
                 self.failures = (self.failures + 1).min(6);
@@ -245,7 +275,15 @@ impl LockWindow {
             panel.show(ui);
             return;
         }
-        ui.heading("Server Launcher");
+        let palette = crate::theme::ThemeMode::Dark.palette();
+        ui.horizontal(|ui| {
+            super::render_app_logo(ui, 40.0, palette.bg_app);
+            ui.vertical(|ui| {
+                ui.heading("Server Launcher");
+                ui.label(egui::RichText::new("Password protection").color(palette.text_muted));
+            });
+        });
+        ui.add_space(12.0);
         // A focus-loss event can share its batch with paste and restored focus.
         // Drop the entire input batch; never let it repopulate cleared fields.
         let blurred =
@@ -275,7 +313,7 @@ impl LockWindow {
         }
         let wait = self.retry_at.saturating_duration_since(Instant::now());
         if self.failures > 0 {
-            ui.label("Could not verify the credentials.");
+            ui.colored_label(palette.danger, "Could not verify the credentials.");
         }
         if !wait.is_zero() {
             ui.label(format!("Try again in {} seconds.", wait.as_secs() + 1));
@@ -292,6 +330,7 @@ impl LockWindow {
                 if ui.button("Back to unlock").clicked() {
                     self.factor.clear();
                     self.recovery = None;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(460.0, 360.0)));
                 } else if ui
                     .add_enabled(ready, egui::Button::new("Reset password"))
                     .clicked()
@@ -306,23 +345,50 @@ impl LockWindow {
         } else {
             ui.label("Unlock your encrypted settings to continue.");
         }
-        let field = self.factor.show(ui, "login", "Vault password");
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let ready = wait.is_zero() && !self.factor.secret().is_empty();
-        ui.horizontal_wrapped(|ui| {
-            let unlock = ui.add_enabled(ready, egui::Button::new("Unlock")).clicked();
-            if ui
-                .add_enabled(ready, egui::Button::new("Restore backup"))
-                .clicked()
-            {
+        egui::Frame::none().fill(palette.bg_card)
+            .rounding(egui::Rounding::same(14.0))
+            .inner_margin(egui::Margin::same(16.0))
+            .show(ui, |ui| {
+            ui.label(egui::RichText::new(if self.pin_login { "4-digit PIN" } else { "Master password" }).color(palette.text_secondary));
+            let field = if self.pin_login {
+                self.factor.show_pin(ui, "pin_login", "Enter 4-digit PIN")
+            } else {
+                self.factor.show(ui, "login", "Vault password")
+            };
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ready = wait.is_zero() && if self.pin_login { self.factor.valid_pin() } else { !self.factor.secret().is_empty() };
+            ui.add_space(4.0);
+            let unlock = ui.add_enabled(ready,
+                egui::Button::new(egui::RichText::new("Unlock").strong()
+                    .color(if ready { palette.accent_text } else { palette.text_muted }))
+                    .fill(if ready { palette.accent } else { palette.bg_button })
+                    .rounding(egui::Rounding::same(10.0))
+                    .min_size(egui::vec2(ui.available_width(), 38.0))
+            ).clicked();
+            let (restore, recovery) = ui.horizontal(|ui| {
+                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                (
+                    ui.add_enabled(ready && !self.pin_login, egui::Button::new("Restore backup").min_size(egui::vec2(width, 32.0))).clicked(),
+                    ui.add(egui::Button::new("Use recovery key").min_size(egui::vec2(width, 32.0))).clicked(),
+                )
+            }).inner;
+            if restore {
                 self.submit(Action::Restore);
-            } else if ui.button("Use recovery key").clicked() {
+            } else if recovery {
                 self.factor.clear();
                 self.recovery = Some(Default::default());
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(460.0, 420.0)));
             } else if unlock || enter {
                 self.submit(Action::Unlock);
             }
         });
+        if self.pin_enabled {
+            let label = if self.pin_login { "Use master password" } else { "Use PIN instead" };
+            if ui.button(label).clicked() {
+                self.factor.clear();
+                self.pin_login = !self.pin_login;
+            }
+        }
     }
 
     fn frame(&mut self, ctx: &egui::Context) {
@@ -337,8 +403,18 @@ impl LockWindow {
                 return;
             }
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| self.draw(ui));
+        egui::CentralPanel::default().frame(egui::Frame::none()
+            .fill(crate::theme::ThemeMode::Dark.palette().bg_app)
+            .inner_margin(egui::Margin::same(22.0))).show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let width = ui.available_width().min(if self.restore.is_some() { 530.0 } else { 380.0 });
+                ui.vertical_centered(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.set_width(width);
+                        self.draw(ui);
+                    });
+                });
+            });
         });
         if self.waiting.is_some() {
             ctx.request_repaint_after(Duration::from_millis(75));
@@ -480,7 +556,7 @@ mod tests {
                     events,
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(430.0, 300.0),
+                        egui::vec2(460.0, 420.0),
                     )),
                     ..Default::default()
                 },

@@ -143,6 +143,8 @@ impl LauncherApp {
             remote_host_lifetimes: Arc::new(Mutex::new(HashMap::new())),
             saved_host_credential_refs,
             ssh_host_modal,
+            #[cfg(target_os = "linux")]
+            saved_password_reveal: Default::default(),
             desktop_sessions: Default::default(),
             #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
             lab_rdp_trust: None,

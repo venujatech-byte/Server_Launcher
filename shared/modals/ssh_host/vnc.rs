@@ -5,6 +5,7 @@ fn render_ssh_host_vnc_tab(
     timeout_seconds: u32,
     desktop_defaults: &crate::config::RemoteDesktopSettings,
     config_path: &std::path::Path,
+    legacy: bool,
     action: &mut ModalAction,
 ) {
     use crate::remote_desktop::credentials::DesktopProtocol;
@@ -13,7 +14,7 @@ fn render_ssh_host_vnc_tab(
     let timeout = std::time::Duration::from_secs(u64::from(
         timeout_seconds.clamp(5, 120),
     ));
-    let open_desktop = state.server_detection.show(
+    let open_desktop = legacy && state.server_detection.show(
         ui,
         &detection_host,
         protocol,
@@ -107,7 +108,9 @@ fn render_ssh_host_vnc_tab(
 
     kit::strip_card(ui, palette, |ui| {
         ui.horizontal(|ui| {
+            if legacy {
             state.server_detection.show_strip(ui, &detection_host, protocol, timeout, palette);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 crate::remote_desktop::editor::vnc_enable_switch(ui, &mut state.vnc, &state.host, desktop_defaults, palette);
@@ -152,6 +155,15 @@ fn render_ssh_host_vnc_tab(
                 &mut state.vnc_password,
                 palette,
             );
+            #[cfg(target_os = "linux")]
+            if !legacy {
+                if let Some(saved) = state.saved_host.as_ref() {
+                    if saved.vnc.as_ref().is_some_and(|p| p.credential_ref.is_some()) && kit::compact_button(ui, "View saved password", palette).clicked() {
+                        *action = ModalAction::RevealSavedPassword(saved.id.clone(), Some(protocol));
+                    }
+                }
+                return;
+            }
             ui.add_space(12.0);
             let tunnel_via_ssh = if let Some(profile) = state
                 .vnc

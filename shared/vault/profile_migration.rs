@@ -10,6 +10,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 const PENDING: &CStr = c".launcher-vault.preparing";
 const ORIGINAL: &CStr = c"before-protection.slarchive";
 const CHANGED: &str = "The settings changed. Close other launchers and review again.";
+const PROFILE_BUSY: &str = "Another Server Launcher window or background process is using this profile. Close the other instances normally, then retry.";
 const UNCERTAIN: &str =
     "Protection could not be confirmed. The original was retained. Reopen before continuing.";
 const STAGE_PRESENT: &str =
@@ -113,13 +114,19 @@ impl ConfigRoot {
         self,
         prepare: impl FnOnce(&[u8]) -> Result<(Zeroizing<Vec<u8>>, T)>,
     ) -> Result<(ReviewedMigration, T)> {
-        let home = self.reserve_activation_root().map_err(|_| CHANGED)?;
+        let home = self.reserve_activation_root().map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock { PROFILE_BUSY } else { CHANGED }
+        })?;
         let profile = ProfileTransitionLease::try_acquire(
             &home,
             ProfileTransitionIntent::ReserveActivation,
         )
-        .map_err(|_| {
-            "Protection requires an idle private profile (0700) and canonical settings file (0600)."
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                PROFILE_BUSY
+            } else {
+                "Protection requires a private profile directory (0700) and canonical settings file (0600)."
+            }
         })?;
         require_free_staging_entry(&profile.profile)?;
         let pinned = profile.pin_legacy_source(&home).map_err(|_| CHANGED)?;

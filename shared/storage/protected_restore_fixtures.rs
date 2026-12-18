@@ -103,7 +103,7 @@ fn wrong_factor_lossy_schema_credentials_and_merge_policy_never_prepare_rollback
     let valid = prepare_credential_free_settings(INCOMING).unwrap();
     let selected = backup(&f, "legitimate.slbackup", &valid);
     let lossy = backup(&f, "lossy.slbackup", br#"{"backup_version":1,"config":{"servers":[],"ssh_hosts":[],"ssh_idle":{"unknown":true}},"credentials":{}}"#);
-    let credentials = backup(&f, "credentials.slbackup", br#"{"backup_version":1,"config":{"servers":[{"key":"add","name":"No","command":"unused"}],"ssh_hosts":[{"id":"synthetic","name":"fixture","host":"offline.invalid"}]},"credentials":{"synthetic":{"ssh":"synthetic authentication","rdp":"","vnc":""}}}"#);
+    let credentials = backup(&f, "credentials.slbackup", br#"{"backup_version":1,"config":{"servers":[{"key":"add","name":"No","command":"unused"}],"ssh_hosts":[{"id":"synthetic","name":"fixture","host":"offline.invalid"}]},"credentials":{"different-host":{"ssh":"synthetic authentication","rdp":"","vnc":""}}}"#);
     let duplicates = backup(&f, "dupe.slbackup", br#"{"backup_version":1,"config":{"servers":[
         {"key":"same","name":"Old","command":"a"},{"key":"same","name":"New","command":"b"}
     ],"ssh_hosts":[]},"credentials":{}}"#);
@@ -132,6 +132,20 @@ fn wrong_factor_lossy_schema_credentials_and_merge_policy_never_prepare_rollback
         pristine(&f, &before);
         assert!(!f.stage().join(COLLISION).exists());
     }
+}
+
+#[test]
+fn portable_replace_restores_password_inside_the_vault() {
+    let f = Fixture::new(VALID);
+    f.promote_fixture(PHRASE, PHRASE).unwrap();
+    let input = backup(&f, "credentials.slbackup", br#"{"backup_version":1,"config":{"servers":[],"ssh_hosts":[{"id":"synthetic","name":"fixture","host":"offline.invalid"}]},"credentials":{"synthetic":{"ssh":"synthetic authentication","rdp":"","vnc":""}}}"#);
+    let review = ProtectedRestoreReview::stage(active_for_save(&f, PHRASE), File::open(input).unwrap(), SOURCE_PHRASE, RestoreOperation::Replace).unwrap();
+    let (owner, _) = review.confirm(RestoreOperation::Replace, [0; 16]).unwrap();
+    assert!(owner.config().unwrap().ssh_hosts[0].credential_ref.is_some());
+    drop(owner);
+    let data = load(&f.active(), PHRASE);
+    let decoded = super::super::active_payload::decode(&data).unwrap();
+    assert_eq!(decoded.settings.credentials["synthetic"].ssh, "synthetic authentication");
 }
 
 #[test]

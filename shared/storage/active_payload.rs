@@ -57,6 +57,22 @@ pub(super) fn encode(
         return admission::encode(settings);
     }
     settings.validate_settings(true)?;
+    let old_references_only = settings.credentials.values().all(|s| s.ssh.is_empty() && s.rdp.is_empty() && s.vnc.is_empty());
+    for host in &settings.config.ssh_hosts {
+        let secrets = &settings.credentials[&host.id];
+        for (present, secret) in [
+            (host.credential_ref.is_some(), &secrets.ssh),
+            (host.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some()), &secrets.rdp),
+            (host.vnc.as_ref().is_some_and(|p| p.credential_ref.is_some()), &secrets.vnc),
+        ] {
+            if (!old_references_only && present == secret.is_empty()) || secret.len() > 4096 {
+                return Err(admission::SECRETS.into());
+            }
+        }
+        if secrets.ssh.contains(['\n', '\r', '\0']) {
+            return Err(admission::SECRETS.into());
+        }
+    }
     admission::canonical_json(
         &ActivePayload {
             settings,
@@ -82,17 +98,13 @@ pub(super) fn decode(authenticated: &[u8]) -> Result<ActivePayload, String> {
         }
     };
     settings.validate_settings(authenticated.starts_with(ACTIVE_V2))?;
-    if settings
-        .credentials
-        .values()
-        .any(|entry| !entry.ssh.is_empty() || !entry.rdp.is_empty() || !entry.vnc.is_empty())
-    {
+    if !authenticated.starts_with(ACTIVE_V2) && settings.credentials.values().any(|entry| !entry.ssh.is_empty() || !entry.rdp.is_empty() || !entry.vnc.is_empty()) {
         return Err(admission::SECRETS.into());
     }
-    let encoded =
-        Zeroizing::new(serde_json::to_vec(&settings.config).map_err(|_| admission::INVALID)?);
-    drop(settings);
-    let settings = admission::admit_bound_for_runtime(&encoded)?;
+    let encoded = Zeroizing::new(serde_json::to_vec(&settings.config).map_err(|_| admission::INVALID)?);
+    let mut normalized = admission::admit_bound_for_runtime(&encoded)?;
+    normalized.credentials = settings.credentials;
+    let settings = normalized;
     // This checks the whole body, including duplicates in both maps,
     // ignored fields and changes from runtime settings normalization.
     if encode(&settings, &authority)?.as_slice() != authenticated {

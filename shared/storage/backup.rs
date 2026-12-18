@@ -22,7 +22,7 @@ struct PortableBackup {
     credentials: BTreeMap<String, BackupSecrets>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BackupSecrets {
     ssh: String,
@@ -295,6 +295,14 @@ mod backup_tests {
         assert!(PortableBackup::from_bytes(&payload).is_err());
         let decoded = active_payload::decode(&payload).unwrap();
         assert_eq!(decoded.settings.config.ssh_hosts[0].credential_ref.as_deref(), Some("AAAAAAAAAAAAAAAAAAAAAA=="));
+        let mut settings = decoded.settings;
+        settings.credentials.get_mut("host").unwrap().ssh = "synthetic vault password".into();
+        let payload = active_payload::encode(&settings, &active_payload::LocalAuthority::default()).unwrap();
+        let decoded = active_payload::decode(&payload).unwrap();
+        assert_eq!(decoded.settings.credentials["host"].ssh, "synthetic vault password");
+        settings.config.ssh_hosts[0].credential_ref = None;
+        // The active decoder rejects a portable secret without its local binding.
+        assert!(active_payload::decode(&active_payload::encode(&settings, &active_payload::LocalAuthority::default()).unwrap()).is_err());
     }
 
     #[test]
@@ -446,12 +454,13 @@ impl MigrationTrust {
 
 #[cfg(target_os = "linux")]
 fn reviewed_first_use(source: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, BackupPreview), String> {
-    let admitted = admission::admit_migration_source(source)?;
+    let mut admitted = admission::admit_migration_source(source)?;
     if admitted.config.declares_unknown_format() {
         return Err("This version cannot protect the selected settings format.".into());
     }
     first_use_supported(&admitted.config)?;
     verify_local_credentials(&admitted.config)?;
+    admitted.credentials = PortableBackup::capture_with(admitted.config.clone(), crate::remote_desktop::credentials::load_exact)?.credentials;
     let preview = BackupPreview::new(&admitted.config, false);
     Ok((active_payload::encode(&admitted, &active_payload::LocalAuthority::default())?, preview))
 }

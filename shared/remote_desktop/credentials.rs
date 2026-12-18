@@ -21,7 +21,7 @@ impl DesktopProtocol {
     }
 }
 
-fn binding(host: &SshRemoteHost, protocol: DesktopProtocol) -> Option<String> {
+pub(crate) fn binding(host: &SshRemoteHost, protocol: DesktopProtocol) -> Option<String> {
     let (name, port, user, domain, transport) = match protocol {
         DesktopProtocol::Rdp => {
             let p = host.rdp.as_ref()?;

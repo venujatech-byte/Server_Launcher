@@ -37,12 +37,12 @@ mod protected_ssh {
 
     // None before protected startup. Once activated, retirement leaves an
     // empty map so stale workers cannot fall through to the legacy helper.
-    static AUTHORIZED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    static AUTHORIZED: Mutex<Option<HashMap<String, (String, Zeroizing<String>)>>> = Mutex::new(None);
     static REVISION: AtomicUsize = AtomicUsize::new(0);
 
-    pub(super) fn activate(hosts: &[SshRemoteHost]) {
+    pub(super) fn activate(hosts: &[SshRemoteHost], lookup: impl Fn(&SshRemoteHost) -> Option<Zeroizing<String>>) {
         let next = hosts.iter().filter_map(|host| host.credential_ref.as_ref()
-            .map(|reference| (binding(host), reference.clone()))).collect();
+            .and_then(|reference| lookup(host).map(|secret| (binding(host), (reference.clone(), secret))))).collect();
         let mut current = AUTHORIZED.lock().unwrap_or_else(|poison| poison.into_inner());
         if current.as_ref() != Some(&next) {
             REVISION.fetch_add(1, Ordering::Release);
@@ -61,19 +61,11 @@ mod protected_ssh {
         let current = guard.as_ref()?;
         let reference = host.credential_ref.as_ref()?;
         let selected = binding(host);
-        if !host.password.is_empty() || current.get(&selected) != Some(reference) {
+        let Some((saved, secret)) = current.get(&selected) else { return Some(Err("Protected SSH credential is unavailable.".into())); };
+        if !host.password.is_empty() || saved != reference {
             return Some(Err("Protected SSH credential is unavailable or has changed.".into()));
         }
-        let revision = REVISION.load(Ordering::Acquire);
-        drop(guard);
-        // Fetch with the exact account binding under the active authorization.
-        Some(load(reference, &selected).map(Zeroizing::new).and_then(|secret| {
-            if REVISION.load(Ordering::Acquire) == revision {
-                Ok((secret, revision))
-            } else {
-                Err("Protected SSH credential authorization changed.".into())
-            }
-        }))
+        Some(Ok((secret.clone(), REVISION.load(Ordering::Acquire))))
     }
 
     pub(super) fn command(
@@ -151,8 +143,8 @@ mod protected_ssh {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn activate_protected(hosts: &[SshRemoteHost]) {
-    protected_ssh::activate(hosts);
+pub(crate) fn activate_protected(hosts: &[SshRemoteHost], lookup: impl Fn(&SshRemoteHost) -> Option<Zeroizing<String>>) {
+    protected_ssh::activate(hosts, lookup);
 }
 
 #[cfg(target_os = "linux")]

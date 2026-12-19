@@ -10,7 +10,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 const PENDING: &CStr = c".launcher-vault.preparing";
 const ORIGINAL: &CStr = c"before-protection.slarchive";
 const CHANGED: &str = "The settings changed. Close other launchers and review again.";
-const PROFILE_BUSY: &str = "Another Server Launcher window or background process is using this profile. Close the other instances normally, then retry.";
+const PROFILE_BUSY: &str = "Another Server Launcher window or background process is using this profile. Exit the other instances from their tray menus, then retry.";
 const UNCERTAIN: &str =
     "Protection could not be confirmed. The original was retained. Reopen before continuing.";
 const STAGE_PRESENT: &str =

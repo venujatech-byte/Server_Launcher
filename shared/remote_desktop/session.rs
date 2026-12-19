@@ -144,7 +144,6 @@ impl Sessions {
         })
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn idle_for_close(&mut self) -> bool {
         self.owned.idle()
     }

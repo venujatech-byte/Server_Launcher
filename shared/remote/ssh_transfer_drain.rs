@@ -87,7 +87,6 @@ impl TransferDrain {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn idle(&self) -> bool {
         self.0.try_lock().is_ok_and(|mut state| {
             state.collect_completed();

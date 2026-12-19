@@ -525,6 +525,7 @@ pub struct LauncherApp {
     proc_info_cache: HashMap<u32, (Option<String>, Option<String>, Instant)>,
     remote_search_query: HashMap<String, String>,
     // Close confirmation dialog state
+    tray: tray::State,
     close_confirm_open: bool,
     close_confirmed: bool,
     close_waiting_for_ssh_commands: bool,
@@ -905,7 +906,9 @@ include!("../../shared/app/popups/remote_shutdown.rs");
 include!("../../shared/app/popups/notification.rs");
 include!("../../shared/app/pages/local_workspace.rs");
 include!("app/pages/ssh_workspace.rs");
-include!("app/popups/close_confirmation.rs");
+#[path = "../../shared/app/tray.rs"]
+mod tray;
+include!("../../shared/app/popups/close_confirmation.rs");
 include!("../../shared/app/layout/process_sampling.rs");
 include!("app/runtime.rs");
 include!("../../shared/app/popups/process_context_menu.rs");

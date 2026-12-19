@@ -253,6 +253,10 @@ impl DockerPage {
         self.jobs.untouched().then_some(&mut self.jobs)
     }
 
+    pub(crate) fn has_active_jobs(&self) -> bool {
+        self.jobs.records().iter().any(|job| job.snapshot().state.active())
+    }
+
     pub(crate) fn retry_job_history(&mut self, ctx: &egui::Context) {
         self.jobs.retry_history(ctx);
     }

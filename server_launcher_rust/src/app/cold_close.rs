@@ -161,7 +161,7 @@ impl LauncherApp {
             || !self.adb_scrcpy_children.is_empty()
             || !self.adb_tauri_opened.is_empty()
         {
-            return Err("Android viewer exit is unconfirmed. Finish mirroring, then close the app normally.");
+            return Err("Android viewer exit is unconfirmed. Finish mirroring, then exit Server Launcher from the tray menu.");
         }
         if !self.apps_manager.idle_for_close()
             || !self
@@ -176,7 +176,7 @@ impl LauncherApp {
             || self.dockerize_review.is_some()
             || self.docker_page.cold_close_queue().is_none()
         {
-            return Err("Docker or Dockerize was used in this session. Finish any jobs, quit Server Launcher normally, and reopen Settings → Security before opening Docker again.");
+            return Err("Docker or Dockerize was used in this session. Finish any jobs, exit Server Launcher from the tray menu, and reopen Settings → Security before opening Docker again.");
         }
         if !runtime_work::idle() {
             return Err(BUSY);

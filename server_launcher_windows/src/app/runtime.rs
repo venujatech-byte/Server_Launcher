@@ -154,7 +154,7 @@ impl eframe::App for LauncherApp {
             let on_servers = matches!(self.active_sidebar_tab, SidebarTab::Servers);
             let now = Instant::now();
             for (host, activity) in self.remote_command_activity.lock().unwrap().iter_mut() {
-                let inactive = match self.ssh_idle.mode {
+                let inactive = !self.tray.hidden && match self.ssh_idle.mode {
                     SshIdleMode::PageOrWindowInactive => {
                         !focused || !on_servers || self.selected_machine != *host
                     }

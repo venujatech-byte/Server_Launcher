@@ -153,7 +153,6 @@ impl OwnedViewers {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn idle(&mut self) -> bool {
         self.collect();
         !self.fenced && self.waiting.is_empty() && !self.unconfirmed

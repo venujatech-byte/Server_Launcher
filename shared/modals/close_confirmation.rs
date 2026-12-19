@@ -10,6 +10,7 @@ fn uuid_short() -> String {
 pub enum CloseConfirmChoice {
     None,
     Cancel,
+    Background,
     StopAndExit,
     KeepRunningAndExit,
 }
@@ -18,6 +19,8 @@ pub fn render_close_confirmation_modal(
     ctx: &Context,
     open: &mut bool,
     running_servers: &[(String, Option<u16>, Option<u32>)],
+    tasks: &[String],
+    tray_available: bool,
     palette: &ThemePalette,
 ) -> CloseConfirmChoice {
     if !*open {
@@ -37,7 +40,7 @@ pub fn render_close_confirmation_modal(
 
     let dialog_id = egui::Id::new("exit_confirmation_modal_dialog");
     modal_backdrop(ctx, dialog_id);
-    Window::new(RichText::new("Exit Server Launcher").size(17.0).strong())
+    Window::new(RichText::new("Close Server Launcher").size(17.0).strong())
         .id(dialog_id)
         .order(egui::Order::Foreground)
         .open(&mut is_open)
@@ -53,40 +56,19 @@ pub fn render_close_confirmation_modal(
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
             ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
             ui.vertical(|ui| {
-                // Header with warning icon
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::lucide::ALERT_TRIANGLE).size(16.0).color(palette.warning));
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("Active Servers Still Running")
-                                .size(13.0)
-                                .strong()
-                                .color(palette.text_primary),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "You have {} active server{} running.",
-                                running_servers.len(),
-                                if running_servers.len() == 1 { "" } else { "s" }
-                            ))
-                            .size(12.0)
-                            .color(palette.text_muted),
-                        );
-                    });
+                    ui.label(RichText::new(crate::lucide::ALERT_TRIANGLE).size(17.0).color(palette.warning));
+                    ui.label(RichText::new(if running_servers.is_empty() && tasks.is_empty() {
+                        "Close Server Launcher?"
+                    } else {
+                        "Background work is active"
+                    }).size(14.0).strong().color(palette.text_primary));
                 });
-
+                ui.label(RichText::new("Keep Server Launcher running in the background to preserve your sessions and tasks. Exiting the app may interrupt them.")
+                    .size(12.0).color(palette.text_secondary));
                 ui.add_space(4.0);
-
-                ui.label(
-                    RichText::new("You can stop these servers or leave them running in the background.")
-                        .size(12.5)
-                        .color(palette.text_secondary),
-                );
-
-                ui.add_space(8.0);
-
                 // Running servers list
+                if !running_servers.is_empty() || !tasks.is_empty() {
                 egui::Frame::none()
                     .fill(palette.bg_subtle)
                     .stroke(Stroke::NONE)
@@ -97,6 +79,12 @@ pub fn render_close_confirmation_modal(
                             .auto_shrink([false, true])
                             .max_height(120.0)
                             .show(ui, |ui| {
+                                for task in tasks {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new("●").size(10.0).color(palette.success));
+                                        ui.label(RichText::new(task).size(12.0).color(palette.text_primary));
+                                    });
+                                }
                                 for (name, port, pid) in running_servers {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(RichText::new("●").size(10.0).color(palette.success));
@@ -114,45 +102,24 @@ pub fn render_close_confirmation_modal(
                             });
                     });
 
+                }
                 ui.add_space(6.0);
-
-                // Action buttons: Cancel, Keep Running & Exit, Stop & Exit
-                ui.horizontal(|ui| {
-                    if ui.add(
-                        egui::Button::new(RichText::new("Cancel").size(11.5).color(palette.text_secondary))
-                            .min_size(egui::vec2(0.0, 28.0))
-                            .fill(palette.bg_button)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(8.0))
-                    ).clicked() {
-                        choice = CloseConfirmChoice::Cancel;
+                let background = if tray_available { "Keep running in tray" } else { "Keep running (minimize)" };
+                if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(
+                    RichText::new(background).size(12.5).strong().color(palette.accent_text),
+                ).fill(palette.accent).stroke(Stroke::NONE).rounding(9.0)).clicked() {
+                    choice = CloseConfirmChoice::Background;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Cancel").clicked() { choice = CloseConfirmChoice::Cancel; }
+                    if ui.add(egui::Button::new(RichText::new(if running_servers.is_empty() { "Exit app" } else { "Exit (keep servers running)" }).color(palette.danger))
+                        .fill(palette.danger_subtle).stroke(Stroke::NONE).rounding(8.0)).clicked() {
+                        choice = CloseConfirmChoice::KeepRunningAndExit;
                     }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let btn_stop = egui::Button::new(
-                            RichText::new(format!("{} Stop & Exit", crate::lucide::STOP)).size(12.0).strong().color(Color32::WHITE),
-                        )
-                        .fill(palette.danger)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(0.0, 28.0));
-
-                        if ui.add(btn_stop).clicked() {
-                            choice = CloseConfirmChoice::StopAndExit;
-                        }
-
-                        let btn_keep = egui::Button::new(
-                            RichText::new("Keep Running & Exit").size(12.0).color(palette.text_primary),
-                        )
-                        .fill(palette.bg_button)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(0.0, 28.0));
-
-                        if ui.add(btn_keep).hover_tip("Leave processes active in the background. Server Launcher will reconnect to them when reopened.").clicked() {
-                            choice = CloseConfirmChoice::KeepRunningAndExit;
-                        }
-                    });
+                    if !running_servers.is_empty() && ui.add(egui::Button::new(RichText::new("Stop servers & exit").color(palette.danger))
+                        .fill(palette.danger_subtle).stroke(Stroke::NONE).rounding(8.0)).clicked() {
+                        choice = CloseConfirmChoice::StopAndExit;
+                    }
                 });
             });
         });

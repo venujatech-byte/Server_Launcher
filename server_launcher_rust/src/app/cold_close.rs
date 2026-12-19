@@ -33,7 +33,11 @@ const UNSAVED: &str = "The saved vault does not match this session. Check for un
 
 impl LauncherApp {
     pub(super) fn cold_close_controls(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Encrypted settings");
+        let palette = self.palette();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(crate::lucide::SHIELD).size(15.0).color(palette.success));
+            ui.label(egui::RichText::new("Encrypted settings").size(14.0).strong().color(palette.text_primary));
+        });
         let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
             ui.label(super::PROTECTED_REOPEN);
             return;
@@ -43,14 +47,15 @@ impl LauncherApp {
             return;
         }
         let automatic = profile.convenience_mode() == ConvenienceMode::Automatic;
-        ui.label(match profile.convenience_mode() {
+        ui.label(egui::RichText::new("Vault protection enabled").size(12.0).strong().color(palette.success));
+        ui.label(egui::RichText::new(match profile.convenience_mode() {
             ConvenienceMode::Password => "Closing ends this session. You need your master password to reopen Server Launcher.",
             ConvenienceMode::Pin => "Closing ends this session. Reopen with your PIN on this device or your master password.",
             ConvenienceMode::Automatic => "Closing ends this session. Server Launcher opens automatically on this device.",
-        });
-        ui.label(
+        }).size(11.5).color(palette.text_secondary));
+        ui.label(egui::RichText::new(
             "Keep your master password safe. Losing it could make your settings unrecoverable.",
-        );
+        ).size(11.0).color(palette.text_muted));
         if self
             .cold_close
             .confirm_until
@@ -74,22 +79,22 @@ impl LauncherApp {
                 }
             });
         } else {
-            if ui
-                .button(if automatic {
+            if crate::remote_desktop::ui_kit::secondary_button(ui, if automatic {
                     "Close session"
                 } else {
                     "Lock and close"
-                })
-                .clicked()
+                }, &palette).clicked()
             {
                 self.cold_close.notice = None;
                 self.cold_close.confirm_until = Some(Instant::now() + Duration::from_secs(30));
                 ui.ctx().request_repaint_after(Duration::from_secs(30));
             }
+            ui.add_space(6.0);
+            ui.separator();
             self.factor_controls(ui);
         }
         if let Some(reason) = self.cold_close.notice {
-            ui.label(reason);
+            ui.colored_label(palette.warning, reason);
         }
     }
 

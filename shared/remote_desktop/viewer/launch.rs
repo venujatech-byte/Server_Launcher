@@ -122,7 +122,7 @@ fn run_selected(
         &title,
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(palette.egui_visuals());
+            palette.apply_to_context(&cc.egui_ctx);
             crate::lucide::setup_lucide_font(&cc.egui_ctx);
             let focus = Arc::new(AtomicBool::new(false));
             let closed = Arc::new(AtomicBool::new(false));

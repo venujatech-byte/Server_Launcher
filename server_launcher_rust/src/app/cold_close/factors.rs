@@ -226,27 +226,34 @@ impl LauncherApp {
         let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
             return;
         };
-        ui.add_space(8.0);
+        let palette = self.palette();
+        use crate::remote_desktop::ui_kit as kit;
+        ui.add_space(6.0);
         let title = if profile.has_recovery_key() {
             "Replace recovery key"
         } else {
             "Set up recovery key"
         };
         let mode = profile.convenience_mode();
-        ui.strong("Startup sign-in");
-        ui.label(mode_label(mode));
-        ui.label(if profile.has_pin() { "Password viewing PIN is configured." } else { "Set a PIN to view saved connection passwords." });
+        ui.label(egui::RichText::new("Startup sign-in").size(14.0).strong().color(palette.text_primary));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Sign-in method").size(12.0).color(palette.text_secondary));
+            egui::Frame::none().fill(palette.accent_subtle).rounding(99.0).inner_margin(egui::Margin::symmetric(10.0, 4.0)).show(ui, |ui| {
+                ui.label(egui::RichText::new(mode_label(mode)).size(11.5).color(palette.accent));
+            });
+        });
+        ui.label(egui::RichText::new(if profile.has_pin() { "Password viewing PIN is configured." } else { "Set a PIN to view saved connection passwords." }).size(11.0).color(palette.text_muted));
         if self.cold_close.retry.waiting(ui, Instant::now()) {
             return;
         }
         let mut require_sign_in = mode != ConvenienceMode::Automatic;
-        let toggle = ui.checkbox(&mut require_sign_in, "Require sign-in at startup").changed();
+        let toggle = kit::switch(ui, &mut require_sign_in, "Require sign-in at startup", None, &palette).changed();
         let (startup, password, recovery) = ui
             .horizontal_wrapped(|ui| {
                 (
-                    ui.button("Change startup sign-in").clicked(),
-                    ui.button("Change password").clicked(),
-                    ui.button(title).clicked(),
+                    kit::secondary_button(ui, "Change startup sign-in", &palette).clicked(),
+                    kit::secondary_button(ui, "Change password", &palette).clicked(),
+                    kit::secondary_button(ui, title, &palette).clicked(),
                 )
             })
             .inner;

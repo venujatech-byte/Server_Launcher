@@ -299,8 +299,7 @@ fn main() -> eframe::Result<()> {
         Box::new(|cc| {
             let settings = StartupSettings::open_legacy();
             let initial_theme = settings.theme();
-            cc.egui_ctx
-                .set_visuals(initial_theme.palette().egui_visuals());
+            initial_theme.palette().apply_to_context(&cc.egui_ctx);
 
             // Initialize Lucide icon pack font for crisp, reliable vector icon rendering
             lucide::setup_lucide_font(&cc.egui_ctx);

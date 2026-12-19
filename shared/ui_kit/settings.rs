@@ -60,9 +60,10 @@ fn settings_card(ui: &mut Ui, palette: &crate::theme::ThemePalette, contents: im
     Frame::none()
         .fill(palette.bg_subtle)
         .rounding(Rounding::same(12.0))
-        .inner_margin(egui::Margin::same(14.0))
+        .inner_margin(egui::Margin::same(13.0))
         .show(ui, |ui| {
-            ui.set_width((width - 28.0).max(0.0));
+            ui.set_width((width - 26.0).max(0.0));
+            ui.spacing_mut().item_spacing.y = 6.0;
             contents(ui);
         });
 }
@@ -72,10 +73,9 @@ fn setting_row(
     palette: &crate::theme::ThemePalette,
     label: &str,
     help: &str,
-    control: impl FnOnce(&mut Ui, &str),
+    value: &mut bool,
 ) {
-    control(ui, label);
-    ui.label(RichText::new(help).size(10.5).color(palette.text_muted));
+    kit::switch(ui, value, label, Some(help), palette);
 }
 
 fn settings_nav(
@@ -290,7 +290,7 @@ impl LauncherApp {
         if let Some(acc) = actions.change_accent {
             self.custom_accent_color = acc;
             let pal = self.palette();
-            ctx.set_visuals(pal.egui_visuals());
+            pal.apply_to_context(ctx);
             self.last_applied_palette = Some(pal);
             self.persist_config();
         }
@@ -298,7 +298,7 @@ impl LauncherApp {
             if thm != self.theme {
                 self.theme = thm;
                 let pal = self.palette();
-                ctx.set_visuals(pal.egui_visuals());
+                pal.apply_to_context(ctx);
                 self.last_applied_palette = Some(pal);
                 self.persist_config();
             }
@@ -313,7 +313,7 @@ impl LauncherApp {
         if actions.do_import && self.legacy_settings_action_allowed() {
             self.import_servers_from_file_dialog();
             let pal = self.palette();
-            ctx.set_visuals(pal.egui_visuals());
+            pal.apply_to_context(ctx);
             self.last_applied_palette = Some(pal);
         }
         if actions.do_export {

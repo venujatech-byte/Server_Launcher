@@ -1,6 +1,6 @@
 use super::{vault_input::SecretField, AppSettingsStorage, LauncherApp};
 use crate::{remote_desktop::credentials::DesktopProtocol, theme::ThemePalette};
-use eframe::egui::{self, Context, FontId, Ui};
+use eframe::egui::{self, Context, FontId, Ui, RichText};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -71,21 +71,38 @@ impl LauncherApp {
             .id(dialog)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .frame(egui::Frame::window(&ctx.style()).fill(palette.bg_sidebar))
+            .title_bar(false)
+            .frame(egui::Frame::window(&ctx.style()).fill(palette.bg_card)
+                .rounding(16.0).inner_margin(egui::Margin::same(18.0)))
             .resizable(false)
             .collapsible(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.set_min_width(300.0);
-                ui.set_max_width(400.0);
+                let width = 330.0_f32.min((ctx.screen_rect().width() - 64.0).max(120.0));
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(crate::lucide::LOCK).size(17.0).color(palette.accent));
+                    ui.label(RichText::new("View saved password").size(16.0).strong().color(palette.text_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new(crate::lucide::X).color(palette.text_muted)).fill(palette.bg_button).stroke(egui::Stroke::NONE).rounding(99.0).min_size(egui::vec2(26.0, 26.0))).on_hover_text("Close").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
                 let protocol = prompt.protocol.map_or("SSH", |protocol| protocol.label());
-                ui.label(format!("Saved {protocol} password"));
-                if let Some(host) = owner.config().and_then(|config| config.ssh_hosts.iter().find(|host| host.id == prompt.id)) {
-                    ui.label(host.name.as_str());
-                }
+                egui::Frame::none().fill(palette.bg_subtle).rounding(10.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.set_width((width - 24.0).max(0.0));
+                    ui.label(RichText::new(format!("Saved {protocol} password")).size(11.5).color(palette.text_muted));
+                    if let Some(host) = owner.config().and_then(|config| config.ssh_hosts.iter().find(|host| host.id == prompt.id)) {
+                        ui.label(RichText::new(host.name.as_str()).size(13.0).strong().color(palette.text_primary));
+                    }
+                });
                 if let Some((secret, until)) = &prompt.revealed {
                     ui.label("Visible until you close this window or switch away.");
-                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| paint_secret(ui, secret, palette.text_primary));
+                    egui::Frame::none().fill(palette.bg_input).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| paint_secret(ui, secret, palette.text_primary));
+                    });
                     ui.label(format!("Hiding in {} seconds", until.saturating_duration_since(now).as_secs() + 1));
                     ctx.request_repaint_after(Duration::from_millis(250));
                     if ui.button("Hide password").clicked() {
@@ -97,7 +114,8 @@ impl LauncherApp {
                     ui.label("Set up a 4-digit PIN in Security settings to view saved passwords.");
                     return;
                 }
-                prompt.factor.show_pin(ui, "reveal_factor_pin", "Enter 4-digit PIN");
+                ui.label(RichText::new("Confirm your PIN").size(12.0).strong().color(palette.text_primary));
+                let field = prompt.factor.show_pin(ui, "reveal_factor_pin", "Enter 4-digit PIN");
                 let wait = state.next_attempt.and_then(|next| next.checked_duration_since(now));
                 if let Some(wait) = wait {
                     ui.label(format!("Try again in {} seconds", wait.as_secs() + 1));
@@ -107,7 +125,18 @@ impl LauncherApp {
                     ui.colored_label(palette.danger, error);
                 }
                 let ready = wait.is_none() && prompt.factor.valid_pin();
-                if ui.add_enabled(ready, egui::Button::new("Verify and reveal")).clicked() {
+                ui.add_space(4.0);
+                let verify = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button = egui::Button::new(RichText::new("Verify and reveal").size(12.0).strong().color(if ready { palette.accent_text } else { palette.text_muted }))
+                        .fill(if ready { palette.accent } else { palette.bg_button })
+                        .stroke(egui::Stroke::NONE).rounding(8.0).min_size(egui::vec2(132.0, 31.0));
+                    let verify = ui.add_enabled(ready, button).clicked();
+                    if crate::remote_desktop::ui_kit::secondary_button(ui, "Cancel", palette).clicked() {
+                        close_clicked = true;
+                    }
+                    verify
+                }).inner;
+                if ready && (verify || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))) {
                     let result = owner.reveal_saved_password(home, &prompt.id, prompt.protocol, prompt.factor.secret());
                     prompt.factor.clear();
                     match result {

@@ -168,7 +168,7 @@ impl LauncherApp {
                     self.backup_ui.notice = Some(match result {
                         Ok(message) => {
                             let palette = self.palette();
-                            ui.ctx().set_visuals(palette.egui_visuals());
+                            palette.apply_to_context(ui.ctx());
                             self.last_applied_palette = Some(palette);
                             (message, false)
                         }

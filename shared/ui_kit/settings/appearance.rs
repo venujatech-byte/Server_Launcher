@@ -18,31 +18,31 @@ impl LauncherApp {
                 "Choose the look of windows, panels and controls.",
             );
 
-            // Theme Pills
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for &thm in ThemeMode::all() {
-                    let is_active = self.theme == thm;
-                    let (bg, fg) = if is_active {
-                        (palette.accent, palette.accent_text)
-                    } else {
-                        (palette.bg_button, palette.text_secondary)
-                    };
-                    let btn = egui::Button::new(
-                        RichText::new(format!("{} {}", thm.emoji(), thm.name()))
-                            .size(10.5)
-                            .strong()
-                            .color(fg),
-                    )
-                    .fill(bg)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(999.0))
-                    .min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(btn).clicked() {
-                        actions.change_theme = Some(thm);
+            let columns = if ui.available_width() >= 450.0 { 3 } else if ui.available_width() >= 280.0 { 2 } else { 1 };
+            let width = (ui.available_width() - 6.0 * (columns - 1) as f32) / columns as f32;
+            egui::Grid::new("settings_theme_choices")
+                .num_columns(columns)
+                .spacing(egui::vec2(6.0, 6.0))
+                .show(ui, |ui| {
+                    for (index, &thm) in ThemeMode::all().iter().enumerate() {
+                        let active = self.theme == thm;
+                        let button = egui::Button::new(
+                            RichText::new(format!("{} {}", thm.emoji(), thm.name()))
+                                .size(11.0)
+                                .color(if active { palette.accent_text } else { palette.text_primary }),
+                        )
+                        .fill(if active { palette.accent } else { palette.bg_button })
+                        .stroke(Stroke::NONE)
+                        .rounding(8.0)
+                        .wrap_mode(egui::TextWrapMode::Truncate);
+                        if ui.add_sized([width, 30.0], button).hover_tip(thm.name()).clicked() {
+                            actions.change_theme = Some(thm);
+                        }
+                        if (index + 1) % columns == 0 {
+                            ui.end_row();
+                        }
                     }
-                }
-            });
+                });
         });
 
         // Accent colour selection
@@ -128,79 +128,43 @@ impl LauncherApp {
                         } else {
                             palette.bg_card
                         };
-                        Frame::none()
-                            .fill(bg_card)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(8.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 7.0))
-                            .show(ui, |ui| {
-                                ui.set_width((swatch_width - 20.0).max(0.0));
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-
-                                    // Color dot
-                                    let (resp, painter) = ui.allocate_painter(
-                                        egui::vec2(16.0, 16.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    painter.circle_filled(resp.rect.center(), 7.0, p_set.color);
-                                    if is_active {
-                                        painter.circle_stroke(
-                                            resp.rect.center(),
-                                            7.0,
-                                            Stroke::new(1.5_f32, Color32::WHITE),
-                                        );
-                                    }
-
-                                    ui.vertical(|ui| {
-                                        ui.set_width((ui.available_width() - 50.0).max(0.0));
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(p_set.name)
-                                                    .size(11.0)
-                                                    .strong()
-                                                    .color(palette.text_primary),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .hover_tip(p_set.name);
-                                        ui.label(
-                                            RichText::new(p_set.hex)
-                                                .size(9.5)
-                                                .monospace()
-                                                .color(palette.text_muted),
-                                        );
-                                    });
-
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if is_active {
-                                                ui.label(
-                                                    RichText::new("✓")
-                                                        .size(12.0)
-                                                        .strong()
-                                                        .color(palette.accent),
-                                                );
-                                            } else {
-                                                let btn_apply = egui::Button::new(
-                                                    RichText::new("Use")
-                                                        .size(10.0)
-                                                        .color(palette.text_secondary),
-                                                )
-                                                .fill(palette.bg_button)
-                                                .stroke(Stroke::NONE)
-                                                .rounding(Rounding::same(999.0))
-                                                .min_size(egui::vec2(42.0, 20.0));
-                                                if ui.add(btn_apply).clicked() {
-                                                    actions.change_accent =
-                                                        Some(Some(p_set.hex.to_string()));
-                                                }
-                                            }
-                                        },
-                                    );
-                                });
-                            });
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(swatch_width, 46.0),
+                            egui::Sense::click(),
+                        );
+                        response.widget_info(|| egui::WidgetInfo::selected(
+                            egui::WidgetType::Button, ui.is_enabled(), is_active, p_set.name,
+                        ));
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 9.0, if response.hovered() && !is_active { palette.bg_card_hover } else { bg_card });
+                        let center = egui::pos2(rect.left() + 17.0, rect.center().y);
+                        painter.circle_filled(center, 7.0, p_set.color);
+                        if is_active {
+                            painter.circle_stroke(center, 7.0, Stroke::new(1.5_f32, palette.text_primary));
+                        }
+                        painter.text(
+                            egui::pos2(rect.left() + 32.0, rect.top() + 13.0),
+                            egui::Align2::LEFT_CENTER, p_set.name,
+                            egui::FontId::proportional(11.5), palette.text_primary,
+                        );
+                        painter.text(
+                            egui::pos2(rect.left() + 32.0, rect.bottom() - 12.0),
+                            egui::Align2::LEFT_CENTER, p_set.hex,
+                            egui::FontId::monospace(10.0), palette.text_muted,
+                        );
+                        if is_active {
+                            painter.text(
+                                egui::pos2(rect.right() - 16.0, rect.center().y),
+                                egui::Align2::CENTER_CENTER, crate::lucide::CHECK,
+                                egui::FontId::proportional(13.0), palette.accent,
+                            );
+                        }
+                        kit::focus_ring(ui, palette, &response, rect, 9.0);
+                        let response = response.hover_tip(p_set.name);
+                        if response.clicked()
+                            || (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))) {
+                            actions.change_accent = Some(Some(p_set.hex.to_owned()));
+                        }
 
                         if (i + 1) % swatch_columns == 0 {
                             ui.end_row();
@@ -220,7 +184,7 @@ impl LauncherApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
-                    RichText::new("Custom Hex:")
+                    RichText::new("Hex colour")
                         .size(11.0)
                         .color(palette.text_secondary),
                 );
@@ -229,7 +193,7 @@ impl LauncherApp {
                     .text_color(palette.text_secondary)
                     .hint_text(RichText::new("#3584e4").color(palette.text_muted))
                     .margin(egui::vec2(6.0, 4.0))
-                    .min_size(egui::vec2(0.0, 26.0))
+                    .min_size(egui::vec2(0.0, 28.0))
                     .desired_width(85.0)
                     .font(egui::TextStyle::Monospace);
                 ui.add(te);
@@ -243,13 +207,10 @@ impl LauncherApp {
                 .fill(palette.accent)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding::same(999.0))
-                .min_size(egui::vec2(55.0, 22.0));
-                if ui.add(btn_apply_hex).clicked() {
-                    if let Some(_) = crate::theme::parse_hex_color(&self.settings_custom_hex_input)
-                    {
-                        let formatted = self.settings_custom_hex_input.trim().to_string();
-                        actions.change_accent = Some(Some(formatted));
-                    }
+                .min_size(egui::vec2(64.0, 28.0));
+                let parsed = crate::theme::parse_hex_color(&self.settings_custom_hex_input);
+                if ui.add_enabled(parsed.is_some(), btn_apply_hex).clicked() {
+                    actions.change_accent = Some(Some(self.settings_custom_hex_input.trim().to_owned()));
                 }
 
                 let btn_reset = egui::Button::new(
@@ -260,7 +221,7 @@ impl LauncherApp {
                 .fill(palette.bg_button)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding::same(999.0))
-                .min_size(egui::vec2(140.0, 22.0));
+                .min_size(egui::vec2(140.0, 28.0));
                 if ui
                     .add(btn_reset)
                     .hover_tip("Clear custom accent and restore the native theme palette")
@@ -271,17 +232,18 @@ impl LauncherApp {
             });
 
             // Live Component Preview Box
+            let preview_width = ui.available_width();
             Frame::none()
                 .fill(palette.bg_input)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding::same(8.0))
                 .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                 .show(ui, |ui| {
+                    ui.set_width((preview_width - 24.0).max(0.0));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new("LIVE PREVIEW:")
+                            RichText::new("Preview")
                                 .size(9.5)
-                                .monospace()
                                 .strong()
                                 .color(palette.text_muted),
                         );

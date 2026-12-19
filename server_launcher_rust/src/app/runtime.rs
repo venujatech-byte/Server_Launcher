@@ -58,11 +58,11 @@ impl eframe::App for LauncherApp {
         self.show_close_confirmation(ctx, any_running);
         self.sample_frame_processes(ctx, any_running);
 
-        // GTK4 / System theme: live-follow desktop color scheme + accent changes
-        if self.theme == ThemeMode::Gtk4 {
+        // Apply the saved palette at startup and follow desktop palette changes.
+        {
             let p = self.palette();
             if self.last_applied_palette.as_ref() != Some(&p) {
-                ctx.set_visuals(p.egui_visuals());
+                p.apply_to_context(ctx);
                 self.last_applied_palette = Some(p);
             }
         }

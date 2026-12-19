@@ -48,7 +48,7 @@ impl LauncherApp {
                 let thm = ThemeMode::from_id_str(&thm_id);
                 self.theme = thm;
                 let pal = thm.palette();
-                ctx.set_visuals(pal.egui_visuals());
+                pal.apply_to_context(ctx);
                 self.last_applied_palette = Some(pal);
                 self.persist_config();
             }

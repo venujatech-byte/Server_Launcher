@@ -312,7 +312,7 @@ fn open_review(stamp: &Stamp) -> Result<Review, String> {
 pub(super) fn style_vault_window(ctx: &egui::Context) {
     // Appearance settings are encrypted until unlock, so use the default theme.
     let palette = crate::theme::ThemeMode::Dark.palette();
-    ctx.set_visuals(palette.egui_visuals());
+    palette.apply_to_context(ctx);
     let mut style = (*ctx.style()).clone();
     style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
     style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));

@@ -40,7 +40,7 @@ impl SecretField {
             .id_salt(id)
             .password(true)
             .char_limit(limit)
-            .hint_text(hint)
+            .hint_text(egui::RichText::new(hint).color(ui.visuals().weak_text_color()))
             .margin(egui::Margin::symmetric(10.0, 8.0))
             .desired_width(ui.available_width())
             .show(ui);

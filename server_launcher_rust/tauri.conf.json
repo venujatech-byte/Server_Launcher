@@ -34,7 +34,8 @@
         "recommends": ["ffmpeg"],
         "files": {
           "/usr/libexec/server-launcher-sensors": "packaging/server-launcher-sensors",
-          "/usr/share/polkit-1/actions/com.serverlauncher.sensors.policy": "packaging/com.serverlauncher.sensors.policy"
+          "/usr/share/polkit-1/actions/com.serverlauncher.sensors.policy": "packaging/com.serverlauncher.sensors.policy",
+          "/usr/share/polkit-1/actions/com.serverlauncher.docker.policy": "packaging/com.serverlauncher.docker.policy"
         }
       },
       "rpm": {
@@ -42,7 +43,8 @@
         "recommends": ["ffmpeg"],
         "files": {
           "/usr/libexec/server-launcher-sensors": "packaging/server-launcher-sensors",
-          "/usr/share/polkit-1/actions/com.serverlauncher.sensors.policy": "packaging/com.serverlauncher.sensors.policy"
+          "/usr/share/polkit-1/actions/com.serverlauncher.sensors.policy": "packaging/com.serverlauncher.sensors.policy",
+          "/usr/share/polkit-1/actions/com.serverlauncher.docker.policy": "packaging/com.serverlauncher.docker.policy"
         }
       }
     }

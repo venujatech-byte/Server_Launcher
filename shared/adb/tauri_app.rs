@@ -204,7 +204,7 @@ async fn adb_action(
             "dnd_on" => crate::adb::toggle_dnd(Some(&serial), true),
             "dnd_off" => crate::adb::toggle_dnd(Some(&serial), false),
             "pick_file" => {
-                let mut dialog = rfd::FileDialog::new();
+                let mut dialog = crate::file_picker::FileDialog::new();
                 if !value.is_empty() {
                     let exts: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
                     dialog = dialog.add_filter("Files", &exts);
@@ -214,11 +214,11 @@ async fn adb_action(
                     None => Err("File selection cancelled".to_string()),
                 }
             },
-            "pick_folder" => match rfd::FileDialog::new().pick_folder() {
+            "pick_folder" => match crate::file_picker::FileDialog::new().pick_folder() {
                 Some(path) => Ok(path.to_string_lossy().to_string()),
                 None => Err("Folder selection cancelled".to_string()),
             },
-            "save_file" => match rfd::FileDialog::new().set_file_name(&value).save_file() {
+            "save_file" => match crate::file_picker::FileDialog::new().set_file_name(&value).save_file() {
                 Some(path) => Ok(path.to_string_lossy().to_string()),
                 None => Err("Save location selection cancelled".to_string()),
             },

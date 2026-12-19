@@ -14,6 +14,8 @@ pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
 pub mod commands;
+#[path = "../../shared/file_picker.rs"]
+mod file_picker;
 #[path = "../../shared/config.rs"]
 mod config;
 #[path = "../../shared/lucide.rs"]

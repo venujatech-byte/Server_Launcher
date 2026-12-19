@@ -40,7 +40,7 @@ impl eframe::App for LauncherApp {
                 || s.restart_at.is_some()
         });
 
-        self.show_close_confirmation(ctx, any_running);
+        self.show_close_confirmation(ctx, _frame, any_running);
         self.sample_frame_processes(ctx, any_running);
 
         // Apply the saved palette at startup and follow desktop palette changes.

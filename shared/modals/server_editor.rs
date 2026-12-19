@@ -296,7 +296,7 @@ fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palet
             if kit::secondary_button(ui, format!("{} Browse", crate::lucide::FOLDER), palette)
                 .clicked()
             {
-                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                if let Some(folder) = crate::file_picker::FileDialog::new().pick_folder() {
                     state.cwd = folder.to_string_lossy().into_owned();
                 }
             }

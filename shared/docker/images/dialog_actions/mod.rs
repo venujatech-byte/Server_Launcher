@@ -103,7 +103,7 @@ impl ImageActions {
     }
 
     pub fn open_import(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
+        if let Some(path) = crate::file_picker::FileDialog::new()
             .add_filter("Docker image archive", &["tar", "gz", "xz", "zst", "bz2"])
             .pick_file()
         {

@@ -152,7 +152,7 @@ pub fn render_script_modal(
                         .stroke(Stroke::NONE)
                         .rounding(Rounding::same(8.0));
                         if ui.add_sized([76.0, 30.0], browse).clicked() {
-                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                            if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                                 state.cwd = path.to_string_lossy().into_owned();
                             }
                         }

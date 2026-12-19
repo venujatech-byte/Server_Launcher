@@ -5,7 +5,7 @@ impl LauncherApp {
         if !self.legacy_settings_action_allowed() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::file_picker::FileDialog::new()
             .set_title("Import servers.json Configuration")
             .add_filter("JSON Configuration (*.json)", &["json"])
             .pick_file() else { return; };
@@ -38,7 +38,7 @@ impl LauncherApp {
             )));
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::file_picker::FileDialog::new()
             .set_title("Export Legacy JSON")
             .set_file_name("server_launcher_backup.json")
             .add_filter("JSON Configuration (*.json)", &["json"])

@@ -19,17 +19,20 @@ pub(super) enum Action {
 #[derive(Default)]
 pub(super) struct State {
     attempted: bool,
+    native_wayland: bool,
     icon: Option<TrayIcon>,
     events: Option<Receiver<Action>>,
     pub(super) hidden: bool,
 }
 
 impl State {
-    pub(super) fn initialize(&mut self, ctx: &Context) {
+    pub(super) fn initialize(&mut self, ctx: &Context, frame: &eframe::Frame) {
         if self.attempted {
             return;
         }
         self.attempted = true;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        self.native_wayland = frame.window_handle().is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
         #[cfg(test)]
         { let _ = ctx; return; }
         #[cfg(not(test))]
@@ -72,12 +75,11 @@ impl State {
 
     pub(super) fn hide(&mut self, ctx: &Context) {
         self.hidden = true;
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-        // Wayland cannot hide an existing root surface. Keep its taskbar entry
-        // available as a second way to restore the minimized application.
-        let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
-        if self.icon.is_some() && !wayland {
+        if self.icon.is_some() && !self.native_wayland {
+            // Hide only the main window without minimizing its other viewports.
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }

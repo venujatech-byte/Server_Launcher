@@ -41,7 +41,7 @@ pub(super) fn run(
     cancel: &AtomicBool,
     proof: &TransferCapture,
 ) -> Result<String, String> {
-    let picker = || rfd::FileDialog::new().set_title("Choose files or a folder");
+    let picker = || crate::file_picker::FileDialog::new().set_title("Choose files or a folder");
     match request {
         Transfer::UploadFiles(directory) => upload(
             host,

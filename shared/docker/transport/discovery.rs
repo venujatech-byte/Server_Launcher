@@ -191,12 +191,13 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access, cancel: &At
         access,
     };
 
-    let info = match run_probe(
+    let budget = if target.access == sudo::Access::Polkit { Duration::from_secs(60) } else { Duration::from_secs(12) };
+    let info = match run_probe_with_budget(
         DockerCommand::new(&target, "info")
             .arg("--format")
             .arg(ssh_engine::STATUS_FORMAT)
             .to_command(),
-        cancel,
+        budget, Some(cancel),
     )
     .and_then(|bytes| parse_json_output(&bytes))
     {

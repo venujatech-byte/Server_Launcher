@@ -275,7 +275,7 @@ impl ColdRestorePanel {
             ),
         ] {
             if ui.button(label).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::file_picker::FileDialog::new()
                     .add_filter(label, extensions)
                     .pick_file()
                 {

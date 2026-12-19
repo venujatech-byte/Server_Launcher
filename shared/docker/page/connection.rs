@@ -23,6 +23,7 @@ pub(super) enum Connection {
 pub(super) struct AccessCheck {
     pub(super) password: Option<Secret>,
     pub(super) previously_required: bool,
+    pub(super) system_authorized: bool,
 }
 
 pub(super) fn check_access(
@@ -65,11 +66,15 @@ pub(super) fn probe_access(
         return (direct, required);
     }
 
-    let elevated = discover(check.password.map_or(Access::Sudo, Access::Password));
+    let access = if check.system_authorized { Access::Polkit } else { check.password.map_or(Access::Sudo, Access::Password) };
+    let elevated = discover(access);
     (elevated, true)
 }
 
 fn access_failure(failure: ProbeFailure, access: &Access) -> Connection {
+    if *access == Access::Polkit && matches!(&failure, ProbeFailure::CommandFailed(_) | ProbeFailure::PermissionDenied(_)) {
+        return Connection::SudoPassword("System authorization was canceled, expired or failed. Grant access again.".into());
+    }
     match failure {
         ProbeFailure::PermissionDenied(message)
             if *access == Access::Direct && crate::docker::sudo::socket_denied(&message) =>
@@ -100,13 +105,14 @@ fn access_failure(failure: ProbeFailure, access: &Access) -> Connection {
 pub(in crate::docker) fn discover_build_engine(
     host: Option<SshRemoteHost>,
     password: Option<Secret>,
+    system_authorized: bool,
     query: QuerySession,
     cancel: &AtomicBool,
 ) -> Result<Engine, String> {
     let (connection, _) = check_access(
         host.is_none(),
         host,
-        AccessCheck { password, previously_required: false },
+        AccessCheck { password, previously_required: false, system_authorized },
         query,
         cancel,
     );
@@ -115,7 +121,7 @@ pub(in crate::docker) fn discover_build_engine(
         Connection::Blocked(reason) | Connection::Unavailable(_, reason) => Err(reason),
         Connection::SocketDenied => Err("The account cannot access the Docker socket.".into()),
         Connection::CliMissing => Err("Open Docker on the build machine to install the Docker CLI.".into()),
-        Connection::SudoPassword(_) => Err("Open Docker on the build machine and enter its sudo password, then retry the build review.".into()),
+        Connection::SudoPassword(_) => Err("Open Docker on the build machine and grant sudo access, then retry the build review.".into()),
     }
 }
 
@@ -241,6 +247,7 @@ impl DockerPage {
         let host = host.cloned();
         let check = AccessCheck {
             password: self.sudo_passwords.get(&self.target).cloned(),
+            system_authorized: local && self.local_polkit,
             previously_required: self.sudo_hosts.contains(&host.as_ref().map_or_else(|| selected.into(), crate::ssh_credentials::binding)),
         };
         let ctx = ui.ctx().clone();

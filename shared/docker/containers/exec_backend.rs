@@ -99,6 +99,10 @@ fn open_local(docker: DockerCommand) -> Result<(), String> {
     for name in crate::docker::CLEARED_DOCKER_ENV {
         command.args(["-u", name]);
     }
+    if docker.access == crate::docker::sudo::Access::Polkit {
+        command.args(["/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/docker"]).args(docker.argv());
+        return launch_terminal(command, "terminal");
+    }
     if docker.access != crate::docker::sudo::Access::Direct {
         command.arg("sudo");
         if docker.access == crate::docker::sudo::Access::Sudo {

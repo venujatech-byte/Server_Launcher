@@ -126,6 +126,12 @@ impl Sessions {
         Ok(())
     }
 
+    pub(crate) fn has_open_windows(&mut self) -> bool {
+        self.owned.collect();
+        self.open.retain(|_, session| !session.control.closed());
+        !self.open.is_empty()
+    }
+
     pub(crate) fn open_count(&mut self, id: &str) -> usize {
         self.owned.collect();
         self.open.retain(|_, session| !session.control.closed());

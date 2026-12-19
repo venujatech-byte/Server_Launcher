@@ -29,6 +29,7 @@ sha2 = "0.10"
 tempfile = "3"
 eframe = { version = "0.29", default-features = true, features = ["persistence"] }
 egui = "0.29"
+raw-window-handle = "0.6"
 tray-icon = { version = "0.25.1", default-features = false, features = ["ksni"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -43,13 +44,16 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 tauri = "2"
 zeroize = "1.9.0"
 des = { version = "0.8.1", features = ["zeroize"] }
-tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "rt-multi-thread", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = "2.21"
+ashpd = { version = "0.11.1", default-features = false, features = ["tokio"] }
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Security_Cryptography", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

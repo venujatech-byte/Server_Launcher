@@ -79,6 +79,7 @@ pub(crate) fn desktop(
     // form/widget state on disk. The private directory is temporary.
     let scratch = tempfile::tempdir().map_err(error)?;
     let options = eframe::NativeOptions {
+        event_loop_builder: crate::launcher_event_loop_builder(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([460.0, 360.0])
             .with_min_inner_size([360.0, 280.0]),

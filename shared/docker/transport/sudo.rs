@@ -10,6 +10,7 @@ pub(in crate::docker) enum Access {
     #[default]
     Direct,
     Sudo,
+    Polkit,
     Password(Secret),
 }
 
@@ -49,6 +50,11 @@ impl Access {
             Self::Sudo => {
                 let mut command = Command::new("sudo");
                 command.args(["-n", "--", "docker"]);
+                command
+            }
+            Self::Polkit => {
+                let mut command = Command::new("/usr/bin/pkexec");
+                command.args(["--disable-internal-agent", "/usr/bin/docker"]);
                 command
             }
             Self::Password(_) => {
@@ -120,6 +126,7 @@ impl Access {
         match (self, interactive) {
             (Self::Direct, _) => "",
             (Self::Sudo, _) => "sudo -n -- ",
+            (Self::Polkit, _) => "/usr/bin/pkexec --disable-internal-agent /usr/bin/",
             (Self::Password(_), true) => "sudo -- ",
             (Self::Password(_), false) => "sudo -A -k -- ",
         }
@@ -180,6 +187,15 @@ export SUDO_ASKPASS="$askpass"
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn local_system_authorization_uses_the_fixed_docker_binary_without_a_password() {
+        let command = Access::Polkit.local_command();
+        assert_eq!(command.get_program(), OsStr::new("/usr/bin/pkexec"));
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [
+            OsStr::new("--disable-internal-agent"), OsStr::new("/usr/bin/docker"),
+        ]);
+    }
 
     #[test]
     fn elevated_command_preserves_the_explicit_socket() {

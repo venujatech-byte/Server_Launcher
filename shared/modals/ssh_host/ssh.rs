@@ -96,7 +96,7 @@ fn render_ssh_host_ssh_tab(
                 .clicked()
                 {
                     if let Some(path) =
-                        rfd::FileDialog::new().pick_file()
+                        crate::file_picker::FileDialog::new().pick_file()
                     {
                         state.key_path =
                             path.to_string_lossy().to_string();

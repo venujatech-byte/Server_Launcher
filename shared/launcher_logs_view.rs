@@ -48,7 +48,6 @@ fn viewport_id() -> egui::ViewportId {
 type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
-    #[cfg(target_os = "linux")]
     pub(crate) fn idle_for_close(&self) -> bool {
         self.state.try_lock().is_ok_and(|s| !s.open)
     }
@@ -1931,7 +1930,7 @@ impl Viewer {
                 self.export_task = Some(receiver);
                 let ctx = ui.ctx().clone();
                 launcher_core::runtime_work::spawn(move || {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::file_picker::FileDialog::new()
                         .set_file_name(format!("launcher-logs.{format}"))
                         .add_filter(format, &[format])
                         .save_file()

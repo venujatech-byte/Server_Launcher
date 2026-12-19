@@ -1,6 +1,6 @@
 impl LauncherApp {
-    fn show_close_confirmation(&mut self, ctx: &Context, any_running: bool) {
-        self.tray.initialize(ctx);
+    fn show_close_confirmation(&mut self, ctx: &Context, frame: &eframe::Frame, any_running: bool) {
+        self.tray.initialize(ctx, frame);
         let mut tray_exit = false;
         while let Some(action) = self.tray.next() {
             self.tray.show(ctx);
@@ -41,7 +41,11 @@ impl LauncherApp {
         if self.apps_manager.task_running || self.remote_apps_managers.values().any(|apps| apps.task_running) {
             tasks.push("App installations or downloads".into());
         }
+        let viewers_open = self.desktop_sessions.has_open_windows();
+        let logs_open = !self.logs_window.idle_for_close();
         if !self.desktop_sessions.idle_for_close() { tasks.push("Remote desktop sessions".into()); }
+        if logs_open { tasks.push("Logs window".into()); }
+        let can_exit = !viewers_open && !logs_open;
         let active = any_running || !tasks.is_empty();
 
         if !self.close_confirmed && close_requested {
@@ -62,13 +66,14 @@ impl LauncherApp {
                 .map(|s| (s.config.name.clone(), (s.config.port > 0).then_some(s.config.port), s.pid))
                 .collect();
             let palette = self.palette();
-            let choice = render_close_confirmation_modal(ctx, &mut self.close_confirm_open, &running_info, &tasks, self.tray.available(), &palette);
+            let choice = render_close_confirmation_modal(ctx, &mut self.close_confirm_open, &running_info, &tasks, self.tray.available(), can_exit, &palette);
             match choice {
                 CloseConfirmChoice::Background => {
                     crate::updater::cancel_install(ctx);
                     self.tray.hide(ctx);
                 }
                 CloseConfirmChoice::StopAndExit | CloseConfirmChoice::KeepRunningAndExit => {
+                    if !can_exit { self.tray.hide(ctx); return; }
                     self.cancel_all_remote_commands();
                     self.close_confirmed = true;
                     self.close_confirm_open = false;

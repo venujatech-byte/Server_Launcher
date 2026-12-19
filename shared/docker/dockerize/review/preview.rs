@@ -47,7 +47,7 @@ impl ProjectReview {
                         let root = if self.source == "local" && !self.directory.is_empty() {
                             Some(std::path::PathBuf::from(&self.directory))
                         } else {
-                            rfd::FileDialog::new().pick_folder()
+                            crate::file_picker::FileDialog::new().pick_folder()
                         };
                         if let Some(root) = root {
                             self.save.clear();

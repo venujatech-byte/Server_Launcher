@@ -52,7 +52,7 @@ impl LauncherApp {
                         .fill(p.accent)
                         .rounding(Rounding::same(6.0));
                     if ui.add(btn_side).clicked() {
-                        if let Some(zip_path) = rfd::FileDialog::new().add_filter("OTA Update Package (*.zip)", &["zip"]).pick_file() {
+                        if let Some(zip_path) = crate::file_picker::FileDialog::new().add_filter("OTA Update Package (*.zip)", &["zip"]).pick_file() {
                             match crate::adb::sideload_ota(&serial, &zip_path) {
                                 Ok(_) => self.adb_status_msg = Some(("Sideload completed".to_string(), false, Instant::now())),
                                 Err(e) => self.adb_status_msg = Some((format!("Sideload error: {}", e), true, Instant::now())),
@@ -89,7 +89,7 @@ impl LauncherApp {
                             .fill(Color32::from_rgb(217, 119, 6))
                             .rounding(Rounding::same(6.0));
                         if ui.add(btn_flash).clicked() {
-                            if let Some(img_path) = rfd::FileDialog::new().add_filter("Partition Image (*.img)", &["img"]).pick_file() {
+                            if let Some(img_path) = crate::file_picker::FileDialog::new().add_filter("Partition Image (*.img)", &["img"]).pick_file() {
                                 match crate::adb::fastboot_flash(&self.adb_fastboot_partition, &img_path) {
                                     Ok(res) => self.adb_status_msg = Some((format!("Flashed: {}", res), false, Instant::now())),
                                     Err(e) => self.adb_status_msg = Some((format!("Flash error: {}", e), true, Instant::now())),

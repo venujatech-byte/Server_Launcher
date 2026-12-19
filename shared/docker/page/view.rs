@@ -37,6 +37,7 @@ impl DockerPage {
                     };
                     if matches!(connection, Connection::SudoPassword(_)) {
                         self.sudo_passwords.remove(&self.target);
+                        if selected == "local" { self.local_polkit = false; }
                         self.sudo_prompt = true;
                     } else if !needs_sudo && matches!(connection, Connection::Online(..)) {
                         self.sudo_passwords.remove(&self.target);

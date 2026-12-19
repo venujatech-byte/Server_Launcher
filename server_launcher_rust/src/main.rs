@@ -12,6 +12,8 @@ mod docker;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/window_chrome.rs"]
 mod window_chrome;
+#[path = "../../shared/file_picker.rs"]
+mod file_picker;
 #[path = "../../shared/config.rs"]
 mod config;
 mod modals;
@@ -198,6 +200,22 @@ X-GNOME-UsesNotifications=true\n",
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_linux_desktop_integration() {}
 
+/// eframe keeps its event loop from the unlock window. Select XWayland
+/// before the first launcher window so the main surface can really hide.
+#[cfg(target_os = "linux")]
+pub(crate) fn launcher_event_loop_builder() -> Option<eframe::EventLoopBuilderHook> {
+    let available = std::env::var_os("DISPLAY").is_some() && x11_dl::xlib::Xlib::open().is_ok_and(|xlib| unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() { return false; }
+        (xlib.XCloseDisplay)(display);
+        true
+    });
+    available.then(|| Box::new(|builder: &mut winit::event_loop::EventLoopBuilder<_>| {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        builder.with_x11();
+    }) as eframe::EventLoopBuilderHook)
+}
+
 #[cfg(target_os = "linux")]
 fn run_owned_protected_viewer() -> eframe::Result<()> {
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
@@ -344,6 +362,8 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        #[cfg(target_os = "linux")]
+        event_loop_builder: launcher_event_loop_builder(),
         // A Wayland frame callback for either viewport can stall the shared UI event loop.
         #[cfg(target_os = "linux")]
         vsync: std::env::var_os("WAYLAND_DISPLAY").is_none(),

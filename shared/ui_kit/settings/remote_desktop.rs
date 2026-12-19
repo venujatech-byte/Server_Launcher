@@ -122,7 +122,7 @@ impl LauncherApp {
                 panel_help(ui, palette, "Select an official Cisco OpenH264 library. The loader checks supported release hashes; the app does not bundle the decoder.");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose Cisco OpenH264 library…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_file() {
                             self.remote_desktop_settings.h264_library_path = Some(path);
                         }
                     }
@@ -147,7 +147,7 @@ impl LauncherApp {
                 ui.label(RichText::new("Screenshot folder").size(12.0).strong().color(palette.text_primary));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose folder…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                             self.remote_desktop_settings.screenshot_folder = Some(path);
                         }
                     }
@@ -166,7 +166,7 @@ impl LauncherApp {
                 ui.label(RichText::new("Recording folder").size(12.0).strong().color(palette.text_primary));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose folder…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                             self.remote_desktop_settings.recording_folder = Some(path);
                         }
                     }
@@ -222,7 +222,7 @@ impl LauncherApp {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose FFmpeg executable…").clicked() {
                         if let Some(path) =
-                            rfd::FileDialog::new().pick_file()
+                            crate::file_picker::FileDialog::new().pick_file()
                         {
                             self.remote_desktop_settings.ffmpeg_path = Some(path);
                         }

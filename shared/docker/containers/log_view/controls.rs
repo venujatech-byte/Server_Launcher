@@ -94,7 +94,7 @@ impl LogView {
             .on_disabled_hover_text("No logs have been captured yet.")
             .clicked()
         {
-            if let Some(path) = rfd::FileDialog::new()
+            if let Some(path) = crate::file_picker::FileDialog::new()
                 .set_file_name("container.log")
                 .save_file()
             {

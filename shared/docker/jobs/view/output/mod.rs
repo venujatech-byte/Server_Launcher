@@ -88,7 +88,7 @@ impl JobsView {
                         page::focus_button(egui::Button::new(action(lucide::DOWNLOAD, "Save log"))),
                         "No job output is available to save.",
                     ) {
-                        if let Some(path) = rfd::FileDialog::new()
+                        if let Some(path) = crate::file_picker::FileDialog::new()
                             .set_file_name("docker-job.log")
                             .save_file()
                         {

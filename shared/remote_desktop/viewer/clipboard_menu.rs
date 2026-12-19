@@ -69,7 +69,7 @@ impl Viewer {
                 }
             });
             if choose_files {
-                if let Some(paths) = rfd::FileDialog::new()
+                if let Some(paths) = crate::file_picker::FileDialog::new()
                     .set_title("Share files with the remote PC")
                     .pick_files()
                 {

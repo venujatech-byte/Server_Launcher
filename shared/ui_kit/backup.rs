@@ -107,7 +107,7 @@ impl LauncherApp {
             }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Export encrypted backup").clicked() && (protected || self.legacy_backup_picker_allowed()) {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::file_picker::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup"])
                         .set_file_name("server-launcher.slbackup").save_file()
                     {
@@ -116,7 +116,7 @@ impl LauncherApp {
                     }
                 }
                 if !protected && ui.button("Review a backup").clicked() && self.legacy_backup_picker_allowed() {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::file_picker::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup", "json"]).pick_file()
                     {
                         self.backup_ui = BackupUiState { prompt: Some(BackupPrompt::new(path, false)), notice: None };

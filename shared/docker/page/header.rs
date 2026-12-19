@@ -138,7 +138,7 @@ impl DockerPage {
                     }
                     Some(Connection::CliMissing) => {}
                     Some(Connection::SudoPassword(_)) => {
-                        if ui.button(if cfg!(target_os = "linux") && selected == "local" { "Grant sudo" } else { "Enter sudo password" }).clicked() {
+                        if ui.button("Enter sudo password").clicked() {
                             self.sudo_prompt = true;
                         }
                     }

@@ -83,7 +83,6 @@ pub struct DockerPage {
     sudo_passwords: HashMap<String, Secret>,
     ssh_queries: HashMap<String, QuerySession>,
     sudo_prompt: bool,
-    pub(in crate::docker) local_polkit: bool,
     restart_confirm: bool,
     sudo_input: Zeroizing<String>,
     events: Option<Events>,

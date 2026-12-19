@@ -43,6 +43,9 @@ fn owner_rejects_wrong_route_cancelled_or_replayed_review_tickets() {
     };
 
     assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup("a".repeat(64))), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Login(fingerprint.clone())), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::SshPassword), PinReply::Denied));
+    assert!(matches!(submit(&mut owner, &mut binding, PinRequest::VncPassword), PinReply::Denied));
     assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Stage(fingerprint.clone())), PinReply::Denied));
     assert!(matches!(submit(&mut owner, &mut binding, PinRequest::Lookup(route.clone())), PinReply::Missing));
     let PinReply::Staged(cancelled) = submit(&mut owner, &mut binding, PinRequest::Stage(fingerprint.clone())) else {

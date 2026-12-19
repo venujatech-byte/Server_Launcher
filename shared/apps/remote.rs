@@ -220,7 +220,7 @@ fn stream_privileged(
     cmd.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() });
     let run = crate::launcher_logs::Run::remote(&cmd, crate::launcher_logs::Source::System, &host.id, Some(&host.name));
     run.redact_secret(password);
-    run.redact_secret(&host.password);
+    crate::ssh_credentials::redact_host_secret(&run, &host);
     super::actions::stream_command_status_with_run(&mut cmd, tx, ctx, run, |child| {
         if let Some(mut input) = child.stdin.take() {
             let _ = writeln!(input, "{password}");

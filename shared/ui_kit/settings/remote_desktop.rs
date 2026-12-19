@@ -12,15 +12,15 @@ impl LauncherApp {
                 setting_row(
                     ui, palette, "Show remote update rates by default",
                     "Shows received update batches and texture uploads per second in viewer windows.",
-                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.show_live_fps, label); },
+                    &mut self.remote_desktop_settings.show_live_fps,
                 );
                 setting_row(ui, palette, "Share images by default over RDP",
                     "Applies when clipboard sync is enabled. Per-session overrides still apply; SSH clipboard bridges stay opt-in.",
-                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.clipboard_images, label); });
+                    &mut self.remote_desktop_settings.clipboard_images);
                 setting_row(
                     ui, palette, "Use Right Ctrl host key (Linux/X11)",
                     "Right Ctrl + F fullscreen, + S screenshot, + R recording, + D disconnect, + K send keys.",
-                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.host_key_enabled, label); },
+                    &mut self.remote_desktop_settings.host_key_enabled,
                 );
                 #[cfg(windows)]
                 if WINDOWS_EDITION {
@@ -114,10 +114,7 @@ impl LauncherApp {
                             }
                         });
                 });
-                ui.checkbox(
-                    &mut self.remote_desktop_settings.default_auto_reconnect,
-                    "Auto-reconnect new RDP/VNC profiles",
-                );
+                kit::switch(ui, &mut self.remote_desktop_settings.default_auto_reconnect, "Auto-reconnect new RDP/VNC profiles", None, palette);
             });
         settings_card(ui, palette,
             |ui| {
@@ -125,7 +122,7 @@ impl LauncherApp {
                 panel_help(ui, palette, "Select an official Cisco OpenH264 library. The loader checks supported release hashes; the app does not bundle the decoder.");
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose Cisco OpenH264 library…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_file() {
                             self.remote_desktop_settings.h264_library_path = Some(path);
                         }
                     }
@@ -144,16 +141,13 @@ impl LauncherApp {
         settings_card(ui, palette,
             |ui| {
                 panel_title(ui, palette, "Screenshots and recording");
-                ui.checkbox(
-                    &mut self.remote_desktop_settings.copy_screenshots_to_clipboard,
-                    "Copy screenshots to the clipboard by default",
-                );
+                kit::switch(ui, &mut self.remote_desktop_settings.copy_screenshots_to_clipboard, "Copy screenshots to the clipboard by default", None, palette);
 
                 ui.add_space(8.0);
                 ui.label(RichText::new("Screenshot folder").size(12.0).strong().color(palette.text_primary));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose folder…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                             self.remote_desktop_settings.screenshot_folder = Some(path);
                         }
                     }
@@ -172,7 +166,7 @@ impl LauncherApp {
                 ui.label(RichText::new("Recording folder").size(12.0).strong().color(palette.text_primary));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose folder…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                             self.remote_desktop_settings.recording_folder = Some(path);
                         }
                     }
@@ -228,7 +222,7 @@ impl LauncherApp {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Choose FFmpeg executable…").clicked() {
                         if let Some(path) =
-                            rfd::FileDialog::new().pick_file()
+                            crate::file_picker::FileDialog::new().pick_file()
                         {
                             self.remote_desktop_settings.ffmpeg_path = Some(path);
                         }
@@ -260,7 +254,7 @@ impl LauncherApp {
                 setting_row(
                     ui, palette, "Warn before direct VNC connections to public or unknown hosts",
                     "Direct classic VNC does not encrypt screen updates or input. The warning offers an SSH tunnel before connecting.",
-                    |ui, label| { ui.checkbox(&mut self.remote_desktop_settings.warn_unencrypted_vnc, label); },
+                    &mut self.remote_desktop_settings.warn_unencrypted_vnc,
                 );
                 ui.add_space(4.0);
                 panel_title(ui, palette, "Trusted RDP certificates");

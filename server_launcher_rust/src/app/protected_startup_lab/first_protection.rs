@@ -45,7 +45,7 @@ pub(super) fn review_and_publish(config_home: &Path, legacy: &Path) -> io::Resul
     only_legacy(profile)?;
     drop(held);
 
-    let (cancel, preview) =
+    let (cancel, preview, _) =
         review_first_protection(resolve(config_home)?, &stamp).map_err(io::Error::other)?;
     require(
         !preview.encrypted && preview.servers == 0 && preview.ssh_hosts == 0,
@@ -53,13 +53,13 @@ pub(super) fn review_and_publish(config_home: &Path, legacy: &Path) -> io::Resul
     )?;
     drop(cancel);
     only_legacy(profile)?;
-    let (review, fresh_preview) =
+    let (review, fresh_preview, trust) =
         review_first_protection(resolve(config_home)?, &stamp).map_err(io::Error::other)?;
     require(
         fresh_preview == preview,
         "Protection review changed after cancellation.",
     )?;
-    confirm_ui(legacy, config_home, review, fresh_preview, FACTOR)?;
+    confirm_ui(legacy, config_home, review, fresh_preview, trust, FACTOR)?;
     require(
         matches!(
             ColdStartup::admit(&resolve(config_home)?, None),
@@ -170,7 +170,7 @@ fn refuse_saved_reference(parent: &Path) -> io::Result<()> {
         .write_all(UNSUPPORTED)?;
     let refused = review_first_protection(resolve(home.path())?, &[0; 32]).err();
     require(
-        refused.as_deref() == Some("Settings with saved credentials need a separate migration.")
+        refused.as_deref() == Some("Settings contain an inline password or an unsupported saved credential reference.")
             && fs::read(legacy)? == UNSUPPORTED
             && matches!(
                 ColdStartup::admit(&resolve(home.path())?, None),

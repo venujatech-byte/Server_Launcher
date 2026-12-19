@@ -28,6 +28,8 @@ type Result<T> = std::result::Result<T, String>;
 const MAGIC: &[u8; 4] = b"SLV1";
 const PRIMARY: &[u8] = b"SLV1:primary";
 const RECOVERY: &[u8] = b"SLV1:recovery";
+#[cfg(target_os = "linux")]
+const CONVENIENCE: &[u8] = b"SLV1:convenience";
 const LIMIT: usize = 64 * 1024 * 1024;
 const INVALID: &str = "Could not unlock this vault.";
 const KDF: [u32; 3] = [65_536, 3, 4]; // RFC 9106 §4, second recommended profile
@@ -63,6 +65,26 @@ struct Header {
     header_nonce: Nonce,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     managed_v1: Option<ManagedSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    convenience: Option<ConvenienceSlot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reveal_pin: Option<ConvenienceSlot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConvenienceMode {
+    Password,
+    Pin,
+    Automatic,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConvenienceSlot {
+    mode: ConvenienceMode,
+    reference: String,
+    slot: Slot,
 }
 
 pub struct Vault {
@@ -169,6 +191,8 @@ fn new_password_contents(password: &str, data: &[u8]) -> Result<(Header, Vec<u8>
         body_nonce: random()?,
         header_nonce: random()?,
         managed_v1: None,
+        convenience: None,
+        reveal_pin: None,
     };
     let body = seal(&key, header.body_nonce, MAGIC, data)?;
     Ok((header, body, key))

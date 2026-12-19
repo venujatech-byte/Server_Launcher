@@ -247,7 +247,7 @@ impl Viewer {
             transfer_overlay = Some(window.response.rect);
         }
         if start_download {
-            if let Some(directory) = rfd::FileDialog::new()
+            if let Some(directory) = crate::file_picker::FileDialog::new()
                 .set_title("Choose a folder for remote clipboard files")
                 .pick_folder()
             {
@@ -326,7 +326,7 @@ impl Viewer {
         if connected && !self.view_only && !dropped.is_empty() {
             if self.transfer.is_none() && clipboard_file_download_progress.is_none() {
                 if dropped.iter().any(|path| !path.exists()) {
-                    dropped = rfd::FileDialog::new()
+                    dropped = crate::file_picker::FileDialog::new()
                         .set_title("Choose local files to upload to the SSH PC")
                         .pick_files()
                         .unwrap_or_default();

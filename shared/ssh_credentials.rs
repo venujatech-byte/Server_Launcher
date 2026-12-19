@@ -25,6 +25,173 @@ pub(crate) fn binding(host: &crate::config::SshRemoteHost) -> String {
 }
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
+mod protected_ssh {
+    use super::*;
+    use std::{
+        collections::HashMap,
+        os::fd::AsRawFd,
+        os::unix::{net::UnixStream, process::CommandExt},
+        sync::{Mutex, atomic::{AtomicUsize, Ordering}},
+    };
+
+    // None before protected startup. Once activated, retirement leaves an
+    // empty map so stale workers cannot fall through to the legacy helper.
+    static AUTHORIZED: Mutex<Option<HashMap<String, (String, Zeroizing<String>)>>> = Mutex::new(None);
+    static REVISION: AtomicUsize = AtomicUsize::new(0);
+
+    pub(super) fn activate(hosts: &[SshRemoteHost], lookup: impl Fn(&SshRemoteHost) -> Option<Zeroizing<String>>) {
+        let next = hosts.iter().filter_map(|host| host.credential_ref.as_ref()
+            .and_then(|reference| lookup(host).map(|secret| (binding(host), (reference.clone(), secret))))).collect();
+        let mut current = AUTHORIZED.lock().unwrap_or_else(|poison| poison.into_inner());
+        if current.as_ref() != Some(&next) {
+            REVISION.fetch_add(1, Ordering::Release);
+            *current = Some(next);
+        }
+    }
+
+    pub(super) fn retire() {
+        let mut current = AUTHORIZED.lock().unwrap_or_else(|poison| poison.into_inner());
+        REVISION.fetch_add(1, Ordering::Release);
+        *current = Some(HashMap::new());
+    }
+
+    pub(super) fn password(host: &SshRemoteHost) -> Option<Result<(Zeroizing<String>, usize), String>> {
+        let guard = AUTHORIZED.lock().unwrap_or_else(|poison| poison.into_inner());
+        let current = guard.as_ref()?;
+        let reference = host.credential_ref.as_ref()?;
+        let selected = binding(host);
+        let Some((saved, secret)) = current.get(&selected) else { return Some(Err("Protected SSH credential is unavailable.".into())); };
+        if !host.password.is_empty() || saved != reference {
+            return Some(Err("Protected SSH credential is unavailable or has changed.".into()));
+        }
+        Some(Ok((secret.clone(), REVISION.load(Ordering::Acquire))))
+    }
+
+    pub(super) fn command(
+        program: &str,
+        secret: &str,
+        revision: usize,
+    ) -> std::io::Result<Command> {
+        if secret.is_empty() || secret.len() > 4096 || secret.contains(['\n', '\r', '\0']) {
+            return Err(std::io::Error::other("Protected SSH password is invalid for sshpass."));
+        }
+        let (reader, mut writer) = UnixStream::pair()?;
+        writer.write_all(secret.as_bytes())?;
+        writer.write_all(b"\n")?;
+        drop(writer);
+        let mut command = Command::new("sshpass");
+        command.arg("-d").arg(reader.as_raw_fd().to_string()).arg(program)
+            .env_remove("SSHPASS")
+            .env_remove("SSH_ASKPASS")
+            .env_remove("SSH_ASKPASS_REQUIRE")
+            .env_remove("SERVER_LAUNCHER_ASKPASS_CONFIG")
+            .env_remove("SERVER_LAUNCHER_ASKPASS_HOST")
+            .env_remove("SERVER_LAUNCHER_ASKPASS_BINDING");
+        // Retain the descriptor in the command and only make it inheritable
+        // in this child after checking the authorization revision.
+        let parent = std::process::id();
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if REVISION.load(Ordering::Acquire) != revision ||
+                    libc::getppid() as u32 != parent {
+                    return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+                }
+                let fd = reader.as_raw_fd();
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok(command)
+    }
+
+    pub(super) fn explicit_command(program: &str, secret: &str) -> std::io::Result<Command> {
+        command(program, secret, REVISION.load(Ordering::Acquire))
+    }
+
+    pub(super) fn active() -> bool {
+        AUTHORIZED.lock().unwrap_or_else(|poison| poison.into_inner()).is_some()
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn protected_password_is_only_in_a_close_on_exec_descriptor() {
+        use std::{io::Read, os::fd::FromRawFd};
+        let secret = "test-only private SSH password";
+        let command = command("ssh", secret, REVISION.load(Ordering::Acquire)).unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(command.get_program(), "sshpass");
+        assert_eq!(args[0], "-d");
+        assert_eq!(args[2], "ssh");
+        assert!(command.get_envs().all(|(_, value)| value.is_none()));
+        let fd: libc::c_int = args[1].to_str().unwrap().parse().unwrap();
+        assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
+        let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        assert!(duplicate >= 3);
+        let mut reader = unsafe { UnixStream::from_raw_fd(duplicate) };
+        let mut contents = Zeroizing::new(String::new());
+        reader.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents.trim_end(), secret);
+        assert!(self::command("ssh", "not\na valid password", REVISION.load(Ordering::Acquire)).is_err());
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn activate_protected(hosts: &[SshRemoteHost], lookup: impl Fn(&SshRemoteHost) -> Option<Zeroizing<String>>) {
+    protected_ssh::activate(hosts, lookup);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn retire_protected() {
+    protected_ssh::retire();
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn protected_password(host: &SshRemoteHost) -> Option<Result<Zeroizing<String>, String>> {
+    protected_ssh::password(host).map(|password| password.map(|(secret, _)| secret))
+}
+
+pub(crate) fn redact_host_secret(run: &crate::launcher_logs::Run, host: &SshRemoteHost) {
+    #[cfg(target_os = "linux")]
+    if let Some(password) = protected_password(host) {
+        if let Ok(secret) = password {
+            run.redact_secret(&secret);
+        }
+        return;
+    }
+    run.redact_secret(&host.password);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn protected_ssh_command(host: &SshRemoteHost, program: &str) -> Option<Command> {
+    if !protected_ssh::active() {
+        return None;
+    }
+    if host.credential_ref.is_none() && host.password.is_empty() {
+        return None;
+    }
+    let command = protected_ssh::password(host).and_then(Result::ok)
+        .and_then(|(secret, revision)| protected_ssh::command(program, &secret, revision).ok());
+    Some(command.unwrap_or_else(|| {
+        let mut failed = Command::new("/bin/sh");
+        failed.args(["-c", "printf '%s\\n' 'Protected SSH credential unavailable.' >&2; exit 1", "ssh"]);
+        failed
+    }))
+}
+
+/// A protected viewer has no ambient profile access. Its owner must supply
+/// the already reviewed, selected-route password over the private broker.
+#[cfg(target_os = "linux")]
+pub(crate) fn reviewed_ssh_password_command(program: &str, password: &str) -> std::io::Result<Command> {
+    protected_ssh::explicit_command(program, password)
+}
+
 pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
     let host_key = if host.strict_host_key {
         "StrictHostKeyChecking=yes"

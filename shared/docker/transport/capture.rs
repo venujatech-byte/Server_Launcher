@@ -61,7 +61,7 @@ pub(in crate::docker) fn project_output(
 ) -> io::Result<Output> {
     let command = super::ssh_engine::build_docker_binary_ssh_command(host, script);
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
-    run.redact_secret(&host.password);
+    crate::ssh_credentials::redact_host_secret(&run, &host);
     docker_capture(command, Duration::from_secs(15), Some(cancel), None, None, limit, Some(run), None)
 }
 
@@ -73,7 +73,7 @@ pub(in crate::docker) fn ssh_output(
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> io::Result<Output> {
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
-    run.redact_secret(&host.password);
+    crate::ssh_credentials::redact_host_secret(&run, &host);
     docker_capture(
         command,
         SSH_START_BUDGET,

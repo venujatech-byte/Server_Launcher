@@ -7,6 +7,7 @@ fn render_ssh_host_ssh_tab(
     testing: bool,
     saving: bool,
     legacy: bool,
+    _action: &mut ModalAction,
 ) {
     kit::card(
         ui,
@@ -95,7 +96,7 @@ fn render_ssh_host_ssh_tab(
                 .clicked()
                 {
                     if let Some(path) =
-                        rfd::FileDialog::new().pick_file()
+                        crate::file_picker::FileDialog::new().pick_file()
                     {
                         state.key_path =
                             path.to_string_lossy().to_string();
@@ -146,7 +147,32 @@ fn render_ssh_host_ssh_tab(
                     palette,
                 );
             } else {
-                ui.label("Protected settings use your SSH key or agent. No password is saved.");
+                let response = kit::text_field(ui, &mut state.password, "New password (leave blank to keep saved password)", true, palette);
+                let mut edit = egui::TextEdit::load_state(ui.ctx(), response.id).unwrap_or_default();
+                edit.clear_undoer();
+                egui::TextEdit::store_state(ui.ctx(), response.id, edit);
+                if state.ssh_credential_ref.is_some() && kit::destructive_button(ui, "Forget saved SSH password", palette).clicked() {
+                    state.ssh_credential_ref = None;
+                    zeroize::Zeroize::zeroize(&mut state.password);
+                    state.password.clear();
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(saved) = state.saved_host.as_ref() {
+                    use crate::remote_desktop::credentials::DesktopProtocol;
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, protocol, available) in [
+                            ("View SSH password", None, saved.credential_ref.is_some()),
+                            ("View RDP password", Some(DesktopProtocol::Rdp),
+                                saved.rdp.as_ref().is_some_and(|profile| profile.credential_ref.is_some())),
+                            ("View VNC password", Some(DesktopProtocol::Vnc),
+                                saved.vnc.as_ref().is_some_and(|profile| profile.credential_ref.is_some())),
+                        ] {
+                            if available && kit::compact_button(ui, label, palette).clicked() {
+                                *_action = ModalAction::RevealSavedPassword(saved.id.clone(), protocol);
+                            }
+                        }
+                    });
+                }
             }
 
             ui.add_space(12.0);

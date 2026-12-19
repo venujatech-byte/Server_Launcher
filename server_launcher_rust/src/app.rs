@@ -24,6 +24,8 @@ pub(crate) mod first_protection;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/ui_kit/secret_field.rs"]
 mod vault_input;
+#[cfg(target_os = "linux")]
+mod saved_password_reveal;
 mod settings;
 #[cfg(debug_assertions)]
 #[path = "../../shared/frame_trace.rs"]
@@ -427,6 +429,8 @@ pub struct LauncherApp {
     remote_host_lifetimes: Arc<Mutex<HashMap<String, Arc<()>>>>,
     saved_host_credential_refs: BTreeSet<String>,
     ssh_host_modal: SshHostModalState,
+    #[cfg(target_os = "linux")]
+    saved_password_reveal: saved_password_reveal::State,
     desktop_sessions: crate::remote_desktop::session::Sessions,
     #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
     lab_rdp_trust: Option<storage_backup::cold_startup::LabRdpTrust>,
@@ -454,6 +458,7 @@ pub struct LauncherApp {
     proc_info_cache: HashMap<u32, (Option<String>, Option<String>, Instant)>,
     remote_search_query: HashMap<String, String>,
     // Close confirmation dialog state
+    tray: tray::State,
     close_confirm_open: bool,
     close_confirmed: bool,
     close_waiting_for_ssh_commands: bool,
@@ -983,7 +988,9 @@ include!("../../shared/app/popups/remote_shutdown.rs");
 include!("../../shared/app/popups/notification.rs");
 include!("../../shared/app/pages/local_workspace.rs");
 include!("app/pages/ssh_workspace.rs");
-include!("app/popups/close_confirmation.rs");
+#[path = "../../shared/app/tray.rs"]
+mod tray;
+include!("../../shared/app/popups/close_confirmation.rs");
 include!("../../shared/app/layout/process_sampling.rs");
 include!("app/runtime.rs");
 include!("../../shared/app/popups/process_context_menu.rs");

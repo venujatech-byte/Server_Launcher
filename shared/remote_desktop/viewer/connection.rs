@@ -117,7 +117,9 @@ impl Viewer {
                     monitor_dimensions(ctx), fit_size, password.and_then(|_| self.session_password.clone()), ctx.clone())
             ),
             #[cfg(target_os = "linux")]
-            ConnectionSource::ProtectedDirect(_) => None,
+            ConnectionSource::ProtectedDirect(authority) => Some(
+                Connection::start_protected(host.clone(), authority.clone(), password.cloned(), ctx.clone())
+            ),
         }
     }
 

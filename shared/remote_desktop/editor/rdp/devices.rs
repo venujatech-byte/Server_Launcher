@@ -9,7 +9,7 @@ pub(crate) fn rdp_devices(
             ui.add_space(4.0);
             kit::status_line(ui, palette, "Shared folders are visible to the remote PC for this session.");
             if kit::compact_button(ui, "Add folder…", palette).clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                if let Some(path) = crate::file_picker::FileDialog::new().pick_folder() {
                     if confirm_drive_access(&path, false) {
                         profile.drives.push(DriveShare {
                             path,

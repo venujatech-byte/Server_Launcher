@@ -22,7 +22,7 @@ struct PortableBackup {
     credentials: BTreeMap<String, BackupSecrets>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BackupSecrets {
     ssh: String,
@@ -66,8 +66,48 @@ impl Drop for BackupSecrets {
 }
 
 impl PortableBackup {
-    fn capture(mut config: ConfigFile) -> Result<Self, String> {
-        use crate::remote_desktop::credentials::{load, DesktopProtocol};
+    fn open_reviewed(
+        path: &Path,
+        password: &str,
+        confirm: impl FnOnce(&BackupPreview) -> bool,
+    ) -> Result<Option<Self>, String> {
+        use launcher_core::vault::Vault;
+        let data = Vault::open(path)?.unlock(password)?.read()?;
+        let backup = Self::from_bytes(&data)?;
+        drop(data);
+        Ok(confirm(&BackupPreview::new(&backup.config, true)).then_some(backup))
+    }
+
+    fn merge_into(mut self, app: &mut LauncherApp) -> Result<(usize, usize), String> {
+        use crate::remote_desktop::credentials::{DesktopProtocol, StagedCredentials};
+        use zeroize::Zeroizing;
+
+        // The legacy writer stages and rolls back SSH secrets during the save.
+        // Stage desktop secrets separately so a rejected merge discards them too.
+        let mut desktop = StagedCredentials::default();
+        for host in &mut self.config.ssh_hosts {
+            let secrets = self.credentials.get_mut(&host.id).ok_or("Missing backup entry.")?;
+            desktop.stage(host, DesktopProtocol::Rdp, Zeroizing::new(std::mem::take(&mut secrets.rdp)))?;
+            desktop.stage(host, DesktopProtocol::Vnc, Zeroizing::new(std::mem::take(&mut secrets.vnc)))?;
+        }
+        for host in &mut self.config.ssh_hosts {
+            let secrets = self.credentials.get_mut(&host.id).ok_or("Missing backup entry.")?;
+            host.password = std::mem::take(&mut secrets.ssh);
+        }
+        let result = app.merge_config(self.config, true)?;
+        desktop.keep();
+        Ok(result)
+    }
+
+    fn capture(config: ConfigFile) -> Result<Self, String> {
+        Self::capture_with(config, crate::remote_desktop::credentials::load)
+    }
+
+    fn capture_with(
+        mut config: ConfigFile,
+        desktop_password: impl Fn(&SshRemoteHost, crate::remote_desktop::credentials::DesktopProtocol) -> Result<Option<zeroize::Zeroizing<String>>, String>,
+    ) -> Result<Self, String> {
+        use crate::remote_desktop::credentials::DesktopProtocol;
         let mut credentials = BTreeMap::new();
         for host in &mut config.ssh_hosts {
             // Never export a reference to another machine's OS credential store.
@@ -78,7 +118,7 @@ impl PortableBackup {
                 }
             }
             for (protocol, field) in [(DesktopProtocol::Rdp, &mut secrets.rdp), (DesktopProtocol::Vnc, &mut secrets.vnc)] {
-                if let Some(mut value) = load(host, protocol)? {
+                if let Some(mut value) = desktop_password(host, protocol)? {
                     *field = std::mem::take(&mut *value);
                 }
             }
@@ -98,13 +138,18 @@ impl PortableBackup {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.validate_settings(false)
+    }
+
+    fn validate_settings(&self, local_references: bool) -> Result<(), String> {
         crate::config::validate_ids(&self.config)?;
         if self.backup_version != 1 || self.credentials.len() != self.config.ssh_hosts.len() {
             return Err("Unrecognized or incomplete backup.".into());
         }
         for host in &self.config.ssh_hosts {
             let secrets = self.credentials.get(&host.id).ok_or("Missing backup entry.")?;
-            if !host.password.is_empty() || crate::remote_desktop::credentials::references(host).next().is_some()
+            if !host.password.is_empty()
+                || (!local_references && crate::remote_desktop::credentials::references(host).next().is_some())
                 || (host.rdp.is_none() && !secrets.rdp.is_empty())
                 || (host.vnc.is_none() && !secrets.vnc.is_empty()) {
                 return Err("Invalid backup credential mapping.".into());
@@ -142,17 +187,26 @@ impl LauncherApp {
         write_verified_backup(path, password, &data)
     }
 
-    pub fn preview_backup(&self, path: &Path, password: &str) -> Result<BackupPreview, String> {
+    pub fn review_backup(
+        &mut self,
+        path: &Path,
+        password: &str,
+        confirm: impl FnOnce(&BackupPreview) -> bool,
+    ) -> Result<String, String> {
         self.require_legacy_settings_access()?;
-        use launcher_core::vault::Vault;
-        let encrypted = !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json"));
-        let cfg = if encrypted {
-            let data = Vault::open(path)?.unlock(password)?.read()?;
-            PortableBackup::from_bytes(&data)?.config
-        } else {
-            Self::read_json(path, crate::config::parse_import)?.0
+        if path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json")) {
+            let config = Self::read_json(path, crate::config::parse_import)?.0;
+            let preview = BackupPreview::new(&config, false);
+            return Ok(format!(
+                "Legacy JSON contains {} servers, {} SSH hosts, {} ADB devices, {} scripts and {} saved commands. Use Import legacy JSON to apply it.",
+                preview.servers, preview.ssh_hosts, preview.adb_devices, preview.scripts, preview.saved_commands,
+            ));
+        }
+        let Some(backup) = PortableBackup::open_reviewed(path, password, confirm)? else {
+            return Ok("Review cancelled.".into());
         };
-        Ok(BackupPreview::new(&cfg, encrypted))
+        let (added, updated) = backup.merge_into(self)?;
+        Ok(format!("Backup merged. Added {added} records and updated {updated}."))
     }
 }
 
@@ -213,6 +267,45 @@ mod backup_tests {
     }
 
     #[test]
+    fn portable_backup_requires_approval_after_authentication() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("backup.slbackup");
+        let password = "an example passphrase";
+        let backup = PortableBackup::capture(ConfigFile::default()).unwrap();
+        write_verified_backup(&path, password, &serde_json::to_vec(&backup).unwrap()).unwrap();
+        assert!(PortableBackup::open_reviewed(&path, "wrong", |_| {
+            panic!("an unauthenticated backup must not reach review")
+        }).is_err());
+        assert!(PortableBackup::open_reviewed(&path, password, |preview| {
+            assert!(preview.encrypted);
+            assert_eq!(preview.servers, 0);
+            false
+        }).unwrap().is_none());
+        assert!(PortableBackup::open_reviewed(&path, password, |_| true).unwrap().is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn credential_references_are_private_to_the_active_payload() {
+        let source = br#"{"servers":[],"ssh_hosts":[{"id":"host","name":"Host","host":"example.invalid","credential_ref":"AAAAAAAAAAAAAAAAAAAAAA=="}]}"#;
+        assert!(admission::admit_for_runtime(source).is_err());
+        let settings = admission::admit_bound_for_runtime(source).unwrap();
+        assert!(admission::encode(&settings).is_err());
+        let payload = active_payload::encode(&settings, &active_payload::LocalAuthority::default()).unwrap();
+        assert!(PortableBackup::from_bytes(&payload).is_err());
+        let decoded = active_payload::decode(&payload).unwrap();
+        assert_eq!(decoded.settings.config.ssh_hosts[0].credential_ref.as_deref(), Some("AAAAAAAAAAAAAAAAAAAAAA=="));
+        let mut settings = decoded.settings;
+        settings.credentials.get_mut("host").unwrap().ssh = "synthetic vault password".into();
+        let payload = active_payload::encode(&settings, &active_payload::LocalAuthority::default()).unwrap();
+        let decoded = active_payload::decode(&payload).unwrap();
+        assert_eq!(decoded.settings.credentials["host"].ssh, "synthetic vault password");
+        settings.config.ssh_hosts[0].credential_ref = None;
+        // The active decoder rejects a portable secret without its local binding.
+        assert!(active_payload::decode(&active_payload::encode(&settings, &active_payload::LocalAuthority::default()).unwrap()).is_err());
+    }
+
+    #[test]
     fn portable_backup_separates_secrets_and_rejects_missing_mappings() {
         let cfg: ConfigFile = serde_json::from_str(r#"{
             "servers":[{"key":"a","name":"A","command":"example","env":{"API":"test"},"headers":{"Token":"test"}}],
@@ -270,24 +363,145 @@ fn reviewed_config(
     Ok((payload, BackupPreview::new(&config, false)))
 }
 
-// Start conservatively with local profiles only. This is a feature gate,
-// not a statement that serializable remote or autostart data is invalid.
+// Admit only remote routes already supported by the protected runtime.
 #[cfg(target_os = "linux")]
 fn first_use_supported(config: &ConfigFile) -> Result<(), String> {
-    if !config.ssh_hosts.is_empty()
-        || !config.adb_devices.is_empty()
-        || !config.docker_sudo_hosts.is_empty()
-        || config.package_downloads.keys().any(|key| key != "local")
-        || config.scripts.iter().any(|script| script.host_id.is_some())
-        || config.saved_commands.iter().any(|command| command.host_id.is_some())
-    {
-        return Err("First-time protection currently supports local profiles only, without SSH, remote desktop or device dependencies.".into());
+    use crate::remote_desktop::{
+        credentials::DesktopProtocol,
+        session::{bootstrap, protected_direct},
+    };
+    for host in &config.ssh_hosts {
+        if host.key_path.trim().is_empty() && !host.use_agent && host.credential_ref.is_none() {
+            return Err("Protection requires a saved SSH credential, key file or SSH agent for each SSH host.".into());
+        }
+        let routes = [
+            (DesktopProtocol::Rdp, host.rdp.as_ref().filter(|profile| profile.enabled).map(|profile| profile.tunnel_via_ssh)),
+            (DesktopProtocol::Vnc, host.vnc.as_ref().filter(|profile| profile.enabled).map(|profile| profile.tunnel_via_ssh)),
+        ];
+        for (protocol, tunnel) in routes {
+            let Some(tunnel) = tunnel else { continue };
+            // Review the route class; the owner will bind the actual target at launch.
+            let target = tunnel.then_some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+            protected_direct::route_scope(host, protocol, target).map_err(|error| error.to_string())?;
+            bootstrap::encode_protected_owner(host, protocol, &config.remote_desktop)
+                .map_err(|error| error.to_string())?;
+        }
     }
     if config.app_autostart
         || config.servers.iter().any(|server| server.autostart)
         || config.scripts.iter().any(|script| script.autostart)
     {
         return Err("First-time protection does not yet support profiles using automatic startup.".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) struct MigrationTrust {
+    path: PathBuf,
+    hosts: Vec<SshRemoteHost>,
+    pins: BTreeMap<String, String>,
+}
+
+#[cfg(target_os = "linux")]
+impl MigrationTrust {
+    fn read(path: PathBuf, hosts: Vec<SshRemoteHost>) -> Result<Self, String> {
+        let pins = crate::remote_desktop::trust::migration_pins(&path, &hosts)
+            .map_err(|_| "Legacy RDP trust includes a record that could not be verified for a saved connection.")?;
+        Ok(Self { path, hosts, pins })
+    }
+
+    fn bind(&self, source_stamp: &[u8; 32]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"Server Launcher first protection with RDP trust v1");
+        hash.update(source_stamp);
+        // Both fields have validated fixed lengths. BTreeMap gives stable order.
+        for (scope, fingerprint) in &self.pins {
+            hash.update(scope.as_bytes());
+            hash.update(fingerprint.as_bytes());
+        }
+        hash.finalize().into()
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.pins.len()
+    }
+
+    pub(super) fn verify(&self) -> Result<(), String> {
+        if crate::remote_desktop::trust::migration_pins(&self.path, &self.hosts)
+            .is_ok_and(|current| current == self.pins)
+        {
+            for host in &self.hosts {
+                verify_host_credentials(host)?;
+            }
+            Ok(())
+        } else {
+            Err("RDP trust changed during review. Reopen Server Launcher and review again.".into())
+        }
+    }
+
+    fn authority(&self) -> Result<active_payload::LocalAuthority, String> {
+        let rdp_pins = self.pins.iter().map(|(scope, pin)| {
+            Ok((
+                active_payload::Digest::try_from(scope.clone())?,
+                active_payload::Digest::try_from(pin.clone())?,
+            ))
+        }).collect::<Result<_, &str>>()?;
+        Ok(active_payload::LocalAuthority { rdp_pins })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reviewed_first_use(source: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, BackupPreview), String> {
+    let mut admitted = admission::admit_migration_source(source)?;
+    if admitted.config.declares_unknown_format() {
+        return Err("This version cannot protect the selected settings format.".into());
+    }
+    first_use_supported(&admitted.config)?;
+    verify_local_credentials(&admitted.config)?;
+    admitted.credentials = PortableBackup::capture_with(admitted.config.clone(), crate::remote_desktop::credentials::load_exact)?.credentials;
+    let preview = BackupPreview::new(&admitted.config, false);
+    Ok((active_payload::encode(&admitted, &active_payload::LocalAuthority::default())?, preview))
+}
+
+#[cfg(target_os = "linux")]
+fn verify_local_credentials(config: &ConfigFile) -> Result<(), String> {
+    for host in &config.ssh_hosts {
+        verify_host_credentials(host)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_host_credentials(host: &SshRemoteHost) -> Result<(), String> {
+    use crate::remote_desktop::credentials::{load_exact, DesktopProtocol};
+    let unavailable = || "A saved login could not be verified for its exact host or desktop binding.".to_owned();
+    if let Some(reference) = &host.credential_ref {
+        if !crate::remote::is_sshpass_available() {
+            return Err("Install sshpass before protecting a profile that uses saved SSH passwords.".into());
+        }
+        let password = zeroize::Zeroizing::new(crate::ssh_credentials::load(reference, &crate::ssh_credentials::binding(host))
+            .map_err(|_| unavailable())?);
+        if password.is_empty() || password.len() > 4096 || password.contains(['\n', '\r', '\0']) {
+            return Err("A saved SSH password is invalid for the protected SSH transport.".into());
+        }
+    }
+    for protocol in DesktopProtocol::ALL {
+        if let Some(password) = load_exact(host, protocol).map_err(|_| unavailable())? {
+            if password.is_empty() || password.len() > 4096 {
+                return Err(unavailable());
+            }
+            if protocol == DesktopProtocol::Vnc && host.vnc.as_ref().is_some_and(|profile| {
+                if profile.username.trim().is_empty() {
+                    password.len() > 8
+                } else {
+                    !profile.tunnel_via_ssh || profile.username.len() > 1024 || password.len() > 4096
+                }
+            }) {
+                return Err("A saved VNC login cannot be used with its configured authentication or tunnel.".into());
+            }
+        }
     }
     Ok(())
 }
@@ -300,15 +514,19 @@ pub(super) fn inspect_first_protection(
 ) -> Result<[u8; 32], String> {
     let current = zeroize::Zeroizing::new(serde_json::to_vec(snapshot)
         .map_err(|_| "Could not verify the current settings.")?);
-    let (current, _) = reviewed_config(&current, first_use_supported)?;
-    root.inspect_migration(|source| {
-        let (saved, _) = reviewed_config(source, first_use_supported)?;
+    let (current, _) = reviewed_first_use(&current)?;
+    let mut trust = None;
+    let stamp = root.inspect_migration(|source| {
+        let (saved, _) = reviewed_first_use(source)?;
         if current == saved {
+            let hosts = cold_startup::admitted_config(&saved)?.ssh_hosts;
+            trust = Some(MigrationTrust::read(root.legacy_settings_path(), hosts)?);
             Ok(())
         } else {
             Err("Save or discard your current changes before restarting for protection.".into())
         }
-    })
+    })?;
+    Ok(trust.ok_or("Could not review RDP trust for migration.")?.bind(&stamp))
 }
 
 #[cfg(target_os = "linux")]
@@ -316,12 +534,19 @@ pub(super) fn inspect_first_protection(
 pub(super) fn review_first_protection(
     root: launcher_core::vault::profile::ConfigRoot,
     expected: &[u8; 32],
-) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview), String> {
-    let (review, preview) = root.review_migration(|source| reviewed_config(source, first_use_supported))?;
-    if !review.matches_source(expected) {
+) -> Result<(launcher_core::vault::profile::ReviewedMigration, BackupPreview, MigrationTrust), String> {
+    let path = root.legacy_settings_path();
+    let (review, (preview, trust)) = root.review_migration(|source| {
+        let (payload, preview) = reviewed_first_use(source)?;
+        let settings = active_payload::decode(&payload)?.settings;
+        let trust = MigrationTrust::read(path, settings.config.ssh_hosts.clone())?;
+        let candidate = active_payload::encode(&settings, &trust.authority()?)?;
+        Ok((candidate, (preview, trust)))
+    })?;
+    if &trust.bind(&review.source_stamp()) != expected {
         return Err("The saved settings changed during restart. Nothing was protected. Open Server Launcher and review again.".into());
     }
-    Ok((review, preview))
+    Ok((review, preview, trust))
 }
 
 #[cfg(test)]

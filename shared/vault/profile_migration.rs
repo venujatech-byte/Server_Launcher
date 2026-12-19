@@ -2,13 +2,15 @@
 //! on success. Removing it, revoking old OS references or accepting a profile
 //! without an explicit user decision is not part of this transaction.
 use super::*;
+use crate::vault::profile::lease::{migration_entry_absent, owned_directory, vault_entry_absent};
 use crate::vault::profile::{ConfigRoot, ProfileTransitionIntent, ProfileTransitionLease};
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 const PENDING: &CStr = c".launcher-vault.preparing";
 const ORIGINAL: &CStr = c"before-protection.slarchive";
 const CHANGED: &str = "The settings changed. Close other launchers and review again.";
+const PROFILE_BUSY: &str = "Another Server Launcher window or background process is using this profile. Exit the other instances from their tray menus, then retry.";
 const UNCERTAIN: &str =
     "Protection could not be confirmed. The original was retained. Reopen before continuing.";
 const STAGE_PRESENT: &str =
@@ -59,6 +61,27 @@ fn stamp(home: &File, pinned: &super::PinnedLegacySource<'_>) -> io::Result<[u8;
 }
 
 impl ConfigRoot {
+    /// Tighten an existing inactive profile after the user approves the change.
+    /// Keep the shared legacy lease so neither vault activation nor a cold
+    /// restore can overlap this operation.
+    pub fn make_legacy_directory_private(&self) -> io::Result<()> {
+        let home = self.current()?;
+        let open_profile = || open_at(&home, c"server-launcher", libc::O_RDONLY | libc::O_DIRECTORY);
+        let profile = open_profile()?;
+        profile.try_lock_shared().map_err(io::Error::from)?;
+        let metadata = owned_directory(&profile)?;
+        same_inode(&metadata, &owned_directory(&open_profile()?)?)?;
+        if !migration_entry_absent(&profile)? || !vault_entry_absent(&profile)? {
+            return Err(unsafe_layout());
+        }
+        private_file(&open_at(&profile, c"servers.json", libc::O_PATH)?)?;
+        self.recheck()?;
+        profile.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        profile.sync_all()?;
+        same_inode(&private_directory(&profile)?, &private_directory(&open_profile()?)?)?;
+        self.recheck()
+    }
+
     /// Check the exact canonical source before closing the legacy application.
     /// A stamp binds the inspected generation but confers no migration rights.
     /// The cold caller must re-run the inspection under an exclusive review.
@@ -91,13 +114,19 @@ impl ConfigRoot {
         self,
         prepare: impl FnOnce(&[u8]) -> Result<(Zeroizing<Vec<u8>>, T)>,
     ) -> Result<(ReviewedMigration, T)> {
-        let home = self.reserve_activation_root().map_err(|_| CHANGED)?;
+        let home = self.reserve_activation_root().map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock { PROFILE_BUSY } else { CHANGED }
+        })?;
         let profile = ProfileTransitionLease::try_acquire(
             &home,
             ProfileTransitionIntent::ReserveActivation,
         )
-        .map_err(|_| {
-            "Protection requires an idle private profile (0700) and canonical settings file (0600)."
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                PROFILE_BUSY
+            } else {
+                "Protection requires a private profile directory (0700) and canonical settings file (0600)."
+            }
         })?;
         require_free_staging_entry(&profile.profile)?;
         let pinned = profile.pin_legacy_source(&home).map_err(|_| CHANGED)?;
@@ -127,6 +156,11 @@ impl ConfigRoot {
 }
 
 impl ReviewedMigration {
+    /// Read-only generation identity for a caller binding other reviewed data.
+    pub fn source_stamp(&self) -> [u8; 32] {
+        self.source_stamp
+    }
+
     /// Match this exclusive review with the generation checked before closing.
     pub fn matches_source(&self, expected: &[u8; 32]) -> bool {
         self.source_stamp == *expected

@@ -6,7 +6,7 @@ use crate::{
     remote_desktop::session::ViewerRetirement,
 };
 use eframe::egui::{self, Context, ViewportCommand};
-use launcher_core::runtime_work;
+use launcher_core::{runtime_work, vault::ConvenienceMode};
 use std::time::{Duration, Instant};
 
 mod factors;
@@ -33,13 +33,29 @@ const UNSAVED: &str = "The saved vault does not match this session. Check for un
 
 impl LauncherApp {
     pub(super) fn cold_close_controls(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Encrypted settings · Password lock");
-        if !matches!(&self.settings_storage, AppSettingsStorage::Protected(p) if p.config().is_some())
-        {
+        let palette = self.palette();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(crate::lucide::SHIELD).size(15.0).color(palette.success));
+            ui.label(egui::RichText::new("Encrypted settings").size(14.0).strong().color(palette.text_primary));
+        });
+        let AppSettingsStorage::Protected(profile) = &self.settings_storage else {
+            ui.label(super::PROTECTED_REOPEN);
+            return;
+        };
+        if profile.config().is_none() {
             ui.label(super::PROTECTED_REOPEN);
             return;
         }
-        ui.label("Closing ends this session. You need your password to reopen Server Launcher. Losing it could make your settings unrecoverable.");
+        let automatic = profile.convenience_mode() == ConvenienceMode::Automatic;
+        ui.label(egui::RichText::new("Vault protection enabled").size(12.0).strong().color(palette.success));
+        ui.label(egui::RichText::new(match profile.convenience_mode() {
+            ConvenienceMode::Password => "Closing ends this session. You need your master password to reopen Server Launcher.",
+            ConvenienceMode::Pin => "Closing ends this session. Reopen with your PIN on this device or your master password.",
+            ConvenienceMode::Automatic => "Closing ends this session. Server Launcher opens automatically on this device.",
+        }).size(11.5).color(palette.text_secondary));
+        ui.label(egui::RichText::new(
+            "Keep your master password safe. Losing it could make your settings unrecoverable.",
+        ).size(11.0).color(palette.text_muted));
         if self
             .cold_close
             .confirm_until
@@ -50,21 +66,35 @@ impl LauncherApp {
                 if ui.button("Cancel").clicked() {
                     self.cold_close.confirm_until = None;
                 }
-                if ui.button("Confirm lock and close").clicked() {
+                if ui
+                    .button(if automatic {
+                        "Confirm close"
+                    } else {
+                        "Confirm lock and close"
+                    })
+                    .clicked()
+                {
                     self.cold_close.confirm_until = None;
                     self.cold_close.notice = self.begin_cold_close(ui.ctx()).err();
                 }
             });
         } else {
-            if ui.button("Lock and close").clicked() {
+            if crate::remote_desktop::ui_kit::secondary_button(ui, if automatic {
+                    "Close session"
+                } else {
+                    "Lock and close"
+                }, &palette).clicked()
+            {
                 self.cold_close.notice = None;
                 self.cold_close.confirm_until = Some(Instant::now() + Duration::from_secs(30));
                 ui.ctx().request_repaint_after(Duration::from_secs(30));
             }
+            ui.add_space(6.0);
+            ui.separator();
             self.factor_controls(ui);
         }
         if let Some(reason) = self.cold_close.notice {
-            ui.label(reason);
+            ui.colored_label(palette.warning, reason);
         }
     }
 
@@ -131,7 +161,7 @@ impl LauncherApp {
             || !self.adb_scrcpy_children.is_empty()
             || !self.adb_tauri_opened.is_empty()
         {
-            return Err("Android viewer exit is unconfirmed. Finish mirroring, then close the app normally.");
+            return Err("Android viewer exit is unconfirmed. Finish mirroring, then exit Server Launcher from the tray menu.");
         }
         if !self.apps_manager.idle_for_close()
             || !self
@@ -146,7 +176,7 @@ impl LauncherApp {
             || self.dockerize_review.is_some()
             || self.docker_page.cold_close_queue().is_none()
         {
-            return Err("Docker activity cannot be verified in this session. Finish your jobs and close the app normally.");
+            return Err("Docker or Dockerize was used in this session. Finish any jobs, exit Server Launcher from the tray menu, and reopen Settings → Security before opening Docker again.");
         }
         if !runtime_work::idle() {
             return Err(BUSY);

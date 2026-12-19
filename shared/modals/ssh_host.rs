@@ -20,22 +20,11 @@ pub fn render_ssh_host_modal(
     if !state.open {
         state.pending_test = None;
         state.clear_desktop_passwords();
+        if !legacy {
+            zeroize::Zeroize::zeroize(&mut state.password);
+            state.password.clear();
+        }
         return ModalAction::None;
-    }
-
-    // Desktop probes and credential staging can start inside the modal,
-    // before the encrypted writer can reject an unsuitable candidate.
-    if !legacy && (state.pending_save.is_some()
-        || !state.password.is_empty()
-        || !state.rdp_password.value.is_empty()
-        || !state.vnc_password.value.is_empty()
-        || state.ssh_credential_ref.is_some()
-        || state.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some())
-        || state.vnc.as_ref().is_some_and(|p| p.credential_ref.is_some())
-        || matches!(state.tab, RemotePcTab::Rdp | RemotePcTab::Vnc))
-    {
-        *state = Default::default();
-        return ModalAction::NotifyError("Protected settings require a key-only SSH draft.".into());
     }
 
     if ctx.input(|i| i.key_pressed(Key::Escape))
@@ -45,6 +34,10 @@ pub fn render_ssh_host_modal(
         state.open = false;
         state.pending_test = None;
         state.clear_desktop_passwords();
+        if !legacy {
+            zeroize::Zeroize::zeroize(&mut state.password);
+            state.password.clear();
+        }
         return ModalAction::None;
     }
 
@@ -152,12 +145,6 @@ pub fn render_ssh_host_modal(
                                 (RemotePcTab::Vnc, "VNC"),
                             ] {
                                 let active = state.tab == tab;
-                                if !legacy && matches!(tab, RemotePcTab::Rdp | RemotePcTab::Vnc) {
-                                    ui.add_enabled_ui(false, |ui| {
-                                        kit::segmented_tab(ui, palette, tab_width, label, 0, false)
-                                    }).response.on_disabled_hover_text("Desktop settings are unavailable in protected profiles.");
-                                    continue;
-                                }
                                 let response = kit::segmented_tab(ui, palette, tab_width, label, 0, active);
                                 if response.clicked() {
                                     state.tab = tab;
@@ -243,9 +230,9 @@ pub fn render_ssh_host_modal(
 
                             match state.tab {
                                 RemotePcTab::General => render_ssh_host_general_tab(ui, state, palette),
-                                RemotePcTab::Ssh => render_ssh_host_ssh_tab(ui, state, palette, ctx, timeout_seconds, testing, saving, legacy),
-                                RemotePcTab::Rdp => render_ssh_host_rdp_tab(ui, state, palette, timeout_seconds, desktop_defaults, config_path, &mut action),
-                                RemotePcTab::Vnc => render_ssh_host_vnc_tab(ui, state, palette, timeout_seconds, desktop_defaults, config_path, &mut action),
+                                RemotePcTab::Ssh => render_ssh_host_ssh_tab(ui, state, palette, ctx, timeout_seconds, testing, saving, legacy, &mut action),
+                                RemotePcTab::Rdp => render_ssh_host_rdp_tab(ui, state, palette, timeout_seconds, desktop_defaults, config_path, legacy, &mut action),
+                                RemotePcTab::Vnc => render_ssh_host_vnc_tab(ui, state, palette, timeout_seconds, desktop_defaults, config_path, legacy, &mut action),
                             }
 
                             validation_error = if state.name.trim().is_empty()
@@ -369,9 +356,22 @@ pub fn render_ssh_host_modal(
                             if state.editing_id.is_none() {
                                 host_obj.id = format!("ssh_{}", uuid_short());
                             }
-                            host_obj.credential_ref = None;
+                            if legacy {
+                                host_obj.credential_ref = None;
+                            }
 
-                            if state.rdp_password.value.is_empty()
+                            #[cfg(target_os = "linux")]
+                            if !legacy {
+                                let edits = [
+                                    zeroize::Zeroizing::new(std::mem::take(&mut host_obj.password)),
+                                    std::mem::take(&mut state.rdp_password.value),
+                                    std::mem::take(&mut state.vnc_password.value),
+                                ];
+                                action = ModalAction::SaveProtectedSshHost(host_obj.clone(), state.editing_id.clone(), edits);
+                                state.open = state.is_edit;
+                                is_open = state.is_edit;
+                            }
+                            if legacy && state.rdp_password.value.is_empty()
                                 && state.vnc_password.value.is_empty()
                             {
                                 action = ModalAction::SaveSshHost(

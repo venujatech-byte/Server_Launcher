@@ -1,6 +1,6 @@
 impl LauncherApp {
     #[cfg(target_os = "linux")]
-    fn open_pinned_protected_desktop(
+    fn open_protected_desktop(
         &mut self,
         ctx: &Context,
         host: &SshRemoteHost,
@@ -10,12 +10,17 @@ impl LauncherApp {
         let AppSettingsStorage::Protected(owner) = &self.settings_storage else {
             return Err(std::io::Error::other("Protected settings are not unlocked."));
         };
-        if protocol != DesktopProtocol::Rdp {
-            return Err(std::io::Error::other("This protected profile supports direct pinned RDP only."));
+        if !owner.config().is_some_and(|config| config.ssh_hosts.iter().any(|saved| saved == host)) {
+            return Err(std::io::Error::other("Open the exact saved, unlocked desktop profile."));
         }
+        let port = match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().filter(|p| p.enabled && p.tunnel_via_ssh).map(|p| p.port),
+            DesktopProtocol::Vnc => host.vnc.as_ref().filter(|p| p.enabled && p.tunnel_via_ssh).map(|p| p.port),
+        };
+        let target = port.map(|port| crate::remote_desktop::probe::tunnel_target_for_session(host, protocol, port));
         let home = self.config_path.parent().and_then(std::path::Path::parent)
             .ok_or_else(|| std::io::Error::other("Protected settings are unavailable."))?;
-        let launch = owner.direct_rdp_launch(home, host, &self.remote_desktop_settings)?;
+        let launch = owner.desktop_launch(home, host, &self.remote_desktop_settings, protocol, target)?;
         self.desktop_sessions.open_protected_direct(launch, self.theme.id_str(), ctx)
     }
 
@@ -50,7 +55,7 @@ impl LauncherApp {
         }
         #[cfg(target_os = "linux")]
         if matches!(self.settings_storage, AppSettingsStorage::Protected(_)) {
-            if let Err(error) = self.open_pinned_protected_desktop(ctx, host, protocol) {
+            if let Err(error) = self.open_protected_desktop(ctx, host, protocol) {
                 self.import_status_msg = Some((error.to_string(), true, Instant::now()));
             }
             return;

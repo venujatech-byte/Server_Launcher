@@ -42,6 +42,27 @@ pub(super) fn start(
     state: &Mutex<Connection>,
     ctx: egui::Context,
 ) -> Option<AudioPipe> {
+    start_with(state, ctx, |command| Ok(crate::remote::build_ssh_command(host, command)))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn start_protected(
+    host: &SshRemoteHost,
+    password: Option<&str>,
+    state: &Mutex<Connection>,
+    ctx: egui::Context,
+) -> Option<AudioPipe> {
+    start_with(state, ctx, |command| match password {
+        Some(password) => crate::remote::build_ssh_command_with_password(host, command, password),
+        None => Ok(crate::remote::build_ssh_command(host, command)),
+    })
+}
+
+fn start_with(
+    state: &Mutex<Connection>,
+    ctx: egui::Context,
+    build: impl FnOnce(&str) -> std::io::Result<std::process::Command>,
+) -> Option<AudioPipe> {
     let status = Arc::new(Mutex::new("Opening SSH audio stream..."));
     let muted = {
         let mut connection = state.lock().unwrap();
@@ -49,11 +70,11 @@ pub(super) fn start(
         connection.incoming_audio_muted.clone()
     };
     let command = format!("sh -c {}", crate::remote::shell_quote(CAPTURE));
-    let mut pipe = match crate::remote::build_ssh_command(host, &command)
+    let mut pipe = match build(&command).and_then(|mut command| command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn())
     {
         Ok(child) => AudioPipe(child),
         Err(_) => {

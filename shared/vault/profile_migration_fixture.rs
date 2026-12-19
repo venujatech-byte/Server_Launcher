@@ -80,7 +80,7 @@ fn failed_preflight_cancel_invalid_factor_and_existing_stage_preserve_legacy() {
     let access = LegacyAccess::reserve(&f.path("servers.json"))
         .unwrap()
         .unwrap();
-    assert!(f.prepare().is_err());
+    assert!(matches!(f.prepare(), Err(reason) if reason == PROFILE_BUSY));
     drop(access);
     let cancelled = f.prepare().unwrap();
     assert!(LegacyAccess::reserve(&f.path("servers.json")).is_err());

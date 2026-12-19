@@ -143,6 +143,8 @@ impl LauncherApp {
             remote_host_lifetimes: Arc::new(Mutex::new(HashMap::new())),
             saved_host_credential_refs,
             ssh_host_modal,
+            #[cfg(target_os = "linux")]
+            saved_password_reveal: Default::default(),
             desktop_sessions: Default::default(),
             #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
             lab_rdp_trust: None,
@@ -169,6 +171,7 @@ impl LauncherApp {
             auto_scroll: HashMap::new(),
             proc_info_cache: HashMap::new(),
             remote_search_query: HashMap::new(),
+            tray: Default::default(),
             close_confirm_open: false,
             close_confirmed: false,
             close_waiting_for_ssh_commands: false,

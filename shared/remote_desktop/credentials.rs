@@ -21,7 +21,7 @@ impl DesktopProtocol {
     }
 }
 
-fn binding(host: &SshRemoteHost, protocol: DesktopProtocol) -> Option<String> {
+pub(crate) fn binding(host: &SshRemoteHost, protocol: DesktopProtocol) -> Option<String> {
     let (name, port, user, domain, transport) = match protocol {
         DesktopProtocol::Rdp => {
             let p = host.rdp.as_ref()?;
@@ -146,6 +146,18 @@ pub fn protect(
 }
 
 /// Load the password in the session process when it is needed.
+#[cfg(target_os = "linux")]
+pub(crate) fn load_exact(
+    host: &SshRemoteHost,
+    protocol: DesktopProtocol,
+) -> Result<Option<Zeroizing<String>>, String> {
+    let Some(reference) = reference(host, protocol) else {
+        return Ok(None);
+    };
+    let binding = binding(host, protocol).ok_or("Desktop protocol is not configured.")?;
+    ssh_credentials::load(reference, &binding).map(|password| Some(Zeroizing::new(password)))
+}
+
 pub fn load(
     host: &SshRemoteHost,
     protocol: DesktopProtocol,

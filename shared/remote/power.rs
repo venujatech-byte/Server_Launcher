@@ -14,7 +14,15 @@ fn run_remote_power_action(host: &SshRemoteHost, password: &str, action: &str) -
     use std::io::Write;
     use std::process::Stdio;
     debug_assert!(matches!(action, "reboot" | "poweroff"));
-    let password = if password.is_empty() { &host.password } else { password };
+    #[cfg(target_os = "linux")]
+    let protected = if password.is_empty() {
+        crate::ssh_credentials::protected_password(host).transpose()?
+    } else { None };
+    #[cfg(not(target_os = "linux"))]
+    let protected: Option<zeroize::Zeroizing<String>> = None;
+    let password = if password.is_empty() {
+        protected.as_ref().map_or_else(|| host.password.as_str(), |secret| secret.as_str())
+    } else { password };
     validate_password_line(password)?;
     let mut command = if password.is_empty() {
         build_ssh_command(host, &format!("sudo -n -- {action}"))
@@ -24,6 +32,7 @@ fn run_remote_power_action(host: &SshRemoteHost, password: &str, action: &str) -
     command.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() })
         .stdout(Stdio::piped()).stderr(Stdio::piped());
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
+    crate::ssh_credentials::redact_host_secret(&run, host);
     run.redact_secret(password);
     let mut child = crate::service::spawn_logged(&mut command, &run)
         .map_err(|e| format!("Could not start SSH: {e}"))?;

@@ -624,7 +624,7 @@ impl TerminalSession {
         let status_arc = Arc::clone(&self.status);
 
         let run = Run::remote(&command, Source::Launcher, &host.id, Some(&host.name));
-        run.redact_secret(&host.password);
+        crate::ssh_credentials::redact_host_secret(&run, &host);
         match crate::service::spawn_logged(&mut command, &run) {
             Ok(child) => {
                 let pid = child.id();

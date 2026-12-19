@@ -4,6 +4,8 @@ impl LauncherApp {
         let legacy = match self.legacy_settings_mode() {
             Ok(mode) => mode,
             Err(error) if self.ssh_host_modal.open || request.is_some() => {
+                #[cfg(target_os = "linux")]
+                self.saved_password_reveal.close();
                 self.ssh_host_modal = Default::default();
                 self.import_status_msg = Some((error, true, Instant::now()));
                 ctx.request_repaint();
@@ -11,6 +13,15 @@ impl LauncherApp {
             }
             Err(_) => return false,
         };
+        #[cfg(target_os = "linux")]
+        if self.saved_password_reveal.is_open() {
+            if legacy || !self.ssh_host_modal.open {
+                self.saved_password_reveal.close();
+            } else {
+                self.render_saved_password_reveal(ctx, p);
+                return false;
+            }
+        }
 
         if let Some((host_id, protocol)) = request {
             if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
@@ -29,6 +40,49 @@ impl LauncherApp {
             legacy,
         );
         match ssh_modal_action {
+            #[cfg(target_os = "linux")]
+            ModalAction::RevealSavedPassword(id, protocol) => {
+                if let AppSettingsStorage::Protected(owner) = &self.settings_storage {
+                    self.saved_password_reveal.open(id, protocol, owner.has_pin());
+                    ctx.request_repaint();
+                }
+            }
+            #[cfg(target_os = "linux")]
+            ModalAction::SaveProtectedSshHost(mut host, old_id, edits) => {
+                use zeroize::Zeroize;
+                host.password.zeroize();
+                host.password.clear();
+                let id = host.id.clone();
+                let mut hosts = self.ssh_hosts.clone();
+                if let Some(old) = &old_id {
+                    let Some(existing) = hosts.iter_mut().find(|h| h.id == *old) else { return true; };
+                    *existing = host;
+                } else { hosts.push(host); }
+                let candidate = self.build_config_snapshot(hosts);
+                if let AppSettingsStorage::Protected(owner) = &mut self.settings_storage {
+                    match owner.save_host_credentials(candidate, &id, edits) {
+                        Ok(config) => {
+                            self.ssh_hosts = config.ssh_hosts;
+                            self.ssh_host_modal.password.zeroize();
+                            self.ssh_host_modal.password.clear();
+                            self.ssh_host_modal.clear_desktop_passwords();
+                            if let Some(saved) = self.ssh_hosts.iter().find(|h| h.id == id) {
+                                self.ssh_host_modal.refresh_saved_profiles(saved);
+                            }
+                            self.cancel_remote_commands(&id);
+                            self.invalidate_remote_host(&id);
+                            if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == id) {
+                                self.remote_host_lifetime(host);
+                            }
+                            self.selected_machine = id;
+                        }
+                        Err(error) => {
+                            self.import_status_msg = Some((error, true, Instant::now()));
+                            self.ssh_host_modal.open = true;
+                        }
+                    }
+                }
+            }
             ModalAction::SaveSshHost(mut new_host, old_id, mut staged) => {
                 let previous_hosts = self.ssh_hosts.clone();
                 let mut changed = false;
@@ -76,6 +130,14 @@ impl LauncherApp {
                 }
             }
             ModalAction::OpenSavedDesktop { target, protocol, verified_listener } => {
+                #[cfg(target_os = "linux")]
+                if !legacy {
+                    if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == target.id && h.host == target.host && h.port == target.port && h.user == target.user).cloned() {
+                        let result = self.open_protected_desktop(ctx, &host, protocol).err().map(|e| e.to_string());
+                        self.ssh_host_modal.report_desktop_sign_in_error(result);
+                    }
+                    return false;
+                }
                 if !self.legacy_settings_action_allowed() {
                     return true;
                 }

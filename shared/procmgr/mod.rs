@@ -266,7 +266,11 @@ fn valid_process_signal(sig: &str) -> bool {
 }
 
 fn run_remote_process_command(host: &SshRemoteHost, command: &str) -> Result<(), String> {
-    let password = host.password.trim();
+    #[cfg(target_os = "linux")]
+    let protected = crate::ssh_credentials::protected_password(host).transpose()?;
+    #[cfg(not(target_os = "linux"))]
+    let protected: Option<zeroize::Zeroizing<String>> = None;
+    let password = protected.as_ref().map_or_else(|| host.password.trim(), |secret| secret.trim());
     crate::remote::validate_password_line(password)?;
     let sudo = if password.is_empty() { "sudo -n" } else { "sudo -S -p ''" };
     let script = format!("({command}) 2>/dev/null || {sudo} {command}");

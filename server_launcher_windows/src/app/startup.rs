@@ -143,6 +143,7 @@ impl LauncherApp {
             auto_scroll: HashMap::new(),
             proc_info_cache: HashMap::new(),
             remote_search_query: HashMap::new(),
+            tray: Default::default(),
             close_confirm_open: false,
             close_confirmed: false,
             close_waiting_for_ssh_commands: false,

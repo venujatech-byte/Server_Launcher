@@ -11,6 +11,8 @@ impl LauncherApp {
                 if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == *hid).cloned() {
                     if !host.password.trim().is_empty() {
                         self.start_script_execution(script, Some(hid), Some(&host.password));
+                    } else if host.credential_ref.is_some() && self.legacy_settings_mode().is_ok_and(|legacy| !legacy) {
+                        self.start_script_execution(script, Some(hid), None);
                     } else {
                         self.sudo_modal.open_for_script(script.clone(), Some(&host));
                     }

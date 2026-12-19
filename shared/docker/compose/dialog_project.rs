@@ -39,7 +39,7 @@ impl Compose {
                                 ui.horizontal_wrapped(|ui| {
                                     form_label(ui, "One absolute path per line, on this machine.");
                                     if matches!(engine, Engine::Local(_)) && ui.button(format!("{}  Browse files", crate::lucide::FOLDER_OPEN)).clicked() {
-                                        if let Some(files) = rfd::FileDialog::new().add_filter("Compose YAML", &["yaml", "yml"]).pick_files() {
+                                        if let Some(files) = crate::file_picker::FileDialog::new().add_filter("Compose YAML", &["yaml", "yml"]).pick_files() {
                                             if let Some(first) = files.first().and_then(|path| path.parent()) {
                                                 editor.directory = first.to_string_lossy().into_owned();
                                             }

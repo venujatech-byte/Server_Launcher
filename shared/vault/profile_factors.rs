@@ -10,6 +10,9 @@ use crate::vault::{
 };
 use std::{os::unix::fs::MetadataExt, path::Path};
 
+#[path = "profile_convenience.rs"]
+mod convenience;
+
 #[derive(Clone, Copy)]
 enum Factor<'a> {
     Password(&'a str),
@@ -169,14 +172,19 @@ impl ConfigRoot {
         }
         validate(&payload).map_err(|_| Rejected)?;
         drop(payload);
-        let header = session
+        let mut header = session
             .header
             .new_password(&session.key, replacement)
             .map_err(|_| Rejected)?;
+        let old_convenience = [header.convenience.take(), header.reveal_pin.take()];
         let disk = session.current_envelope().map_err(|_| ReopenRequired)?;
         session
             .commit_factor(self, header, disk.body, Factor::Password(replacement))
             .map(drop)
-            .map_err(|_| ReopenRequired)
+            .map_err(|_| ReopenRequired)?;
+        for slot in old_convenience.into_iter().flatten() {
+            let _ = crate::credential_store::discard_vault(&slot.reference);
+        }
+        Ok(())
     }
 }

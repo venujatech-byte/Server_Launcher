@@ -163,9 +163,13 @@ impl Vault {
         }
         let unlocked = self.recover(recovery).map_err(|_| Rejected)?;
         validate(&unlocked.read().map_err(|_| Rejected)?).map_err(|_| Rejected)?;
-        let header = unlocked
+        let mut header = unlocked
             .password_header(replacement)
             .map_err(|_| Rejected)?;
+        // Recovering with the independent factor revokes convenience entry.
+        // Portable files never consult the stored reference.
+        header.convenience = None;
+        header.reveal_pin = None;
         unlocked
             .commit_slot(header, |disk| disk.unlock(replacement))
             .map(drop)

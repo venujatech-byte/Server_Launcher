@@ -26,9 +26,17 @@ pub(crate) enum ColdStartupBlock {
 /// together. A failed storage operation retires this protected app state.
 pub(crate) struct ProtectedStartup {
     config: ConfigFile,
+    credentials: std::collections::BTreeMap<String, super::BackupSecrets>,
     authority: LocalAuthority,
     storage: Option<ProtectedProfileSession>,
     snapshot: ProtectedSnapshotOutcome,
+    runtime_credentials: bool,
+}
+
+impl Drop for ProtectedStartup {
+    fn drop(&mut self) {
+        self.suspend_runtime_credentials();
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -56,25 +64,81 @@ impl LabRdpGrant<'_> {
 }
 
 impl ProtectedStartup {
+    pub(crate) fn reveal_saved_password(
+        &self,
+        home: &std::path::Path,
+        id: &str,
+        protocol: Option<crate::remote_desktop::credentials::DesktopProtocol>,
+        entered: &str,
+    ) -> Result<Zeroizing<String>, String> {
+        let storage = self.storage.as_ref().ok_or("Reopen protected settings.")?;
+        let revision = storage.selected_revision(home)?;
+        storage.verify_pin(entered)?;
+        let password = self.saved_password(id, protocol).ok_or("No saved password.")?;
+        if !storage.selected_revision(home)?.matches(&revision) {
+            return Err("Protected settings changed during verification.".into());
+        }
+        Ok(password)
+    }
+
+    fn saved_password(&self, id: &str, protocol: Option<crate::remote_desktop::credentials::DesktopProtocol>) -> Option<Zeroizing<String>> {
+        use crate::remote_desktop::credentials::DesktopProtocol;
+        let secrets = self.credentials.get(id)?;
+        let password = match protocol {
+            None => &secrets.ssh,
+            Some(DesktopProtocol::Rdp) => &secrets.rdp,
+            Some(DesktopProtocol::Vnc) => &secrets.vnc,
+        };
+        (!password.is_empty()).then(|| Zeroizing::new(password.clone()))
+    }
+
+    pub(crate) fn enable_runtime_credentials(&mut self) {
+        self.runtime_credentials = true;
+        self.resume_runtime_credentials();
+    }
+
+    pub(super) fn suspend_runtime_credentials(&self) {
+        if self.runtime_credentials {
+            crate::ssh_credentials::retire_protected();
+        }
+    }
+
+    pub(super) fn resume_runtime_credentials(&self) {
+        if self.runtime_credentials && self.storage.is_some() {
+            crate::ssh_credentials::activate_protected(&self.config.ssh_hosts, |host| self.saved_password(&host.id, None));
+        }
+    }
+
     pub(crate) fn direct_rdp_launch(
         &self,
         home: &std::path::Path,
         requested: &crate::config::SshRemoteHost,
         preferences: &crate::config::RemoteDesktopSettings,
     ) -> std::io::Result<crate::remote_desktop::session::protected_direct::Launch> {
-        use crate::remote_desktop::{credentials::DesktopProtocol, session::protected_direct::{self, Binding, Launch}};
+        self.desktop_launch(home, requested, preferences, crate::remote_desktop::credentials::DesktopProtocol::Rdp, None)
+    }
+
+    pub(crate) fn desktop_launch(
+        &self,
+        home: &std::path::Path,
+        requested: &crate::config::SshRemoteHost,
+        preferences: &crate::config::RemoteDesktopSettings,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        target: Option<std::net::IpAddr>,
+    ) -> std::io::Result<crate::remote_desktop::session::protected_direct::Launch> {
+        use crate::remote_desktop::session::{bootstrap, protected_direct::{self, Binding, Launch}};
         let refuse = || std::io::Error::other("Protected direct RDP needs the exact saved, unlocked host profile.");
         let owner = self.storage.as_ref().ok_or_else(refuse)?;
         if self.config.remote_desktop != *preferences || !self.config.ssh_hosts.iter().any(|saved| saved == requested) {
             return Err(refuse());
         }
-        let scope = protected_direct::scope(requested)?;
+        let scope = protected_direct::route_scope(requested, protocol, target)?;
         let revision = owner.selected_revision(home).map_err(std::io::Error::other)?;
-        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, observed_pin: None, review: None };
+        let binding = Binding { id: requested.id.clone(), home: home.into(), revision, scope, protocol, target, observed_pin: None, review: None };
         // Read only this encrypted authority; a legacy pin or ambient
         // credential reference cannot make an otherwise unavailable route valid.
         self.direct_rdp_pin(&binding).ok_or_else(refuse)?;
-        let frame = self.credential_free_viewer_frame(&requested.id, DesktopProtocol::Rdp)?;
+        let frame = bootstrap::encode_protected_owner(requested, protocol, preferences)?;
         Ok(Launch { binding, frame })
     }
 
@@ -83,11 +147,16 @@ impl ProtectedStartup {
         let storage = self.storage.as_ref()?;
         let host = self.config.ssh_hosts.iter().find(|h| h.id == binding.id)?;
         if !storage.selected_revision(&binding.home).ok()?.matches(&binding.revision)
-            || protected_direct::scope(host).ok()? != binding.scope {
+            || protected_direct::route_scope(host, binding.protocol, binding.target).ok()? != binding.scope {
             return None;
         }
         let scope = active_payload::Digest::try_from(binding.scope.clone()).ok()?;
-        Some(self.authority.rdp_pins.get(&scope).cloned().map(Into::into))
+        let pin = self.authority.rdp_pins.get(&scope).cloned().or_else(|| {
+            if binding.protocol != crate::remote_desktop::credentials::DesktopProtocol::Rdp || binding.target.is_none() { return None; }
+            let legacy = crate::remote_desktop::rdp::pin_binding::legacy_tunnel(host)?;
+            self.authority.rdp_pins.get(&active_payload::Digest::try_from(legacy).ok()?).cloned()
+        });
+        Some(pin.map(Into::into))
     }
 
     pub(crate) fn serve_direct_rdp_review(
@@ -97,6 +166,7 @@ impl ProtectedStartup {
         admission: crate::remote_desktop::session::protected_direct::RequestAdmission,
     ) -> crate::remote_desktop::session::protected_direct::PinReply {
         use crate::remote_desktop::session::protected_direct::{Approval, PinReply, PinRequest};
+        use crate::remote_desktop::credentials::DesktopProtocol;
         use protected_rdp_authority_proof::{Route, TrustReview};
 
         let observed = binding.observed_pin.take();
@@ -106,20 +176,45 @@ impl ProtectedStartup {
             return if review.is_some_and(|(expected, _)| expected == ticket) { PinReply::Cancelled } else { PinReply::Denied };
         }
         let Some(current) = self.direct_rdp_pin(binding) else { return PinReply::Denied };
+        let Some(host) = self.config.ssh_hosts.iter().find(|host| host.id == binding.id) else { return PinReply::Denied };
+        let route = binding.target.map_or(Route::Direct, |target| Route::Ssh((target, host.rdp.as_ref().map_or(0, |profile| profile.port)).into()));
+        let password = |result: Result<Option<Zeroizing<String>>, String>, current_owner: bool, admission: crate::remote_desktop::session::protected_direct::RequestAdmission| {
+            use crate::remote_desktop::session::protected_direct::MAX_PASSWORD;
+            if !current_owner || !admission.claim_write() { return PinReply::Denied; }
+            match result {
+                Ok(Some(secret)) if !secret.is_empty() && secret.len() <= MAX_PASSWORD => PinReply::Password(secret),
+                Ok(None) => PinReply::Missing,
+                _ => PinReply::Denied,
+            }
+        };
         match request {
-            PinRequest::Lookup(scope) if scope == binding.scope => {
+            PinRequest::HasLogin if binding.protocol == DesktopProtocol::Rdp => {
+                if host.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some()) { PinReply::Saved } else { PinReply::Missing }
+            }
+            PinRequest::SshPassword if binding.target.is_some()
+                || (binding.protocol == DesktopProtocol::Rdp && host.rdp.as_ref().is_some_and(|profile| profile.audio == crate::remote_desktop::profile::Audio::Ssh))
+                || (binding.protocol == DesktopProtocol::Vnc && host.vnc.as_ref().is_some_and(|profile| profile.playback_over_ssh)) => {
+                let result = Ok(self.saved_password(&host.id, None));
+                password(result, self.direct_rdp_pin(binding).is_some(), admission)
+            }
+            PinRequest::VncPassword if binding.protocol == DesktopProtocol::Vnc =>
+                password(Ok(self.saved_password(&host.id, Some(DesktopProtocol::Vnc))), self.direct_rdp_pin(binding).is_some(), admission),
+            PinRequest::Login(pin) if binding.protocol == DesktopProtocol::Rdp
+                && current.as_deref() == Some(&pin) && observed.as_ref() == Some(&current) =>
+                password(Ok(self.saved_password(&host.id, Some(DesktopProtocol::Rdp))), self.direct_rdp_pin(binding).is_some(), admission),
+            PinRequest::Lookup(scope) if binding.protocol == DesktopProtocol::Rdp && scope == binding.scope => {
                 binding.observed_pin = Some(current.clone());
                 current.map_or(PinReply::Missing, PinReply::Stored)
             }
             stage @ (PinRequest::Stage(_) | PinRequest::Replace { .. })
-                if observed.as_ref() == Some(&current) =>
+                if binding.protocol == DesktopProtocol::Rdp && observed.as_ref() == Some(&current) =>
             {
                 let plan = match (stage, current.as_deref()) {
                     (PinRequest::Stage(fingerprint), None) =>
-                        TrustReview::stage(self, &binding.home, &binding.id, Route::Direct, &fingerprint),
+                        TrustReview::stage(self, &binding.home, &binding.id, route, &fingerprint),
                     (PinRequest::Replace { previous, presented }, Some(saved))
                         if previous == saved && presented != saved =>
-                        TrustReview::stage_replacement(self, &binding.home, &binding.id, &previous, &presented),
+                        TrustReview::stage_replacement_for_route(self, &binding.home, &binding.id, route, &previous, &presented),
                     _ => return PinReply::Denied,
                 };
                 let Ok(plan) = plan else { return PinReply::Denied };
@@ -155,10 +250,12 @@ impl ProtectedStartup {
     }
 
     pub(crate) fn into_parts(
-        self,
+        mut self,
     ) -> Result<(ConfigFile, ProtectedProfileSession), ProtectedSaveFailure> {
+        self.suspend_runtime_credentials();
         self.storage
-            .map(|storage| (self.config, storage))
+            .take()
+            .map(|storage| (std::mem::take(&mut self.config), storage))
             .ok_or(ProtectedSaveFailure::ReopenRequired)
     }
 
@@ -222,13 +319,76 @@ impl ProtectedStartup {
         self.snapshot
     }
 
+    pub(crate) fn save_host_credentials(
+        &mut self,
+        mut candidate: ConfigFile,
+        id: &str,
+        edits: [Zeroizing<String>; 3],
+    ) -> Result<ConfigFile, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use crate::remote_desktop::credentials::{self, DesktopProtocol};
+        let host = candidate.ssh_hosts.iter_mut().find(|host| host.id == id).ok_or("Host unavailable.")?;
+        let prior = self.config.ssh_hosts.iter().find(|host| host.id == id);
+        let mut secrets = self.credentials.get(id).cloned().unwrap_or_default();
+        let [ssh, rdp, vnc] = edits;
+        let marker = || -> Result<String, String> {
+            let mut bytes = [0; 16];
+            getrandom::fill(&mut bytes).map_err(|_| "Could not generate a credential identifier.")?;
+            Ok(STANDARD.encode(bytes))
+        };
+        if !ssh.is_empty() {
+            if !crate::remote::is_sshpass_available() || ssh.len() > 4096 || ssh.contains(['\n', '\r', '\0']) {
+                return Err("SSH passwords require sshpass and a valid password.".into());
+            }
+            host.credential_ref = Some(marker()?);
+            secrets.ssh = ssh.to_string();
+        } else if host.credential_ref.is_some() && prior.is_some_and(|old| crate::ssh_credentials::binding(old) != crate::ssh_credentials::binding(host)) && !secrets.ssh.is_empty() {
+            return Err("Enter the SSH password again after changing its account or address.".into());
+        }
+        for (protocol, edit, secret) in [(DesktopProtocol::Rdp, rdp, &mut secrets.rdp), (DesktopProtocol::Vnc, vnc, &mut secrets.vnc)] {
+            let changed = prior.is_some_and(|old| credentials::binding(old, protocol) != credentials::binding(host, protocol));
+            let has_reference = match protocol {
+                DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|p| p.credential_ref.is_some()),
+                DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|p| p.credential_ref.is_some()),
+            };
+            if edit.is_empty() && has_reference && changed && !secret.is_empty() {
+                return Err(format!("Enter the {} password again after changing its connection.", protocol.label()));
+            }
+            if !edit.is_empty() {
+                if edit.len() > 4096 || (protocol == DesktopProtocol::Vnc && host.vnc.as_ref().is_some_and(|p| if p.username.trim().is_empty() { edit.len() > 8 } else { !p.tunnel_via_ssh || p.username.len() > 1024 })) {
+                    return Err(format!("Invalid {} password for the selected authentication.", protocol.label()));
+                }
+                let reference = match protocol {
+                    DesktopProtocol::Rdp => &mut host.rdp.as_mut().ok_or("Missing RDP profile.")?.credential_ref,
+                    DesktopProtocol::Vnc => &mut host.vnc.as_mut().ok_or("Missing VNC profile.")?.credential_ref,
+                };
+                *reference = Some(marker()?);
+                *secret = edit.to_string();
+            }
+        }
+        host.password.clear();
+        let previous_config = self.config.clone();
+        let previous_credentials = self.credentials.insert(id.to_owned(), secrets);
+        if let Some(old) = self.config.ssh_hosts.iter_mut().find(|h| h.id == id) { *old = host.clone(); }
+        else { self.config.ssh_hosts.push(host.clone()); }
+        if self.save(&candidate).is_err() {
+            self.config = previous_config;
+            self.credentials.remove(id);
+            if let Some(old) = previous_credentials { self.credentials.insert(id.to_owned(), old); }
+            return Err("Could not save protected host settings. Reopen the vault if necessary.".into());
+        }
+        Ok(self.config.clone())
+    }
+
     pub(crate) fn save(&mut self, candidate: &ConfigFile) -> Result<(), ProtectedSaveFailure> {
         use ProtectedSaveFailure::ReopenRequired;
         if self.storage.is_none() {
             return Err(ReopenRequired);
         }
         let (admitted, payload) = self.encode_candidate(candidate)?;
+        let credentials = active_payload::decode(&payload).map_err(|_| ProtectedSaveFailure::InvalidSettings)?.settings.credentials;
         let storage = self.storage.take().ok_or(ReopenRequired)?;
+        self.suspend_runtime_credentials();
         let (storage, outcome) = storage.save_with_snapshot(&payload).map_err(|_| ReopenRequired)?;
         self.storage = Some(storage);
         // A throttled save did not retry a failed cleanup. Keep its warning
@@ -237,7 +397,9 @@ impl ProtectedStartup {
         if (self.snapshot, outcome) != (WrittenRotationIncomplete, NotDue) {
             self.snapshot = outcome;
         }
+        self.credentials = credentials;
         self.config = admitted;
+        self.resume_runtime_credentials();
         Ok(())
     }
 
@@ -247,8 +409,13 @@ impl ProtectedStartup {
         password: &str,
     ) -> Result<(), String> {
         let storage = self.storage.as_ref().ok_or("Reopen the protected vault before exporting.")?;
-        let saved = active_payload::decode(&storage.backup_payload()?)?;
-        super::write_verified_backup(path, password, &admission::encode(&saved.settings)?)
+        let mut portable = active_payload::decode(&storage.backup_payload()?)?.settings;
+        for host in &mut portable.config.ssh_hosts {
+            host.credential_ref = None;
+            if let Some(profile) = &mut host.rdp { profile.credential_ref = None; }
+            if let Some(profile) = &mut host.vnc { profile.credential_ref = None; }
+        }
+        super::write_verified_backup(path, password, &admission::encode(&portable)?)
     }
 
     pub(crate) fn automatic_snapshots(&self) -> Result<Vec<AutomaticSnapshot>, String> {
@@ -273,10 +440,11 @@ impl ProtectedStartup {
         source: &ProtectedRestoreSource,
         rollback_id: [u8; 16],
     ) -> Result<ProtectedRollback, RestoreWriteFailure> {
-        let (admitted, payload) = self.encode_candidate(candidate).map_err(|_| {
-            RestoreWriteFailure::Refused("The reviewed settings are invalid.".into())
-        })?;
-        if payload.as_slice() != reviewed {
+        let decoded = active_payload::decode(reviewed).map_err(RestoreWriteFailure::Refused)?;
+        let admitted = decoded.settings.config;
+        let credentials = decoded.settings.credentials;
+        let payload = reviewed;
+        if admission::canonical_json(&admitted, b"").map_err(RestoreWriteFailure::Refused)? != admission::canonical_json(candidate, b"").map_err(RestoreWriteFailure::Refused)? || decoded.authority != self.authority {
             return Err(RestoreWriteFailure::Refused(
                 "Restore no longer matches its review.".into(),
             ));
@@ -293,15 +461,39 @@ impl ProtectedStartup {
             .ok_or_else(|| RestoreWriteFailure::Unconfirmed {
                 rollback_name: rollback.file_name().to_string_lossy().into_owned(),
             })?;
+        self.suspend_runtime_credentials();
         self.storage = Some(
             storage
-                .restore_with_rollback(&payload, source, &rollback)
+                .restore_with_rollback(payload, source, &rollback)
                 .map_err(|_| RestoreWriteFailure::Unconfirmed {
                     rollback_name: rollback.file_name().to_string_lossy().into_owned(),
                 })?,
         );
         self.config = admitted;
+        self.credentials = credentials;
+        self.resume_runtime_credentials();
         Ok(rollback)
+    }
+
+    pub(super) fn encode_restored_settings(&self, mut settings: super::PortableBackup) -> Result<(ConfigFile, Zeroizing<Vec<u8>>), String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use sha2::{Digest, Sha256};
+        for host in &mut settings.config.ssh_hosts {
+            let secrets = &settings.credentials[&host.id];
+            // These identifiers label encrypted fields; the authenticated body holds the password.
+            let marker = |slot: &str| STANDARD.encode(&Sha256::digest(format!("vault restore:{}:{slot}", host.id))[..16]);
+            if !secrets.ssh.is_empty() && host.credential_ref.is_none() { host.credential_ref = Some(marker("ssh")); }
+            if let Some(profile) = &mut host.rdp {
+                if !secrets.rdp.is_empty() && profile.credential_ref.is_none() { profile.credential_ref = Some(marker("rdp")); }
+            }
+            if let Some(profile) = &mut host.vnc {
+                if !secrets.vnc.is_empty() && profile.credential_ref.is_none() { profile.credential_ref = Some(marker("vnc")); }
+            }
+        }
+        let encoded = Zeroizing::new(serde_json::to_vec(&settings.config).map_err(|_| admission::INVALID)?);
+        settings.config = admission::admit_bound_for_runtime(&encoded)?.config;
+        let payload = active_payload::encode(&settings, &self.authority)?;
+        Ok((settings.config, payload))
     }
 
     pub(super) fn encode_candidate(
@@ -315,7 +507,25 @@ impl ProtectedStartup {
             return Err(InvalidSettings);
         }
         let encoded = Zeroizing::new(serde_json::to_vec(candidate).map_err(|_| InvalidSettings)?);
-        let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+        let mut admitted = admission::admit_bound_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+        for host in &admitted.config.ssh_hosts {
+            if let Some(secrets) = self.credentials.get(&host.id) {
+                let prior = self.config.ssh_hosts.iter().find(|prior| prior.id == host.id).ok_or(InvalidSettings)?;
+                let mut secrets = secrets.clone();
+                if host.credential_ref.is_none() { secrets.ssh.clear(); }
+                else if host.credential_ref != prior.credential_ref || crate::ssh_credentials::binding(host) != crate::ssh_credentials::binding(prior) { return Err(InvalidSettings); }
+                for protocol in crate::remote_desktop::credentials::DesktopProtocol::ALL {
+                    use crate::remote_desktop::credentials::DesktopProtocol;
+                    let (reference, old_reference, secret) = match protocol {
+                        DesktopProtocol::Rdp => (host.rdp.as_ref().and_then(|p| p.credential_ref.as_ref()), prior.rdp.as_ref().and_then(|p| p.credential_ref.as_ref()), &mut secrets.rdp),
+                        DesktopProtocol::Vnc => (host.vnc.as_ref().and_then(|p| p.credential_ref.as_ref()), prior.vnc.as_ref().and_then(|p| p.credential_ref.as_ref()), &mut secrets.vnc),
+                    };
+                    if reference.is_none() { secret.clear(); }
+                    else if reference != old_reference || crate::remote_desktop::credentials::binding(host, protocol) != crate::remote_desktop::credentials::binding(prior, protocol) { return Err(InvalidSettings); }
+                }
+                admitted.credentials.insert(host.id.clone(), secrets);
+            } else if crate::remote_desktop::credentials::references(host).next().is_some() { return Err(InvalidSettings); }
+        }
         let payload = active_payload::encode(&admitted, &self.authority)
             .map_err(|_| InvalidSettings)?;
         Ok((admitted.config, payload))
@@ -332,6 +542,27 @@ pub(crate) enum RestoreWriteFailure {
 }
 
 impl ColdStartup {
+    pub(crate) fn convenience_mode(root: &ConfigRoot) -> launcher_core::vault::ConvenienceMode {
+        use launcher_core::vault::ConvenienceMode;
+        match root.cold_profile() {
+            Ok(ColdProfile::Protected(lease)) => lease.convenience_mode().unwrap_or(ConvenienceMode::Password),
+            _ => ConvenienceMode::Password,
+        }
+    }
+
+    pub(crate) fn admit_convenience(root: &ConfigRoot, pin: Option<&str>) -> Self {
+        let Ok(ColdProfile::Protected(lease)) = root.cold_profile() else {
+            return Self::Blocked(ColdStartupBlock::Storage);
+        };
+        let Ok((storage, data)) = lease.unlock_convenience(pin) else {
+            return Self::Blocked(ColdStartupBlock::Authentication);
+        };
+        if root.recheck().is_err() {
+            return Self::Blocked(ColdStartupBlock::Storage);
+        }
+        Self::authenticated(storage, &data)
+    }
+
     /// Call before constructing LauncherApp or touching any ambient settings.
     /// Once a per-user root is selected, admission failure is never legacy.
     pub(crate) fn admit(root: &ConfigRoot, password: Option<&str>) -> Self {
@@ -359,13 +590,30 @@ impl ColdStartup {
             Ok(open) => open,
             Err(_) => return Self::Blocked(ColdStartupBlock::Authentication),
         };
-        match active_payload::decode(&data) {
-            Ok(payload) => Self::Active(Box::new(ProtectedStartup {
-                config: payload.settings.config,
-                authority: payload.authority,
-                storage: Some(storage),
-                snapshot: ProtectedSnapshotOutcome::NotDue,
-            })),
+        Self::authenticated(storage, &data)
+    }
+
+    fn authenticated(storage: ProtectedProfileSession, data: &[u8]) -> Self {
+        match active_payload::decode(data) {
+            Ok(mut payload) => {
+                let mut storage = storage;
+                if payload.settings.credentials.values().all(|s| s.ssh.is_empty() && s.rdp.is_empty() && s.vnc.is_empty())
+                    && payload.settings.config.ssh_hosts.iter().any(|h| crate::remote_desktop::credentials::references(h).next().is_some()) {
+                    let Ok(captured) = super::PortableBackup::capture_with(payload.settings.config.clone(), crate::remote_desktop::credentials::load_exact) else { return Self::Blocked(ColdStartupBlock::InvalidSettings); };
+                    payload.settings.credentials = captured.credentials;
+                    let Ok(encoded) = active_payload::encode(&payload.settings, &payload.authority) else { return Self::Blocked(ColdStartupBlock::InvalidSettings); };
+                    let Ok((saved, _)) = storage.save_with_snapshot(&encoded) else { return Self::Blocked(ColdStartupBlock::Storage); };
+                    storage = saved;
+                }
+                Self::Active(Box::new(ProtectedStartup {
+                    config: payload.settings.config,
+                    credentials: payload.settings.credentials,
+                    authority: payload.authority,
+                    storage: Some(storage),
+                    snapshot: ProtectedSnapshotOutcome::NotDue,
+                    runtime_credentials: false,
+                }))
+            },
             Err(_) => Self::Blocked(ColdStartupBlock::InvalidSettings),
         }
     }

@@ -93,6 +93,15 @@ pub(crate) fn fetch(reference: &str, scope: Scope<'_>) -> Result<Zeroizing<Vec<u
     run(command, None)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn discard_vault(reference: &str) -> Result<(), String> {
+    if !valid_id(reference) { return Err("Invalid protected credential.".into()); }
+    let scope = Scope::Vault;
+    let mut command = Command::new("secret-tool");
+    command.args(["clear", "application", scope.service(), "credential", reference, "target", scope.binding()]);
+    run(command, None).map(drop)
+}
+
 #[cfg(windows)]
 fn dpapi(input: &[u8], binding: &str, protect: bool) -> Result<Zeroizing<Vec<u8>>, String> {
     use std::ptr::{null, null_mut};

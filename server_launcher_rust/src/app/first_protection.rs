@@ -2,7 +2,7 @@
 //! and the normal password gate. No password crosses a process boundary.
 use super::{
     cold_close::NewPassword,
-    storage_backup::{inspect_first_protection, review_first_protection, BackupPreview},
+    storage_backup::{inspect_first_protection, review_first_protection, BackupPreview, MigrationTrust},
     AppSettingsStorage, ConfigFile, LauncherApp,
 };
 use eframe::egui::{self, Context, Ui, ViewportCommand};
@@ -122,7 +122,7 @@ fn read_stamp(mut ticket: File) -> io::Result<Stamp> {
     Ok(stamp)
 }
 
-fn root_and_environment(path: &Path) -> Result<(ConfigRoot, LocalDependencies), String> {
+fn root_and_environment() -> Result<(ConfigRoot, LocalDependencies), String> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|home| home.is_absolute())
@@ -135,21 +135,19 @@ fn root_and_environment(path: &Path) -> Result<(ConfigRoot, LocalDependencies), 
     let ConfigRootResolution::Resolved(root) = selected else {
         return Err(UNAVAILABLE.into());
     };
-    let dependencies = LocalDependencies::new(path, &home);
+    let dependencies = LocalDependencies::new(&home);
     dependencies.check()?;
     Ok((root, dependencies))
 }
 
 #[derive(Clone)]
 struct LocalDependencies {
-    trust: PathBuf,
     autostart: PathBuf,
 }
 
 impl LocalDependencies {
-    fn new(legacy: &Path, home: &Path) -> Self {
+    fn new(home: &Path) -> Self {
         Self {
-            trust: legacy.with_file_name("rdp-trust"),
             autostart: home.join(".config/autostart/server_launcher.desktop"),
         }
     }
@@ -157,9 +155,6 @@ impl LocalDependencies {
     fn check(&self) -> Result<(), String> {
         fn absent(path: &Path) -> bool {
             matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
-        }
-        if !absent(&self.trust) {
-            return Err("A legacy remote desktop trust store is present or cannot be verified. First-time protection was not started.".into());
         }
         if !absent(&self.autostart) {
             return Err("Turn off Start at login and check that the startup entry is accessible before reviewing protection.".into());
@@ -199,26 +194,63 @@ impl LauncherApp {
             return;
         }
         ui.add_space(8.0);
-        ui.label("Eligible local profiles can encrypt their active settings. Restarting opens a review before anything is changed.");
-        if ui.button("Restart to review protection").clicked() {
+        ui.label("Checks your saved settings and login bindings, then opens a separate review to set your startup password.");
+        if ui.button("Migrate legacy JSON to vault").clicked() {
             self.cold_close.first_use.error = self.restart_for_first_protection(ui.ctx()).err();
         }
         if let Some(reason) = &self.cold_close.first_use.error {
             ui.label(reason);
         }
+        if self.config_path.parent().is_some_and(|directory| {
+            fs::symlink_metadata(directory).is_ok_and(|metadata| {
+                metadata.is_dir() && metadata.mode() & 0o7777 != 0o700
+            })
+        }) && ui.button("Make profile folder private").clicked() {
+            let confirmed = rfd::MessageDialog::new()
+                .set_title("Make the profile folder private?")
+                .set_description("Give only your Linux account access to the Server Launcher profile folder. This changes the folder permissions to 0700 and keeps the settings files as they are.")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show() == rfd::MessageDialogResult::Yes;
+            if confirmed {
+                match self.make_legacy_directory_private() {
+                    Ok(()) => self.cold_close.first_use.error = None,
+                    Err(reason) => self.cold_close.first_use.error = Some(reason),
+                }
+            }
+        }
     }
 
-    fn restart_for_first_protection(&mut self, ctx: &Context) -> Result<(), String> {
+    fn make_legacy_directory_private(&self) -> Result<(), String> {
+        if !self.settings_storage.is_legacy() || self.config_path != ConfigFile::default_path() {
+            return Err(UNAVAILABLE.into());
+        }
+        let ConfigRootResolution::Resolved(root) = ConfigRoot::resolve(
+            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+            std::env::var_os("HOME").as_deref(),
+        ).map_err(|_| UNAVAILABLE)? else {
+            return Err(UNAVAILABLE.into());
+        };
+        root.make_legacy_directory_private().map_err(|_| {
+            "Could not make the profile folder private. Verify that you own the folder and that servers.json is a private, regular file.".into()
+        })
+    }
+
+    fn check_first_protection(&self) -> Result<Stamp, String> {
+        if self.config_load_error.is_some() {
+            return Err("Resolve the settings load error before checking protection eligibility.".into());
+        }
         if !matches!(self.settings_storage, AppSettingsStorage::Legacy(_))
-            || self.config_load_error.is_some()
             || self.config_path != ConfigFile::default_path()
         {
             return Err(UNAVAILABLE.into());
         }
+        let (root, _) = root_and_environment()?;
+        inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))
+    }
+
+    fn restart_for_first_protection(&mut self, ctx: &Context) -> Result<(), String> {
+        let stamp = self.check_first_protection()?;
         self.idle_desktop(ctx)?;
-        let (root, _) = root_and_environment(&self.config_path)?;
-        let stamp =
-            inspect_first_protection(&root, &self.build_config_snapshot(self.ssh_hosts.clone()))?;
         self.seal_desktop(ctx)?;
         self.cold_close.first_use.pending = Some(stamp);
         Ok(())
@@ -243,15 +275,12 @@ pub(crate) fn run(
         return Err(window_error(UNAVAILABLE));
     }
     let stamp = read_ticket(args).map_err(window_error)?;
-    let path = ConfigFile::default_path();
-    let review = root_and_environment(&path).and_then(|(root, dependencies)| {
-        let (review, preview) = review_first_protection(root, &stamp)?;
-        Ok(Review::new(review, preview, dependencies))
-    });
+    let review = open_review(&stamp);
     let output = Rc::new(Cell::new(false));
     let accepted = output.clone();
     let scratch = tempfile::tempdir().map_err(window_error)?;
     let options = eframe::NativeOptions {
+        event_loop_builder: crate::launcher_event_loop_builder(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([530.0, 365.0])
             .with_min_inner_size([340.0, 260.0]),
@@ -262,20 +291,42 @@ pub(crate) fn run(
     eframe::run_native(
         "Review settings protection",
         options,
-        Box::new(move |_| {
+        Box::new(move |cc| {
+            style_vault_window(&cc.egui_ctx);
+            let retry_stamp = review.is_err().then_some(stamp);
             let phase = match review {
                 Ok(review) => Phase::Review(Box::new(review)),
                 Err(reason) => Phase::Refused(reason),
             };
-            Ok(Box::new(SetupWindow { phase, accepted }))
+            Ok(Box::new(SetupWindow { phase, accepted, retry_stamp }))
         }),
     )?;
     Ok(output.get())
 }
 
+fn open_review(stamp: &Stamp) -> Result<Review, String> {
+    let (root, dependencies) = root_and_environment()?;
+    let (review, preview, trust) = review_first_protection(root, stamp)?;
+    Ok(Review::new(review, preview, trust, dependencies))
+}
+
+pub(super) fn style_vault_window(ctx: &egui::Context) {
+    // Appearance settings are encrypted until unlock, so use the default theme.
+    let palette = crate::theme::ThemeMode::Dark.palette();
+    palette.apply_to_context(ctx);
+    let mut style = (*ctx.style()).clone();
+    style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
+    style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 8.0);
+    ctx.set_style(style);
+}
+
 struct Review {
     review: ReviewedMigration,
     preview: BackupPreview,
+    trust: MigrationTrust,
     password: Option<NewPassword>,
     expires: Instant,
     dependencies: LocalDependencies,
@@ -285,11 +336,13 @@ impl Review {
     fn new(
         review: ReviewedMigration,
         preview: BackupPreview,
+        trust: MigrationTrust,
         dependencies: LocalDependencies,
     ) -> Self {
         Self {
             review,
             preview,
+            trust,
             dependencies,
             password: None,
             expires: Instant::now() + REVIEW_TIMEOUT,
@@ -307,6 +360,9 @@ enum Phase {
 struct SetupWindow {
     phase: Phase,
     accepted: Rc<Cell<bool>>,
+    // Only initial review failures may retry. A failed activation can
+    // leave staged evidence that needs a normal authenticated reopen.
+    retry_stamp: Option<Stamp>,
 }
 
 impl SetupWindow {
@@ -320,6 +376,7 @@ impl SetupWindow {
             review,
             password: Some(password),
             dependencies,
+            trust,
             ..
         } = *form
         else {
@@ -329,6 +386,7 @@ impl SetupWindow {
             .name("First protection".into())
             .spawn(move || {
                 dependencies.check()?;
+                trust.verify()?;
                 review.confirm(password.value().ok_or(UNAVAILABLE)?)
             }) {
             Ok(thread) => Phase::Saving(thread),
@@ -357,11 +415,14 @@ impl SetupWindow {
                 }
                 let counts = &form.preview;
                 ui.label(format!(
-                    "{} local servers · {} scripts · {} saved commands · {} package downloads",
-                    counts.servers, counts.scripts, counts.saved_commands, counts.downloads
+                    "{} servers · {} SSH hosts · {} scripts · {} saved commands · {} package downloads",
+                    counts.servers, counts.ssh_hosts, counts.scripts, counts.saved_commands, counts.downloads
                 ));
+                if form.trust.count() != 0 {
+                    ui.label(format!("{} verified RDP trust records will be kept in the vault.", form.trust.count()));
+                }
                 ui.label("This encrypts the active settings and creates a separate encrypted copy of the original. Your existing servers.json stays on disk unchanged and readable. Logs and other files are not encrypted.");
-                ui.label("Protected profiles use encrypted backups instead of JSON import or export and cannot save remote login credentials.");
+                ui.label("Verified remote passwords are copied into the encrypted vault. Existing system credential entries remain available for the migration archive.");
                 ui.label("Both encrypted files start with this password. Changing the vault password later does not change the original archive password.");
                 if paused {
                     ui.label("Focus this window to continue.");
@@ -428,9 +489,22 @@ impl SetupWindow {
                 ui.label(
                     "The original settings were retained. Check the profile before reopening.",
                 );
-                if ui.button("Close").clicked() {
-                    close(&ctx);
-                }
+                ui.horizontal(|ui| {
+                    if let Some(stamp) = self.retry_stamp {
+                        if ui.button("Retry review").clicked() {
+                            self.phase = match open_review(&stamp) {
+                                Ok(review) => {
+                                    self.retry_stamp = None;
+                                    Phase::Review(Box::new(review))
+                                }
+                                Err(reason) => Phase::Refused(reason),
+                            };
+                        }
+                    }
+                    if ui.button("Close").clicked() {
+                        close(&ctx);
+                    }
+                });
             }
         }
     }
@@ -442,7 +516,9 @@ impl eframe::App for SetupWindow {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none()
+            .fill(crate::theme::ThemeMode::Dark.palette().bg_app)
+            .inner_margin(egui::Margin::same(20.0))).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| self.show(ui));
         });
     }

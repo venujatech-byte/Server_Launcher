@@ -81,7 +81,7 @@ impl LauncherApp {
                                 .fill(p.accent)
                                 .rounding(Rounding::same(6.0));
                             if ui.add(btn_apk).hover_tip("Select .apk from host PC and install to device").clicked() {
-                                if let Some(path) = rfd::FileDialog::new().add_filter("Android APK (*.apk)", &["apk"]).pick_file() {
+                                if let Some(path) = crate::file_picker::FileDialog::new().add_filter("Android APK (*.apk)", &["apk"]).pick_file() {
                                     match crate::adb::install_apk(&serial, &path) {
                                         Ok(_) => self.adb_status_msg = Some(("APK installed successfully".to_string(), false, Instant::now())),
                                         Err(e) => self.adb_status_msg = Some((format!("APK install error: {}", e), true, Instant::now())),
@@ -94,7 +94,7 @@ impl LauncherApp {
                                 .fill(p.bg_button)
                                 .rounding(Rounding::same(6.0));
                             if ui.add(btn_push).hover_tip("Select local file and push to current folder on device").clicked() {
-                                if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                if let Some(path) = crate::file_picker::FileDialog::new().pick_file() {
                                     let dest = format!("{}/{}", self.adb_file_current_path.trim_end_matches('/'), path.file_name().unwrap_or_default().to_string_lossy());
                                     match crate::adb::push_file(&serial, &path, &dest) {
                                         Ok(_) => {

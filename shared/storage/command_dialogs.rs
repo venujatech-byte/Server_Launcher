@@ -6,7 +6,7 @@ impl LauncherApp {
             self.saved_command_status_msg = Some(Self::document_status(Err(error)));
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::file_picker::FileDialog::new()
             .set_title("Export Saved Commands")
             .set_file_name("saved_commands.json")
             .add_filter("JSON Files (*.json)", &["json"])
@@ -24,7 +24,7 @@ impl LauncherApp {
             self.saved_command_status_msg = Some(Self::document_status(Err(error)));
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = crate::file_picker::FileDialog::new()
             .set_title("Import Saved Commands")
             .add_filter("JSON Files (*.json)", &["json"])
             .pick_file() else { return; };

@@ -7,7 +7,7 @@ impl LauncherApp {
                 palette,
                 &format!("{} Log storage", SettingsTab::Logs.icon()),
             );
-            ui.checkbox(&mut self.log_settings.save_to_file, "Save logs to file");
+            kit::switch(ui, &mut self.log_settings.save_to_file, "Save logs to file", None, palette);
             if !self.log_settings.save_to_file {
                 panel_help(ui, palette, "New logs are kept until the app closes.");
             }
@@ -37,6 +37,22 @@ impl LauncherApp {
                             }
                         });
                 });
+                panel_control(ui, palette, "Keep saved logs for", None, |ui| {
+                    egui::ComboBox::from_id_salt("log_retention")
+                        .selected_text(if self.log_settings.retention_days == 0 { "Until rotated".into() } else { format!("{} days", self.log_settings.retention_days) })
+                        .show_ui(ui, |ui| {
+                            for days in [0, 1, 7, 14, 30, 90, 365] {
+                                let label = if days == 0 { "Until rotated".into() } else { format!("{days} days") };
+                                ui.selectable_value(&mut self.log_settings.retention_days, days, label);
+                            }
+                        });
+                });
+                panel_help(ui, palette, "File size and count limits apply per PC.");
+            });
+        });
+        settings_card(ui, palette, |ui| {
+            panel_title(ui, palette, "Log coverage");
+            ui.add_enabled_ui(self.log_settings.save_to_file, |ui| {
                 crate::launcher_logs_view::persistence_filters(ui, &mut self.log_settings);
             });
         });
@@ -47,7 +63,7 @@ impl LauncherApp {
                 palette,
                 "Open the folder to review or copy existing log files.",
             );
-            if ui.button("Open logs folder").clicked() {
+            if kit::secondary_button(ui, format!("{} Open logs folder", crate::lucide::FOLDER), palette).clicked() {
                 if let Some(folder) = crate::launcher_logs::folder() {
                     launcher_core::runtime_work::spawn(move || {
                         #[cfg(windows)]

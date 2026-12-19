@@ -19,20 +19,20 @@ impl ThemeMode {
     pub fn all() -> &'static [ThemeMode] {
         &[
             ThemeMode::Dark,
+            ThemeMode::Light,
+            ThemeMode::Gtk4,
             ThemeMode::NocturnalCommand,
             ThemeMode::CatppuccinMocha,
             ThemeMode::CatppuccinLatte,
-            ThemeMode::Light,
             ThemeMode::Dracula,
             ThemeMode::Nord,
             ThemeMode::TokyoNight,
-            ThemeMode::Gtk4,
         ]
     }
 
     pub fn name(&self) -> &'static str {
         match self {
-            ThemeMode::Dark => "Dark (Midnight)",
+            ThemeMode::Dark => "Dark Mode",
             ThemeMode::NocturnalCommand => "Nocturnal Command (M3)",
             ThemeMode::CatppuccinMocha => "Catppuccin Mocha",
             ThemeMode::CatppuccinLatte => "Catppuccin Latte",
@@ -40,7 +40,7 @@ impl ThemeMode {
             ThemeMode::Dracula => "Dracula",
             ThemeMode::Nord => "Nord",
             ThemeMode::TokyoNight => "Tokyo Night",
-            ThemeMode::Gtk4 => "GTK4 / System (Follow Desktop)",
+            ThemeMode::Gtk4 => "System",
         }
     }
 
@@ -220,7 +220,7 @@ impl ThemeMode {
                 bg_card_hover: Color32::from_rgb(232, 235, 242),
                 bg_card_active: Color32::from_rgb(215, 222, 238),
                 bg_subtle: Color32::from_rgb(220, 224, 232),    // Crust
-                bg_input: Color32::from_rgb(255, 255, 255),
+                bg_input: Color32::from_rgb(241, 245, 249),
                 bg_button: Color32::from_rgb(204, 208, 218),    // Surface0 #ccd0da
                 bg_button_hover: Color32::from_rgb(188, 192, 204), // Surface1 #bcc0cc
                 border: Color32::TRANSPARENT,
@@ -427,17 +427,7 @@ fn gtk4_system_palette() -> ThemePalette {
     } else {
         ThemeMode::Light.palette()
     };
-    let bg = p.bg_app;
-    p.is_dark = style.dark;
-    p.accent = style.accent;
-    p.accent_hover = mix_color(style.accent, Color32::WHITE, 0.18);
-    p.accent_light = mix_color(style.accent, Color32::WHITE, 0.38);
-    p.accent_subtle = mix_color(style.accent, bg, 0.86);
-    p.accent_text = if luminance(style.accent) > 150.0 {
-        Color32::from_rgb(0x11, 0x11, 0x17)
-    } else {
-        Color32::WHITE
-    };
+    p.apply_accent(style.accent);
     p
 }
 
@@ -611,6 +601,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
 
 pub fn parse_hex_color(hex: &str) -> Option<Color32> {
     let s = hex.trim().trim_start_matches('#');
+    if !s.is_ascii() { return None; }
     if s.len() == 6 {
         let r = u8::from_str_radix(&s[0..2], 16).ok()?;
         let g = u8::from_str_radix(&s[2..4], 16).ok()?;
@@ -640,7 +631,7 @@ impl ThemePalette {
     pub fn apply_accent(&mut self, accent: Color32) {
         let bg = self.bg_app;
         self.accent = accent;
-        self.accent_hover = mix_color(accent, Color32::WHITE, 0.18);
+        self.accent_hover = mix_color(accent, if self.is_dark { Color32::WHITE } else { Color32::BLACK }, 0.18);
         self.accent_light = mix_color(accent, Color32::WHITE, 0.38);
         self.accent_subtle = mix_color(accent, bg, 0.86);
         self.accent_text = if luminance(accent) > 150.0 {
@@ -648,6 +639,14 @@ impl ThemePalette {
         } else {
             Color32::WHITE
         };
+    }
+
+    pub fn apply_to_context(&self, ctx: &egui::Context) {
+        let mut style = (*ctx.style()).clone();
+        style.visuals = self.egui_visuals();
+        ctx.set_theme(if self.is_dark { egui::Theme::Dark } else { egui::Theme::Light });
+        ctx.set_style(style);
+        ctx.request_repaint();
     }
 
     pub fn egui_visuals(&self) -> Visuals {
@@ -670,26 +669,30 @@ impl ThemePalette {
         }
 
         visuals.widgets.inactive.bg_fill = self.bg_button;
+        visuals.widgets.inactive.weak_bg_fill = self.bg_button;
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.text_secondary);
         visuals.widgets.inactive.bg_stroke = Stroke::NONE;
         visuals.widgets.inactive.rounding = Rounding::same(8.0);
 
         visuals.widgets.hovered.bg_fill = self.bg_button_hover;
+        visuals.widgets.hovered.weak_bg_fill = self.bg_button_hover;
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
         visuals.widgets.hovered.bg_stroke = Stroke::NONE;
         visuals.widgets.hovered.rounding = Rounding::same(8.0);
 
         visuals.widgets.active.bg_fill = self.accent;
+        visuals.widgets.active.weak_bg_fill = self.accent;
         visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, self.accent_text);
         visuals.widgets.active.bg_stroke = Stroke::NONE;
         visuals.widgets.active.rounding = Rounding::same(8.0);
 
         visuals.widgets.open.bg_fill = self.bg_card;
+        visuals.widgets.open.weak_bg_fill = self.bg_card;
         visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, self.text_primary);
         visuals.widgets.open.bg_stroke = Stroke::NONE;
 
         visuals.selection.bg_fill = self.accent;
-        visuals.selection.stroke = Stroke::NONE;
+        visuals.selection.stroke = Stroke::new(1.0_f32, self.accent_text);
 
         visuals.override_text_color = Some(self.text_primary);
         // Make hint/placeholder text in TextEdit inputs a visible light grey
@@ -704,6 +707,20 @@ impl ThemePalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_light_and_dark_preserves_style_and_selects_correct_theme() {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.spacing.button_padding.x = 11.0);
+        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Dark] {
+            let palette = mode.palette();
+            palette.apply_to_context(&ctx);
+            assert_eq!(ctx.style().visuals.dark_mode, palette.is_dark);
+            assert_eq!(ctx.style().visuals.widgets.inactive.weak_bg_fill, palette.bg_button);
+            assert_eq!(ctx.style().spacing.button_padding.x, 11.0);
+        }
+        assert_eq!(&ThemeMode::all()[..3], &[ThemeMode::Dark, ThemeMode::Light, ThemeMode::Gtk4]);
+    }
 
     #[test]
     fn test_all_themes_generate_visuals() {

@@ -23,10 +23,11 @@ pub(crate) fn run_protected_direct(
     host: SshRemoteHost,
     settings: RemoteDesktopSettings,
     theme: &str,
+    protocol: DesktopProtocol,
     authority: Arc<super::session::protected_direct::Client>,
 ) -> eframe::Result<()> {
     let id = host.id.clone();
-    run_selected((Some(host), settings), &id, DesktopProtocol::Rdp,
+    run_selected((Some(host), settings), &id, protocol,
         ConnectionSource::ProtectedDirect(authority), theme, false)
 }
 
@@ -121,7 +122,7 @@ fn run_selected(
         &title,
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(palette.egui_visuals());
+            palette.apply_to_context(&cc.egui_ctx);
             crate::lucide::setup_lucide_font(&cc.egui_ctx);
             let focus = Arc::new(AtomicBool::new(false));
             let closed = Arc::new(AtomicBool::new(false));

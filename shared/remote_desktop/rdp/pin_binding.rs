@@ -52,3 +52,15 @@ pub(crate) fn endpoint(host: &SshRemoteHost, route: Route) -> Result<String, Str
     hash.update(profile.port.to_le_bytes());
     Ok(format!("{:x}", hash.finalize()))
 }
+
+/// Legacy SSH pins authenticated the certificate for a saved SSH profile
+/// without recording the forwarded listener. Preserve that pin separately
+/// from exact-target pins so a changed target never bypasses the old pin.
+pub(crate) fn legacy_tunnel(host: &SshRemoteHost) -> Option<String> {
+    let profile = host.rdp.as_ref().filter(|p| p.enabled && p.tunnel_via_ssh && p.gateway.trim().is_empty() && p.port != 0)?;
+    let mut hash = Sha256::new();
+    hash.update(b"server-launcher/protected-rdp-legacy-tunnel/v1");
+    hash.update(ssh_credentials::binding(host).as_bytes());
+    hash.update(profile.port.to_le_bytes());
+    Some(format!("{:x}", hash.finalize()))
+}

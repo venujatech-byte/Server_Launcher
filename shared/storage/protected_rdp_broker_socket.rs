@@ -1,6 +1,7 @@
 //! Linux unnamed datagram custody. Kernel messages identify
 //! the actual sending process, not just the original socketpair creator.
 use crate::remote_desktop::trust::PinStore;
+use zeroize::Zeroizing;
 use std::{
     io,
     mem::{size_of, size_of_val, zeroed},
@@ -12,7 +13,8 @@ use std::{
     time::Duration,
 };
 
-const CAP: usize = 1 + 64 + 64; // Tag and two exact SHA-256 digests.
+const CAP: usize = 1 + 4096; // Tag and a bounded credential or two digests.
+pub(crate) const MAX_PASSWORD: usize = CAP - 1;
 pub(super) const LOOKUP: u8 = 1;
 pub(super) const REMEMBER: u8 = 2;
 pub(super) const MISSING: u8 = 3;
@@ -25,6 +27,11 @@ const CANCEL: u8 = 9;
 const STAGED: u8 = 10;
 const CANCELLED: u8 = 11;
 const REPLACE: u8 = 12;
+const LOGIN: u8 = 13;
+const PASSWORD: u8 = 14;
+const SSH_PASSWORD: u8 = 15;
+const VNC_PASSWORD: u8 = 16;
+const HAS_LOGIN: u8 = 17;
 
 pub(crate) type Approval = [u8; 16];
 
@@ -46,6 +53,10 @@ pub(crate) enum PinRequest {
     Replace { previous: String, presented: String },
     Confirm(Approval),
     Cancel(Approval),
+    Login(String),
+    SshPassword,
+    VncPassword,
+    HasLogin,
 }
 
 impl PinRequest {
@@ -63,6 +74,10 @@ impl PinRequest {
             }
             [CONFIRM, ticket @ ..] => Ok(Self::Confirm(ticket.try_into().map_err(|_| refuse())?)),
             [CANCEL, ticket @ ..] => Ok(Self::Cancel(ticket.try_into().map_err(|_| refuse())?)),
+            [LOGIN, hash @ ..] => Ok(Self::Login(checked_hash(hash)?)),
+            [SSH_PASSWORD] => Ok(Self::SshPassword),
+            [VNC_PASSWORD] => Ok(Self::VncPassword),
+            [HAS_LOGIN] => Ok(Self::HasLogin),
             _ => Err(refuse()),
         }
     }
@@ -75,18 +90,20 @@ pub(crate) enum PinReply {
     Denied,
     Staged(Approval),
     Cancelled,
+    Password(Zeroizing<String>),
 }
 
 impl PinReply {
-    pub(super) fn encode(self) -> Vec<u8> {
-        match self {
+    pub(super) fn encode(self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(match self {
             Self::Missing => vec![MISSING],
             Self::Stored(pin) => frame(PIN, &pin),
             Self::Saved => vec![SAVED],
             Self::Denied => vec![DENIED],
             Self::Staged(ticket) => tagged(STAGED, &ticket),
             Self::Cancelled => vec![CANCELLED],
-        }
+            Self::Password(password) => tagged(PASSWORD, password.as_bytes()),
+        })
     }
 }
 
@@ -127,10 +144,42 @@ impl ClientPins {
         }
     }
 
-    fn exchange(&self, request: &[u8]) -> io::Result<Vec<u8>> {
+    fn exchange(&self, request: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
         let socket = self.socket.lock().map_err(|_| refuse())?;
         send(&socket, request)?;
         receive(&socket, self.parent)
+    }
+
+    fn password(&self, request: &[u8]) -> io::Result<Option<Zeroizing<String>>> {
+        let reply = self.exchange(request)?;
+        match reply.as_slice() {
+            [PASSWORD, text @ ..] if !text.is_empty() => {
+                let text = std::str::from_utf8(text).map_err(|_| refuse())?;
+                Ok(Some(Zeroizing::new(text.to_owned())))
+            }
+            [MISSING] => Ok(None),
+            _ => Err(refuse()),
+        }
+    }
+
+    pub(super) fn login(&self, pin: &str) -> io::Result<Option<Zeroizing<String>>> {
+        self.password(&frame(LOGIN, pin))
+    }
+
+    pub(super) fn ssh_password(&self) -> io::Result<Option<Zeroizing<String>>> {
+        self.password(&[SSH_PASSWORD])
+    }
+
+    pub(super) fn vnc_password(&self) -> io::Result<Option<Zeroizing<String>>> {
+        self.password(&[VNC_PASSWORD])
+    }
+
+    pub(super) fn has_login(&self) -> io::Result<bool> {
+        match self.exchange(&[HAS_LOGIN])?.as_slice() {
+            [SAVED] => Ok(true),
+            [MISSING] => Ok(false),
+            _ => Err(refuse()),
+        }
     }
 
     pub(super) fn stage(&self, previous: Option<&str>, fingerprint: &str) -> io::Result<Approval> {
@@ -150,7 +199,7 @@ impl ClientPins {
 
     pub(super) fn answer(&self, ticket: Approval, confirm: bool) -> io::Result<()> {
         let (command, expected) = if confirm { (CONFIRM, SAVED) } else { (CANCEL, CANCELLED) };
-        if self.exchange(&tagged(command, &ticket))? == [expected] { Ok(()) } else { Err(refuse()) }
+        if self.exchange(&tagged(command, &ticket))?.as_slice() == [expected] { Ok(()) } else { Err(refuse()) }
     }
 }
 
@@ -211,8 +260,8 @@ pub(super) fn send(sock: &UnixDatagram, frame: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn receive(sock: &UnixDatagram, pid: u32) -> io::Result<Vec<u8>> {
-    let mut frame = [0u8; CAP];
+pub(super) fn receive(sock: &UnixDatagram, pid: u32) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut frame = Zeroizing::new(vec![0u8; CAP]);
     let mut control = [0usize; 16];
     let mut iov = libc::iovec {
         iov_base: frame.as_mut_ptr().cast(),
@@ -270,7 +319,8 @@ pub(super) fn receive(sock: &UnixDatagram, pid: u32) -> io::Result<Vec<u8>> {
     {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    Ok(frame[..len as usize].to_vec())
+    frame.truncate(len as usize);
+    Ok(frame)
 }
 
 #[test]

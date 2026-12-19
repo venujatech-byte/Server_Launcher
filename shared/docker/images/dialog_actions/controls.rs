@@ -59,7 +59,7 @@ impl ImageActions {
                 }
             }
             if action(ui, crate::lucide::DOWNLOAD, "Export", VERIFY) {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::file_picker::FileDialog::new()
                     .set_file_name("image.tar")
                     .add_filter("Docker image archive", &["tar"])
                     .save_file()

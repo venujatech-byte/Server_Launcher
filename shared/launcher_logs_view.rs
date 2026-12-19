@@ -48,7 +48,6 @@ fn viewport_id() -> egui::ViewportId {
 type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
-    #[cfg(target_os = "linux")]
     pub(crate) fn idle_for_close(&self) -> bool {
         self.state.try_lock().is_ok_and(|s| !s.open)
     }
@@ -1931,7 +1930,7 @@ impl Viewer {
                 self.export_task = Some(receiver);
                 let ctx = ui.ctx().clone();
                 launcher_core::runtime_work::spawn(move || {
-                    if let Some(path) = rfd::FileDialog::new()
+                    if let Some(path) = crate::file_picker::FileDialog::new()
                         .set_file_name(format!("launcher-logs.{format}"))
                         .add_filter(format, &[format])
                         .save_file()
@@ -2674,27 +2673,6 @@ mod tests {
 }
 
 pub(crate) fn persistence_filters(ui: &mut Ui, settings: &mut launcher_logs::LogSettings) {
-    ui.horizontal(|ui| {
-        ui.label("Keep saved logs for");
-        egui::ComboBox::from_id_salt("log_retention")
-            .selected_text(if settings.retention_days == 0 {
-                "Until rotated".into()
-            } else {
-                format!("{} days", settings.retention_days)
-            })
-            .show_ui(ui, |ui| {
-                for days in [0, 1, 7, 14, 30, 90, 365] {
-                    let caption = if days == 0 {
-                        "Until rotated".into()
-                    } else {
-                        format!("{days} days")
-                    };
-                    ui.selectable_value(&mut settings.retention_days, days, caption);
-                }
-            });
-    });
-    ui.label(RichText::new("File size and count limits apply per PC.").weak());
-    ui.add_space(4.0);
     ui.label("PCs to save");
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut settings.save_local, "This PC");

@@ -46,6 +46,11 @@ pub struct ConfigRoot {
 }
 
 impl ConfigRoot {
+    /// The canonical name below this root. Callers still need a lease to read it.
+    pub fn legacy_settings_path(&self) -> PathBuf {
+        self.path.join("server-launcher").join("servers.json")
+    }
+
     pub fn resolve(xdg: Option<&OsStr>, home: Option<&OsStr>) -> io::Result<ConfigRootResolution> {
         let Some(path) = linux_config_home(xdg, home) else {
             return Ok(ConfigRootResolution::NoAbsoluteSelection);

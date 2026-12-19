@@ -495,6 +495,10 @@ pub(crate) fn close_for_update(ctx: &egui::Context) {
     }
 }
 
+pub(crate) fn exit_pending() -> bool {
+    PENDING.lock().unwrap().is_some()
+}
+
 pub(crate) fn cancel_install(ctx: &egui::Context) {
     if PENDING.lock().unwrap().take().is_some() {
         if let Some(state) =

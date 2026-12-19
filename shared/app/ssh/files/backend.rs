@@ -63,11 +63,17 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                 }),
             (Job::DesktopUploadTo(paths, directory), Some(proof)) => (|| {
                 let mut host = host;
-                if let Some(reference) = &host.credential_ref {
-                    host.password = crate::ssh_credentials::load(
-                        reference,
-                        &crate::ssh_credentials::binding(&host),
-                    )?;
+                #[cfg(target_os = "linux")]
+                let protected = crate::ssh_credentials::protected_password(&host).transpose()?.is_some();
+                #[cfg(not(target_os = "linux"))]
+                let protected = false;
+                if !protected {
+                    if let Some(reference) = &host.credential_ref {
+                        host.password = crate::ssh_credentials::load(
+                            reference,
+                            &crate::ssh_credentials::binding(&host),
+                        )?;
+                    }
                 }
                 transfers::run(
                     &host,
@@ -84,11 +90,17 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
             })(),
             (Job::DesktopClipboardDownload(paths, directory), Some(proof)) => (|| {
                 let mut host = host;
-                if let Some(reference) = &host.credential_ref {
-                    host.password = crate::ssh_credentials::load(
-                        reference,
-                        &crate::ssh_credentials::binding(&host),
-                    )?;
+                #[cfg(target_os = "linux")]
+                let protected = crate::ssh_credentials::protected_password(&host).transpose()?.is_some();
+                #[cfg(not(target_os = "linux"))]
+                let protected = false;
+                if !protected {
+                    if let Some(reference) = &host.credential_ref {
+                        host.password = crate::ssh_credentials::load(
+                            reference,
+                            &crate::ssh_credentials::binding(&host),
+                        )?;
+                    }
                 }
                 transfers::run(
                     &host,

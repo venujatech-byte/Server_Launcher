@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 #[path = "../../storage/protected_rdp_broker_socket.rs"]
 mod wire;
-pub(crate) use wire::{Approval, PinReply, PinRequest};
+pub(crate) use wire::{Approval, PinReply, PinRequest, MAX_PASSWORD};
 
 pub(crate) const AUTH_FD: &str = "SL_OWNED_RDP_FD";
 const JOIN: &[u8] = &[0x71];
@@ -41,23 +41,39 @@ fn refused() -> io::Error {
 }
 
 pub(crate) fn scope(host: &SshRemoteHost) -> io::Result<String> {
+    route_scope(host, DesktopProtocol::Rdp, None)
+}
+
+pub(crate) fn route_scope(host: &SshRemoteHost, protocol: DesktopProtocol, target: Option<std::net::IpAddr>) -> io::Result<String> {
+    if protocol == DesktopProtocol::Vnc {
+        let profile = host.vnc.as_ref().filter(|profile| profile.enabled).ok_or_else(refused)?;
+        if profile.tunnel_via_ssh != target.is_some() || !host.password.is_empty()
+            || profile.port == 0 || (!profile.username.trim().is_empty() && target.is_none()) {
+            return Err(refused());
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"ServerLauncher protected VNC v1");
+        hash.update(crate::ssh_credentials::binding(host).as_bytes());
+        hash.update(profile.port.to_le_bytes());
+        hash.update(target.map(|target| target.to_string()).unwrap_or_default().as_bytes());
+        return Ok(format!("{:x}", hash.finalize()));
+    }
     let profile = host
         .rdp
         .as_ref()
         .filter(|profile| profile.enabled)
         .ok_or_else(refused)?;
     if !host.password.is_empty()
-        || host.credential_ref.is_some()
-        || profile.credential_ref.is_some()
-        || profile.audio == crate::remote_desktop::profile::Audio::Ssh
+        || profile.tunnel_via_ssh != target.is_some()
     {
         return Err(io::Error::other(
-            "Protected direct RDP does not use a saved password or SSH audio.",
+            "Protected RDP requires the saved SSH route and no inline password.",
         ));
     }
-    pin_binding::endpoint(host, Route::Direct).map_err(|_| {
+    let route = target.map_or(Route::Direct, |address| Route::Ssh((address, profile.port).into()));
+    pin_binding::endpoint(host, route).map_err(|_| {
         io::Error::other(
-            "Protected RDP requires an exact direct endpoint without SSH or a gateway.",
+            "Protected RDP requires an exact endpoint without an RD Gateway.",
         )
     })
 }
@@ -67,6 +83,8 @@ pub(crate) struct Binding {
     pub(crate) home: PathBuf,
     pub(crate) revision: ProtectedRevision,
     pub(crate) scope: String,
+    pub(crate) protocol: DesktopProtocol,
+    pub(crate) target: Option<std::net::IpAddr>,
     // None: no accepted lookup; Some(None): vacant; Some(Some(pin)): exact
     // authenticated current digest observed by this child.
     pub(crate) observed_pin: Option<Option<String>>,
@@ -154,7 +172,7 @@ impl Sessions {
         ctx: &egui::Context,
     ) -> io::Result<()> {
         self.owned.ensure_admission()?;
-        let key = (launch.binding.id.clone(), DesktopProtocol::Rdp);
+        let key = (launch.binding.id.clone(), launch.binding.protocol);
         if self
             .open
             .get(&key)
@@ -166,7 +184,7 @@ impl Sessions {
         parent.set_read_timeout(Some(Duration::from_millis(25)))?;
         parent.set_write_timeout(Some(Duration::from_millis(25)))?;
         let (sender, receiver) = mpsc::sync_channel(1);
-        let seal = seal(&launch.frame, theme);
+        let seal = seal(&launch.frame, theme, launch.binding.target);
         let observe = observer(
             parent,
             seal,
@@ -186,7 +204,7 @@ impl Sessions {
         #[cfg(all(feature = "protected-startup-lab", debug_assertions))]
         let child_repaint = ctx.clone();
         let control = self.owned.start_observed(
-            || spawn(child, &launch.binding.id, theme),
+            || spawn(child, &launch.binding.id, theme, launch.binding.protocol, launch.binding.target),
             Some(launch.frame),
             Some(observe),
             move |out| {
@@ -297,11 +315,11 @@ fn observer(
             }
         }
         match wire::receive(&socket, pid) {
-            Ok(bytes) if phase == 0 && bytes == JOIN => {
+            Ok(bytes) if phase == 0 && bytes.as_slice() == JOIN => {
                 wire::send(&socket, &tagged(HELLO, seal))?;
                 phase = 1;
             }
-            Ok(bytes) if phase == 1 && bytes == tagged(READY, seal) => {
+            Ok(bytes) if phase == 1 && bytes.as_slice() == tagged(READY, seal) => {
                 phase = 2;
             }
             Ok(bytes) if phase == 2 => {
@@ -376,6 +394,8 @@ pub(crate) struct Client {
     store: wire::ClientPins,
     retired: std::sync::Mutex<bool>,
     attempt: std::sync::Mutex<()>,
+    protocol: DesktopProtocol,
+    target: Option<std::net::IpAddr>,
 }
 
 impl Client {
@@ -400,6 +420,21 @@ impl Client {
 
     pub(crate) fn exact_pin(&self) -> io::Result<String> { self.pin()?.ok_or_else(refused) }
 
+    pub(crate) fn protocol(&self) -> DesktopProtocol { self.protocol }
+    pub(crate) fn target(&self) -> Option<std::net::IpAddr> { self.target }
+    pub(crate) fn login_password(&self, pin: &str) -> io::Result<Option<Zeroizing<String>>> {
+        self.request(|store| store.login(pin))
+    }
+    pub(crate) fn has_login(&self) -> io::Result<bool> {
+        self.request(|store| store.has_login())
+    }
+    pub(crate) fn ssh_password(&self) -> io::Result<Option<Zeroizing<String>>> {
+        self.request(|store| store.ssh_password())
+    }
+    pub(crate) fn vnc_password(&self) -> io::Result<Option<Zeroizing<String>>> {
+        self.request(|store| store.vnc_password())
+    }
+
     pub(crate) fn stage(&self, fingerprint: &str) -> io::Result<Approval> {
         self.request(|store| store.stage(None, fingerprint))
     }
@@ -413,12 +448,14 @@ impl Client {
     }
 }
 
-fn seal(frame: &[u8], theme: &str) -> [u8; 32] {
+fn seal(frame: &[u8], theme: &str, target: Option<std::net::IpAddr>) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"ServerLauncher owned protected direct RDP v1");
     hash.update((frame.len() as u64).to_le_bytes());
     hash.update(frame);
     hash.update(theme.as_bytes());
+    hash.update([0]);
+    hash.update(target.map(|target| target.to_string()).unwrap_or_default().as_bytes());
     hash.finalize().into()
 }
 fn tagged(tag: u8, digest: [u8; 32]) -> [u8; 33] {
@@ -427,12 +464,13 @@ fn tagged(tag: u8, digest: [u8; 32]) -> [u8; 33] {
     packet
 }
 
-fn spawn(socket: UnixDatagram, id: &str, theme: &str) -> io::Result<std::process::Child> {
+fn spawn(socket: UnixDatagram, id: &str, theme: &str, protocol: DesktopProtocol, target: Option<std::net::IpAddr>) -> io::Result<std::process::Child> {
     let fd = socket.as_raw_fd();
     let parent = std::process::id();
     let mut command = Command::new(std::env::current_exe()?);
     command
-        .args(["--remote-session-stdin", id, "RDP", theme])
+        .args(["--remote-session-stdin", id, protocol.label(), theme])
+        .env("SL_OWNED_DESKTOP_TARGET", target.map(|target| target.to_string()).unwrap_or_default())
         .env(AUTH_FD, fd.to_string())
         .env_remove("SERVER_LAUNCHER_ASKPASS_HOST")
         .stdin(Stdio::piped())
@@ -477,13 +515,21 @@ fn spawn(socket: UnixDatagram, id: &str, theme: &str) -> io::Result<std::process
 
 pub(crate) fn admit_child(
     args: &[OsString],
-) -> io::Result<(SshRemoteHost, RemoteDesktopSettings, String, Arc<Client>)> {
+) -> io::Result<(SshRemoteHost, RemoteDesktopSettings, String, DesktopProtocol, Arc<Client>)> {
     let [flag, id, protocol, theme] = args else {
         return Err(refused());
     };
-    if flag != "--remote-session-stdin" || protocol != "RDP" {
+    if flag != "--remote-session-stdin" {
         return Err(refused());
     }
+    let protocol = match protocol.to_str() {
+        Some("RDP") => DesktopProtocol::Rdp,
+        Some("VNC") => DesktopProtocol::Vnc,
+        _ => return Err(refused()),
+    };
+    let target = std::env::var("SL_OWNED_DESKTOP_TARGET").map_err(|_| refused())?;
+    std::env::remove_var("SL_OWNED_DESKTOP_TARGET");
+    let target = if target.is_empty() { None } else { Some(target.parse().map_err(|_| refused())?) };
     let id = id.to_str().ok_or_else(refused)?;
     let theme = theme.to_str().ok_or_else(refused)?.to_owned();
     let fd = std::env::var(AUTH_FD)
@@ -524,12 +570,14 @@ pub(crate) fn admit_child(
     let parent = unsafe { libc::getppid() } as u32;
     wire::send(&socket, JOIN)?;
     let hello = wire::receive(&socket, parent)?;
-    let (host, settings) = bootstrap::read(&mut io::stdin().lock(), id, DesktopProtocol::Rdp)?;
-    let scope = scope(&host)?;
-    let frame =
-        bootstrap::encode_protected_credential_free(&host, DesktopProtocol::Rdp, &settings)?;
-    let binding = seal(&frame, &theme);
-    if hello != tagged(HELLO, binding) {
+    let (host, settings) = bootstrap::read(&mut io::stdin().lock(), id, protocol)?;
+    if crate::remote_desktop::credentials::references(&host).next().is_some() {
+        return Err(refused());
+    }
+    let scope = route_scope(&host, protocol, target)?;
+    let frame = bootstrap::encode_protected_owner(&host, protocol, &settings)?;
+    let binding = seal(&frame, &theme, target);
+    if hello.as_slice() != tagged(HELLO, binding) {
         return Err(refused());
     }
     wire::send(&socket, &tagged(READY, binding))?;
@@ -537,10 +585,13 @@ pub(crate) fn admit_child(
         host,
         settings,
         theme,
+        protocol,
         Arc::new(Client {
             store: wire::ClientPins::new(socket, scope),
             retired: std::sync::Mutex::new(false),
             attempt: std::sync::Mutex::new(()),
+            protocol,
+            target,
         }),
     ))
 }

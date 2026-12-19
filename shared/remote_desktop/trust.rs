@@ -95,6 +95,78 @@ pub(crate) fn remove_saved_pin(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
+/// Transfer only pins whose saved host still names the exact endpoint and
+/// whose route has an equivalent protected trust authority.
+#[cfg(target_os = "linux")]
+pub(crate) fn migration_pins(
+    config_path: &Path,
+    hosts: &[SshRemoteHost],
+) -> io::Result<std::collections::BTreeMap<String, String>> {
+    use std::os::{fd::AsRawFd, unix::fs::{MetadataExt, OpenOptionsExt}};
+
+    let path = config_path.with_file_name("rdp-trust");
+    let directory = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(&path)
+    {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(error),
+    };
+    let initial = directory.metadata()?;
+    // SAFETY: geteuid has no arguments and does not retain memory.
+    let uid = unsafe { libc::geteuid() };
+    let invalid = || io::Error::other("Legacy RDP trust contains an unverified pin or unsupported endpoint.");
+    if initial.uid() != uid || initial.mode() & 0o022 != 0 {
+        return Err(invalid());
+    }
+    // Use the held directory throughout enumeration and opens, even if its
+    // original name is exchanged while the review is reading pins.
+    let held = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let mut pins = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(held)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let host = hosts.iter()
+            .find(|host| pin_path(config_path, host).file_name() == Some(name.as_os_str()))
+            .ok_or_else(invalid)?;
+        let scope = if let Some(scope) = super::rdp::pin_binding::legacy_tunnel(host) {
+            scope
+        } else {
+            super::session::protected_direct::scope(host)?
+        };
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(entry.path())?;
+        let metadata = file.metadata()?;
+        regular_entry(&metadata, false)?;
+        if metadata.uid() != uid || metadata.mode() & 0o022 != 0 || metadata.nlink() != 1 {
+            return Err(invalid());
+        }
+        let fingerprint = read_fingerprint(&file)?;
+        let after = file.metadata()?;
+        if after.len() != metadata.len()
+            || after.ctime() != metadata.ctime()
+            || after.ctime_nsec() != metadata.ctime_nsec()
+            || pins.insert(scope, fingerprint).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let current = fs::symlink_metadata(&path)?;
+    if !current.is_dir()
+        || current.dev() != initial.dev()
+        || current.ino() != initial.ino()
+        || current.ctime() != initial.ctime()
+        || current.ctime_nsec() != initial.ctime_nsec()
+    {
+        return Err(invalid());
+    }
+    Ok(pins)
+}
+
 /// Pin I/O for an already selected endpoint. Only a missing pin permits
 /// the usual TLS policy; an unavailable store must not look like no pin.
 pub(crate) trait PinStore: Send + Sync {
@@ -315,7 +387,6 @@ fn entry_exists(path: &Path, directory: bool) -> io::Result<bool> {
 }
 
 fn read_pin(path: &Path) -> io::Result<Option<String>> {
-    use std::io::Read;
     if !entry_exists(store_path(path)?, true)? || !entry_exists(path, false)? {
         return Ok(None);
     }
@@ -333,13 +404,18 @@ fn read_pin(path: &Path) -> io::Result<Option<String>> {
     }
     let file = options.read(true).open(path)?;
     regular_entry(&file.metadata()?, false)?;
+    read_fingerprint(&file).map(Some)
+}
+
+fn read_fingerprint(file: &fs::File) -> io::Result<String> {
+    use std::io::Read;
     let mut value = String::new();
     file.take(67).read_to_string(&mut value)?;
     let value = value.strip_suffix("\r\n").or_else(|| value.strip_suffix('\n')).unwrap_or(&value);
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(io::Error::other("Invalid RDP certificate fingerprint."));
     }
-    Ok(Some(value.to_ascii_lowercase()))
+    Ok(value.to_ascii_lowercase())
 }
 
 #[cfg(any(test, all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
@@ -501,5 +577,52 @@ mod tests {
         let store = dir.path().join("rdp-trust");
         symlink(dir.path(), &store).unwrap();
         assert!(read_pin(&store.join("pin")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn migration_matches_exact_direct_host_and_rejects_unmatched_or_linked_pins() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("servers.json");
+        let mut host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Test host","host":"example.test","rdp":{"enabled":true}}"#,
+        ).unwrap();
+        let pin = pin_path(&config, &host);
+        let scope = super::super::session::protected_direct::scope(&host).unwrap();
+        let fingerprint = "a".repeat(64);
+        fs::create_dir_all(pin.parent().unwrap()).unwrap();
+        fs::write(&pin, &fingerprint).unwrap();
+        assert_eq!(
+            migration_pins(&config, std::slice::from_ref(&host)).unwrap(),
+            [(scope, fingerprint)].into(),
+        );
+        let original = host.host.clone();
+        host.host = "different.test".into();
+        assert!(migration_pins(&config, std::slice::from_ref(&host)).is_err());
+        host.host = original;
+        let outside = dir.path().join("outside");
+        fs::rename(&pin, &outside).unwrap();
+        symlink(&outside, &pin).unwrap();
+        assert!(migration_pins(&config, &[host]).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn migration_preserves_tunnel_pin_without_claiming_a_specific_listener() {
+        use crate::remote_desktop::rdp::pin_binding::{self, Route};
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("servers.json");
+        let host: SshRemoteHost = serde_json::from_str(
+            r#"{"id":"test","name":"Test","host":"example.test","rdp":{"enabled":true,"tunnel_via_ssh":true}}"#,
+        ).unwrap();
+        let pin = pin_path(&config, &host);
+        fs::create_dir_all(pin.parent().unwrap()).unwrap();
+        let fingerprint = "a".repeat(64);
+        fs::write(pin, &fingerprint).unwrap();
+        let legacy = pin_binding::legacy_tunnel(&host).unwrap();
+        assert_ne!(legacy, pin_binding::endpoint(&host, Route::Ssh("127.0.0.1:3389".parse().unwrap())).unwrap());
+        assert_eq!(migration_pins(&config, &[host]).unwrap(), [(legacy, fingerprint)].into());
     }
 }

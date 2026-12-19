@@ -170,19 +170,19 @@ fn observer(
             // On Linux a credential-enabled socket can acquire an address on
             // its first send. Join after the child has checked both ends are
             // anonymous, but before the parent sends the profile attestation.
-            Ok(bytes) if awaiting_join && bytes == [JOIN] => {
+            Ok(bytes) if awaiting_join && bytes.as_slice() == [JOIN] => {
                 wire::send(&socket, &tagged(HELLO, seal))?;
                 awaiting_join = false;
             }
             Ok(bytes)
                 if !awaiting_join
                     && !state.ready.load(Ordering::Acquire)
-                    && bytes == tagged(READY, seal) =>
+                    && bytes.as_slice() == tagged(READY, seal) =>
             {
                 state.ready.store(true, Ordering::Release);
                 ctx.request_repaint();
             }
-            Ok(bytes) if state.ready.load(Ordering::Acquire) && bytes == [FOCUS] => {
+            Ok(bytes) if state.ready.load(Ordering::Acquire) && bytes.as_slice() == [FOCUS] => {
                 state.focused.store(true, Ordering::Release);
                 ctx.request_repaint();
             }
@@ -190,10 +190,10 @@ fn observer(
                 if state.ready.load(Ordering::Acquire)
                     && state.tls.load(Ordering::Acquire) == 0 =>
             {
-                if bytes == [TLS_READY] || bytes == [TLS_DENIED] {
+                if bytes.as_slice() == [TLS_READY] || bytes.as_slice() == [TLS_DENIED] {
                     state
                         .tls
-                        .store(if bytes == [TLS_READY] { 1 } else { 2 }, Ordering::Release);
+                        .store(if bytes.as_slice() == [TLS_READY] { 1 } else { 2 }, Ordering::Release);
                 } else {
                     let request = PinRequest::decode(&bytes)?;
                     let (reply, waiting) = mpsc::sync_channel(1);
@@ -330,7 +330,7 @@ pub(crate) fn child(args: &[std::ffi::OsString]) -> io::Result<()> {
     let frame =
         bootstrap::encode_protected_credential_free(&host, DesktopProtocol::Rdp, &settings)?;
     let seal: [u8; 32] = Sha256::digest(&frame).into();
-    if hello != tagged(HELLO, seal) {
+    if hello.as_slice() != tagged(HELLO, seal) {
         return Err(refused());
     }
     wire::send(&socket, &tagged(READY, seal))?;

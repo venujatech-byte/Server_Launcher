@@ -261,7 +261,7 @@ impl ColdRestorePanel {
         else {
             return;
         };
-        ui.label("Choose a private file (mode 0600) or a verified automatic copy. Backups containing saved login credentials are not supported.");
+        ui.label("Choose a private file (mode 0600) or a verified automatic copy. Saved login credentials are included when replacing settings.");
         for (label, extensions, format) in [
             (
                 "Open encrypted file",
@@ -275,7 +275,7 @@ impl ColdRestorePanel {
             ),
         ] {
             if ui.button(label).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
+                if let Some(path) = crate::file_picker::FileDialog::new()
                     .add_filter(label, extensions)
                     .pick_file()
                 {

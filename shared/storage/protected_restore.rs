@@ -3,7 +3,7 @@
 
 use super::{
     admission,
-    cold_startup::{admitted_config, ProtectedStartup, RestoreWriteFailure},
+    cold_startup::{ProtectedStartup, RestoreWriteFailure},
     restore_plan::add_new_servers,
     BackupPreview, PortableBackup,
 };
@@ -159,10 +159,20 @@ fn plan(
     let incoming = match format {
         // The independent migration archive contains the original settings,
         // not a portable backup wrapper. Require the same admission as activation.
-        RestoreFormat::MigrationArchive => admission::admit_for_runtime(data)?.config,
+        RestoreFormat::MigrationArchive => {
+            let mut settings = admission::admit_migration_source(data)?;
+            settings.credentials = PortableBackup::capture_with(settings.config.clone(), crate::remote_desktop::credentials::load_exact)?.credentials;
+            settings
+        },
         // A same-vault authenticated managed snapshot can carry a private
         // payload. Extract settings only; the destination keeps its authority.
-        RestoreFormat::Portable if source.is_managed_snapshot() => admitted_config(data)?,
+        RestoreFormat::Portable if source.is_managed_snapshot() => {
+            let mut settings = super::active_payload::decode(data)?.settings;
+            if settings.credentials.values().all(|s| s.ssh.is_empty() && s.rdp.is_empty() && s.vnc.is_empty()) && settings.config.ssh_hosts.iter().any(|h| crate::remote_desktop::credentials::references(h).next().is_some()) {
+                settings.credentials = PortableBackup::capture_with(settings.config.clone(), crate::remote_desktop::credentials::load_exact)?.credentials;
+            }
+            settings
+        },
         RestoreFormat::Portable => {
             // Manual exports use ordinary serde order. Normalize object order
             // after rejecting duplicates and data the typed decoder would lose.
@@ -173,32 +183,28 @@ fn plan(
             if !admission::preserves_source(&raw, &typed) {
                 return Err(admission::LOSSY.into());
             }
-            admitted_config(&admission::encode(&backup)?)?
+            backup
         }
     };
     // Match the first-protection boundary. An unfamiliar version cannot
     // safely be treated as ordinary extension data during a restore.
-    if incoming.declares_unknown_format() {
+    if incoming.config.declares_unknown_format() {
         return Err("This version cannot restore the selected settings format.".into());
     }
-    let counts = BackupPreview::new(&incoming, true);
-    let candidate = match operation {
-        RestoreOperation::Replace => incoming,
+    let counts = BackupPreview::new(&incoming.config, true);
+    let (candidate, bytes) = match operation {
+        RestoreOperation::Replace => destination.encode_restored_settings(incoming)?,
         RestoreOperation::MergeServers => {
             let mut current = current.clone();
-            add_new_servers(&mut current, incoming)?;
-            current
+            add_new_servers(&mut current, incoming.config)?;
+            destination.encode_candidate(&current).map_err(|_| "The reviewed settings are invalid.")?
         }
     };
     let preview = RestorePreview {
-        operation,
-        format,
+        operation, format,
         current: BackupPreview::new(current, true),
         incoming: counts,
         result: BackupPreview::new(&candidate, true),
     };
-    let (candidate, bytes) = destination
-        .encode_candidate(&candidate)
-        .map_err(|_| "The reviewed settings are invalid.")?;
     Ok((preview, candidate, bytes))
 }

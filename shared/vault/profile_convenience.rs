@@ -66,7 +66,7 @@ fn begin_pin_attempt(directory: &File, reference: &str) -> Result<File> {
     Ok(file)
 }
 
-fn authenticate_convenience(
+pub(super) fn authenticate_convenience(
     envelope: &Envelope,
     pin: Option<&str>,
     directory: &File,
@@ -151,11 +151,29 @@ impl ProtectedProfileSession {
         mode: ConvenienceMode,
         pin: Option<&str>,
     ) -> KeyChangeOutcome<Self> {
+        self.update_convenience(home, Factor::Password(current), mode, pin)
+    }
+
+    // PIN authorization may only turn off startup sign-in, retaining the viewing PIN.
+    pub fn disable_sign_in_with_pin(self, home: &Path, pin: &str) -> KeyChangeOutcome<Self> {
+        let Ok(directory) = self.vault_directory() else {
+            return KeyChangeOutcome::ReopenRequired;
+        };
+        self.update_convenience(home, Factor::ViewingPin(pin, &directory), ConvenienceMode::Automatic, None)
+    }
+
+    fn update_convenience(
+        self,
+        home: &Path,
+        authorization: Factor<'_>,
+        mode: ConvenienceMode,
+        pin: Option<&str>,
+    ) -> KeyChangeOutcome<Self> {
         use KeyChangeOutcome::{Changed, Rejected};
         let old: Vec<_> = self.header.convenience.iter().chain(self.header.reveal_pin.iter()).map(|slot| slot.reference.clone()).collect();
         let mut created = Vec::new();
-        let result = self.edit_factor(home, Factor::Password(current), |session, disk| {
-            Factor::Password(current).open(disk)?;
+        let result = self.edit_factor(home, authorization, |session, disk| {
+            authorization.open(disk)?;
             let mut header = disk.header.clone();
             let mut create_slot = |mode, pin| -> Result<ConvenienceSlot> {
                 let secret: Key = Zeroizing::new(random()?);

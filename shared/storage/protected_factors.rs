@@ -45,6 +45,10 @@ impl ProtectedStartup {
             .verify_pin(pin)
     }
 
+    pub(crate) fn disable_sign_in_with_pin(&mut self, home: &Path, pin: &str) -> Result<(), KeyChangeError> {
+        self.edit_key(|session| session.disable_sign_in_with_pin(home, pin))
+    }
+
     pub(crate) fn set_convenience(
         &mut self,
         home: &Path,

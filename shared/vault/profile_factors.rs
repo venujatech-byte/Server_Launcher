@@ -17,12 +17,16 @@ mod convenience;
 enum Factor<'a> {
     Password(&'a str),
     Recovery(&'a str),
+    ViewingPin(&'a str, &'a std::fs::File),
 }
 
 impl Factor<'_> {
     fn open(self, envelope: &Envelope) -> Result<(Key, Zeroizing<Vec<u8>>)> {
         let header = &envelope.header;
         let key = match self {
+            Self::ViewingPin(pin, directory) => {
+                return convenience::authenticate_convenience(envelope, Some(pin), directory, true);
+            }
             Self::Password(text) => {
                 unwrap_slot(&header.primary, &derive(&header.key_mode, text)?, PASSWORD)?
             }

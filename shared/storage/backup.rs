@@ -168,6 +168,17 @@ fn write_verified_backup(path: &Path, password: &str, data: &[u8]) -> Result<(),
     Ok(())
 }
 
+pub(super) fn valid_backup_passphrase(password: &str) -> bool {
+    password.chars().count() >= 8 && !password.trim().is_empty()
+}
+
+#[test]
+fn backup_passphrase_minimum_counts_characters() {
+    assert!(!valid_backup_passphrase("123456é"));
+    assert!(valid_backup_passphrase("1234567é"));
+    assert!(!valid_backup_passphrase("        "));
+}
+
 impl LauncherApp {
     pub fn export_encrypted_backup(&self, path: &Path, password: &str) -> Result<(), String> {
         if self.config_load_error.is_some() {
@@ -176,7 +187,7 @@ impl LauncherApp {
         if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("slbackup")) {
             return Err("Use a new .slbackup file.".into());
         }
-        if password.trim().is_empty() { return Err("Enter a backup passphrase.".into()); }
+        if !valid_backup_passphrase(password) { return Err("Use at least 8 characters for the backup passphrase.".into()); }
         #[cfg(target_os = "linux")]
         if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
             return protected.export_saved_backup(path, password);

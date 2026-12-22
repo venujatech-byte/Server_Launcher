@@ -98,7 +98,7 @@ impl State {
 
 #[cfg(not(test))]
 fn create() -> Result<TrayIcon, Box<dyn std::error::Error>> {
-    let image = crate::load_app_icon().ok_or("Missing launcher icon")?;
+    let image = crate::icons::tray_icon().ok_or("Missing launcher icon")?;
     let icon = Icon::from_rgba(image.rgba, image.width, image.height)?;
     let show = MenuItem::with_id("launcher-show", "Show Server Launcher", true, None);
     let exit = MenuItem::with_id("launcher-exit", "Exit Server Launcher", true, None);

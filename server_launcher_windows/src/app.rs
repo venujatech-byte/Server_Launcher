@@ -478,10 +478,6 @@ pub struct LauncherApp {
     // Only cards explicitly expanded by the user are kept open.
     expanded_server_cards: BTreeSet<String>,
 
-    // App header icon texture
-    #[allow(dead_code)]
-    icon_texture: Option<egui::TextureHandle>,
-
     // External listeners resource monitoring toggle (CPU & RAM)
     show_other_process_metrics: bool,
     other_metrics: HashMap<u32, (f32, f32)>,

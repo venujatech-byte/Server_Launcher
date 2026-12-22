@@ -31,7 +31,7 @@ impl LauncherApp {
                     };
 
                     // Left: App Icon + Server Launcher / Host title & status line
-                    render_app_logo(ui, 30.0, header_fill);
+                    render_app_logo(ui, 30.0);
                     ui.add_space(8.0);
 
                     if let Some(ref host) = remote_host_opt {

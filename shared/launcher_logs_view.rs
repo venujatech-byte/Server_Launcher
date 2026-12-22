@@ -94,7 +94,7 @@ impl LogsWindow {
         let state = self.state.clone();
         ctx.show_viewport_deferred(
             viewport_id(),
-            egui::ViewportBuilder::default()
+            crate::icons::viewport()
                 .with_title(title)
                 .with_inner_size([1040.0, 720.0])
                 .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])

@@ -409,10 +409,6 @@ pub struct LauncherApp {
     // Only cards explicitly expanded by the user are kept open.
     pub expanded_server_cards: BTreeSet<String>,
 
-    // App header icon texture
-    #[allow(dead_code)]
-    icon_texture: Option<egui::TextureHandle>,
-
     // External listeners resource monitoring toggle (CPU & RAM)
     show_other_process_metrics: bool,
     other_metrics: HashMap<u32, (f32, f32)>,
@@ -806,6 +802,8 @@ pub(crate) fn render_titlebar(ctx: &Context, title: &str, p: &crate::theme::Them
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        render_app_logo(ui, 18.0);
+                        ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(title).size(11.5).color(p.text_muted)).truncate())
                             .hover_tip(title);
                     });

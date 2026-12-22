@@ -2,40 +2,23 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ICON_SRC="$SCRIPT_DIR/assets/icon.png"
-ICON_96_SRC="$SCRIPT_DIR/assets/icon_96.png"
-
-# Target directories
-ICON_DIR_512="$HOME/.local/share/icons/hicolor/512x512/apps"
-ICON_DIR_256="$HOME/.local/share/icons/hicolor/256x256/apps"
-ICON_DIR_128="$HOME/.local/share/icons/hicolor/128x128/apps"
-ICON_DIR_96="$HOME/.local/share/icons/hicolor/96x96/apps"
-ICON_DIR_64="$HOME/.local/share/icons/hicolor/64x64/apps"
-ICON_DIR_48="$HOME/.local/share/icons/hicolor/48x48/apps"
-ICON_DIR_32="$HOME/.local/share/icons/hicolor/32x32/apps"
+HICOLOR="$SCRIPT_DIR/assets/server-launcher-icons/linux/hicolor"
 ICON_DIR_BASE="$HOME/.local/share/icons"
 PIXMAPS_DIR="$HOME/.local/share/pixmaps"
 APPS_DIR="$HOME/.local/share/applications"
 DESKTOP_DIR="$HOME/Desktop"
 LOCAL_BIN_DIR="$HOME/.local/bin"
 
-mkdir -p "$ICON_DIR_512" "$ICON_DIR_256" "$ICON_DIR_128" "$ICON_DIR_96" "$ICON_DIR_64" "$ICON_DIR_48" "$ICON_DIR_32" "$ICON_DIR_BASE" "$PIXMAPS_DIR" "$APPS_DIR" "$LOCAL_BIN_DIR"
-
-if [ -f "$ICON_SRC" ]; then
-    cp "$ICON_SRC" "$ICON_DIR_512/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_256/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_128/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_64/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_48/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_32/server_launcher.png"
-    cp "$ICON_SRC" "$ICON_DIR_BASE/server_launcher.png"
-    cp "$ICON_SRC" "$PIXMAPS_DIR/server_launcher.png"
-    echo "✓ Installed application icons to XDG hicolor, base icons, and pixmaps directories"
-fi
-
-if [ -f "$ICON_96_SRC" ]; then
-    cp "$ICON_96_SRC" "$ICON_DIR_96/server_launcher.png"
-fi
+mkdir -p "$ICON_DIR_BASE" "$PIXMAPS_DIR" "$APPS_DIR" "$LOCAL_BIN_DIR"
+for size in 16 22 24 32 48 64 96 128 256 512; do
+    folder="${size}x${size}/apps"
+    mkdir -p "$ICON_DIR_BASE/hicolor/$folder"
+    cp "$HICOLOR/$folder/server-launcher.png" "$ICON_DIR_BASE/hicolor/$folder/server_launcher.png"
+done
+PRIMARY_ICON="$ICON_DIR_BASE/hicolor/512x512/apps/server_launcher.png"
+cp "$PRIMARY_ICON" "$ICON_DIR_BASE/server_launcher.png"
+cp "$PRIMARY_ICON" "$PIXMAPS_DIR/server_launcher.png"
+echo "✓ Installed application icons to XDG hicolor, base icons, and pixmaps directories"
 
 # Detect active binary or copy to ~/.local/bin/server_launcher
 BIN_PATH=""
@@ -52,8 +35,6 @@ elif [ -f "$SCRIPT_DIR/server_launcher_rust/target/debug/server_launcher" ]; the
 else
     BIN_PATH="$LOCAL_BIN_DIR/server_launcher"
 fi
-
-PRIMARY_ICON="$ICON_DIR_512/server_launcher.png"
 
 DESKTOP_ENTRY="[Desktop Entry]
 Version=1.0

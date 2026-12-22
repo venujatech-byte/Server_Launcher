@@ -49,7 +49,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .shell { height: 100vh; height: 100dvh; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); overflow: hidden; }
 .sidebar { background: var(--side); border: none; padding: 12px 9px 9px; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--surface2) transparent; }
 .brand { display: flex; gap: 10px; align-items: center; padding: 2px 8px 14px; color: inherit; text-decoration: none; }
-.brand-mark { width: 36px; height: 36px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); font-size: 19px; }
+.brand-mark { width: 36px; height: 36px; }
 .brand b { display: block; font-size: 14.5px; font-weight: 750; letter-spacing: .1px; }
 .brand small { display: block; color: var(--dim); font: 700 9.5px var(--font-mono); letter-spacing: 1px; margin-top: 3px; }
 .device-label, .eyebrow { font: 700 11px var(--font-mono); color: var(--dim); letter-spacing: 0.8px; text-transform: uppercase; }

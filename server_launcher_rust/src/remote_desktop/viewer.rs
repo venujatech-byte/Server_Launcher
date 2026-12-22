@@ -7,7 +7,7 @@ struct NativeViewer {
 }
 
 fn native_viewport(title: &str, palette: &crate::theme::ThemePalette) -> (egui::ViewportBuilder, NativeViewer) {
-    let viewport = egui::ViewportBuilder::default().with_title(title).with_decorations(false);
+    let viewport = crate::icons::viewport().with_title(title).with_decorations(false);
     let native = NativeViewer {
         window_title: title.to_owned(),
         titlebar_palette: palette.clone(),

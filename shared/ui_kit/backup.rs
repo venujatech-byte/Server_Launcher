@@ -130,12 +130,12 @@ impl LauncherApp {
                 if prompt.export {
                     let confirm = prompt.confirmation.show(ui, "confirm_backup_passphrase", "Confirm the passphrase");
                     entered |= confirm.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.label("Use at least 12 characters. You will need this passphrase to open the backup.");
+                    ui.label("Use at least 8 characters. You will need this passphrase to open the backup.");
                 } else {
                     ui.label("Leave the passphrase blank for a legacy JSON file.");
                 }
                 let ready = !prompt.retry.waiting(ui, Instant::now()) && (!prompt.export ||
-                    (prompt.password.secret().chars().count() >= 12 &&
+                    (storage_backup::valid_backup_passphrase(prompt.password.secret()) &&
                     prompt.password.secret() == prompt.confirmation.secret()));
                 let mut submit = false;
                 let mut cancel = false;

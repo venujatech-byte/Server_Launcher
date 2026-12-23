@@ -5,7 +5,7 @@ struct NativeViewer {
 }
 
 fn native_viewport(title: &str, _: &crate::theme::ThemePalette) -> (egui::ViewportBuilder, NativeViewer) {
-    let viewport = egui::ViewportBuilder::default().with_title(title);
+    let viewport = crate::icons::viewport().with_title(title);
     (viewport, NativeViewer { screenshot_clipboard: None })
 }
 

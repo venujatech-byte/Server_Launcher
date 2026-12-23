@@ -26,6 +26,9 @@ fn descriptor_factors_keep_ciphertext_validate_recovery_and_require_fresh_sign_i
     let exact_archive = fs::read(&archive).unwrap();
     let original = Vault::open(&path).unwrap();
     let session = opened(&f, PASSWORD);
+    let Rejected(session) = session.disable_sign_in_with_pin(home, "0123") else {
+        panic!("A profile without a PIN must still require its master password")
+    };
     assert!(!session.has_recovery_key());
     let cancel = session.propose_recovery_key(home).unwrap();
     drop(cancel.hide());

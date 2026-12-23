@@ -40,6 +40,7 @@ pub(super) enum Form {
     Password(SecretField, NewPassword),
     Reveal(RecoveryProposal),
     Confirm(RecoveryConfirmation, SecretField, SecretField),
+    Disable { has_pin: bool, use_pin: bool, current: SecretField },
     Startup {
         mode: ConvenienceMode,
         current: SecretField,
@@ -73,10 +74,62 @@ fn mode_label(mode: ConvenienceMode) -> &'static str {
 }
 
 impl Form {
-    fn show(&mut self, ui: &mut Ui) -> Action {
+    fn dialog(&mut self, ctx: &Context, p: &crate::theme::ThemePalette) -> Action {
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 56.0).clamp(200.0, 400.0);
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(p.bg_app)).show(ctx, |_| {});
+        egui::Window::new("Vault verification")
+            .id(egui::Id::new("vault-factor-dialog"))
+            .title_bar(false).resizable(false).movable(false).fade_in(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .default_size(egui::vec2(width, 0.0)).min_width(width).max_width(width)
+            .frame(egui::Frame::none().fill(p.bg_card).rounding(16.0).inner_margin(18.0))
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.set_max_height((screen.height() - 64.0).max(100.0));
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 9.0);
+                egui::ScrollArea::vertical()
+                    .show(ui, |ui| self.show(ui, p)).inner
+            }).and_then(|window| window.inner).unwrap_or(Action::Wait)
+    }
+
+    fn show(&mut self, ui: &mut Ui, p: &crate::theme::ThemePalette) -> Action {
+        let (icon, heading) = match self {
+            Self::Disable { .. } => (crate::lucide::SHIELD, "Turn off startup sign-in?"),
+            Self::Startup { .. } => (crate::lucide::SHIELD, "Startup sign-in"),
+            Self::Password(..) => (crate::lucide::LOCK, "Change vault password"),
+            Self::Reveal(_) => (crate::lucide::KEY, "Save your recovery key"),
+            Self::Confirm(..) => (crate::lucide::KEY, "Confirm recovery key"),
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(icon).size(16.0).color(p.accent));
+            ui.label(egui::RichText::new(heading).strong().size(16.0).color(p.text_primary));
+        });
+        let help = |ui: &mut Ui, text: &str| {
+            ui.label(egui::RichText::new(text).size(12.0).color(p.text_secondary));
+        };
         let (title, ready) = match self {
+            Self::Disable { has_pin, use_pin, current } => {
+                help(ui, "Anyone using this unlocked Linux account will be able to open your encrypted settings. Your vault remains encrypted.");
+                if *has_pin {
+                    ui.horizontal(|ui| {
+                        let previous = *use_pin;
+                        ui.selectable_value(use_pin, true, "4-digit PIN");
+                        ui.selectable_value(use_pin, false, "Master password");
+                        if previous != *use_pin { current.clear(); }
+                    });
+                }
+                let valid = if *use_pin {
+                    current.show_pin(ui, "verify_pin", "Enter your current PIN");
+                    current.valid_pin()
+                } else {
+                    current.show(ui, "verify_password", "Current master password");
+                    !current.secret().is_empty()
+                };
+                ("Turn off sign-in", valid)
+            }
             Self::Password(current, new) => {
-                ui.heading("Change vault password");
+                help(ui, "Enter your current password and choose a new one for this vault.");
                 current.show(ui, "current", "Current password");
                 new.show(ui);
                 (
@@ -91,8 +144,7 @@ impl Form {
                 pin,
                 repeat,
             } => {
-                ui.heading("Startup sign-in");
-                ui.label("Choose how to open your encrypted settings on this device. Your master password is still needed to change credentials or startup sign-in.");
+                help(ui, "Choose how to open this vault on this device.");
                 ui.horizontal_wrapped(|ui| {
                     for option in [
                         ConvenienceMode::Password,
@@ -120,7 +172,11 @@ impl Form {
                         ui.label("Anyone who can access this unlocked Linux account may open your encrypted settings without your master password.");
                     }
                 }
-                ui.label("Password viewing PIN (optional for startup with master password or automatic sign-in).");
+                help(ui, if *mode == ConvenienceMode::Pin {
+                    "Set a PIN for startup and viewing saved passwords."
+                } else {
+                    "Leave both PIN fields blank to keep your current password viewing settings."
+                });
                 pin.show_pin(ui, "startup_pin", "New four-digit PIN");
                 repeat.show_pin(ui, "startup_pin_repeat", "Repeat PIN");
                 current.show(ui, "current", "Current master password");
@@ -135,16 +191,17 @@ impl Form {
                 let Some(key) = proposal.visible_key() else {
                     return Action::Cancel;
                 };
-                ui.heading("Save your recovery key");
-                ui.label("Write down all 43 characters in order, without spaces. Anyone with the key can reset your password. Changing windows cancels this setup.");
+                help(ui, "Write down all 43 characters in order, without spaces. The key appears only once. Switching windows cancels setup.");
                 // Never give a full key to egui text, selection, accessibility or clipboard.
                 let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 72.0),
+                    egui::vec2(ui.available_width(), 86.0),
                     egui::Sense::hover(),
                 );
+                ui.painter().rect_filled(rect, 10.0, p.bg_input);
+                let start = egui::pos2(rect.center().x - 96.0, rect.top() + 8.0);
                 for (at, ch) in key.chars().enumerate() {
                     let pos =
-                        rect.min + egui::vec2((at % 15) as f32 * 13.0, (at / 15) as f32 * 24.0);
+                        start + egui::vec2((at % 15) as f32 * 13.0, (at / 15) as f32 * 24.0);
                     ui.painter().text(
                         pos,
                         egui::Align2::LEFT_TOP,
@@ -153,15 +210,15 @@ impl Form {
                         ui.visuals().strong_text_color(),
                     );
                 }
-                ui.label("This is shown once. Nothing changes until you re-enter it with your current password within five minutes.");
+                ui.colored_label(p.warning, "Anyone with this key can reset your password.");
+                help(ui, "Re-enter the key and your current password within five minutes to activate it.");
                 ("I saved the key", true)
             }
             Self::Confirm(pending, key, current) => {
                 if pending.expired() {
                     return Action::Cancel;
                 }
-                ui.heading("Confirm recovery key");
-                ui.label("The new key will replace any previous recovery key for this vault.");
+                help(ui, "This key will replace any previous recovery key for this vault.");
                 key.show(ui, "reentered", "All 43 characters of the new key");
                 current.show(ui, "current", "Current password");
                 (
@@ -173,25 +230,27 @@ impl Form {
         if !matches!(self, Self::Password(..)) {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        ui.label("Older backups still require their original credentials.");
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Cancel").clicked() {
+        if matches!(self, Self::Password(..) | Self::Confirm(..)) {
+            help(ui, "Older backups still require their original credentials.");
+        }
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0),
+            egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let submit = egui::Button::new(egui::RichText::new(title).color(p.accent_text))
+                .fill(p.accent).rounding(9.0).min_size(egui::vec2(0.0, 30.0));
+            if ui.add_enabled(ready, submit).clicked() {
+                if matches!(self, Self::Reveal(_)) { Action::Hide } else { Action::Save }
+            } else if crate::remote_desktop::ui_kit::secondary_button(ui, "Cancel", p).clicked() {
                 Action::Cancel
-            } else if ui.add_enabled(ready, egui::Button::new(title)).clicked() {
-                if matches!(self, Self::Reveal(_)) {
-                    Action::Hide
-                } else {
-                    Action::Save
-                }
             } else {
                 Action::Wait
             }
-        })
-        .inner
+        }).inner
     }
 
     fn commit(self, profile: &mut ProtectedStartup, home: &Path) -> Result<(), KeyChangeError> {
         match self {
+            Self::Disable { use_pin: true, current, .. } => profile.disable_sign_in_with_pin(home, current.secret()),
+            Self::Disable { use_pin: false, current, .. } => profile.set_convenience(home, current.secret(), ConvenienceMode::Automatic, None),
             Self::Password(current, new) => profile.change_password(
                 home,
                 current.secret(),
@@ -261,11 +320,12 @@ impl LauncherApp {
             return;
         }
         let form = self.idle_profile(ui.ctx()).and_then(|(home, profile)| {
-            if toggle || startup {
+            if toggle && !require_sign_in {
+                let has_pin = profile.has_pin();
+                Ok(Form::Disable { has_pin, use_pin: has_pin, current: Default::default() })
+            } else if toggle || startup {
                 Ok(Form::Startup {
-                    mode: if toggle {
-                        if require_sign_in { ConvenienceMode::Password } else { ConvenienceMode::Automatic }
-                    } else { mode },
+                    mode: if toggle { ConvenienceMode::Password } else { mode },
                     current: Default::default(),
                     pin: Default::default(),
                     repeat: Default::default(),
@@ -333,19 +393,7 @@ impl LauncherApp {
                 let action = if cancel {
                     Action::Cancel
                 } else {
-                    egui::CentralPanel::default()
-                        .show(ctx, |ui| {
-                            egui::ScrollArea::vertical()
-                                .show(ui, |ui| {
-                                    ui.vertical_centered(|ui| {
-                                        ui.set_max_width(ui.available_width().min(420.0));
-                                        form.show(ui)
-                                    })
-                                    .inner
-                                })
-                                .inner
-                        })
-                        .inner
+                    form.dialog(ctx, &self.palette())
                 };
                 match action {
                     Action::Wait => {
@@ -407,5 +455,28 @@ impl LauncherApp {
         };
         ctx.request_repaint();
         true
+    }
+}
+
+#[test]
+fn factor_dialogs_fit_short_screens_and_shrink_to_content() {
+    let ctx = Context::default();
+    let palette = crate::theme::ThemeMode::Dark.palette();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 480.0));
+    for mut form in [
+        Form::Startup { mode: ConvenienceMode::Pin, current: Default::default(), pin: Default::default(), repeat: Default::default() },
+        Form::Password(Default::default(), Default::default()),
+        Form::Disable { has_pin: true, use_pin: true, current: Default::default() },
+    ] {
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                let _ = form.dialog(ctx, &palette);
+            });
+        }
+        let rect = ctx.memory(|m| m.area_rect(egui::Id::new("vault-factor-dialog"))).unwrap();
+        assert!(screen.contains_rect(rect));
+        if matches!(form, Form::Disable { .. }) {
+            assert!(rect.height() < 300.0);
+        }
     }
 }

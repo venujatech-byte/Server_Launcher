@@ -281,7 +281,7 @@ pub(crate) fn run(
     let scratch = tempfile::tempdir().map_err(window_error)?;
     let options = eframe::NativeOptions {
         event_loop_builder: crate::launcher_event_loop_builder(),
-        viewport: egui::ViewportBuilder::default()
+        viewport: crate::icons::viewport()
             .with_inner_size([530.0, 365.0])
             .with_min_inner_size([340.0, 260.0]),
         persist_window: false,

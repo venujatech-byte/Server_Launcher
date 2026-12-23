@@ -80,7 +80,7 @@ pub(crate) fn desktop(
     let scratch = tempfile::tempdir().map_err(error)?;
     let options = eframe::NativeOptions {
         event_loop_builder: crate::launcher_event_loop_builder(),
-        viewport: egui::ViewportBuilder::default()
+        viewport: crate::icons::viewport()
             .with_inner_size([460.0, 360.0])
             .with_min_inner_size([360.0, 280.0]),
         persist_window: false,
@@ -278,7 +278,7 @@ impl LockWindow {
         }
         let palette = crate::theme::ThemeMode::Dark.palette();
         ui.horizontal(|ui| {
-            super::render_app_logo(ui, 40.0, palette.bg_app);
+            super::render_app_logo(ui, 40.0);
             ui.vertical(|ui| {
                 ui.heading("Server Launcher");
                 ui.label(egui::RichText::new("Password protection").color(palette.text_muted));

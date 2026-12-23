@@ -1,5 +1,5 @@
 impl LauncherApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
+    pub(crate) fn new(_cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
         settings.start_logging();
         let StartupSettings {
             path: config_path,
@@ -13,28 +13,6 @@ impl LauncherApp {
 
         let scanner = SystemPortScanner::new();
         scanner.trigger_scan();
-
-        let icon_texture = {
-            let png_bytes = include_bytes!("../../assets/icon_96.png");
-            if let Ok(img) = image::load_from_memory(png_bytes) {
-                let rgba = img.to_rgba8();
-                let (w, h) = (rgba.width() as usize, rgba.height() as usize);
-                let color_image =
-                    egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
-                Some(cc.egui_ctx.load_texture(
-                    "app_header_icon",
-                    color_image,
-                    egui::TextureOptions {
-                        magnification: egui::TextureFilter::Linear,
-                        minification: egui::TextureFilter::Linear,
-                        wrap_mode: egui::TextureWrapMode::ClampToEdge,
-                        mipmap_mode: Some(egui::TextureFilter::Linear),
-                    },
-                ))
-            } else {
-                None
-            }
-        };
 
         let selected_machine = "local".to_string();
         let mut ssh_hosts = config_file.ssh_hosts;
@@ -106,7 +84,6 @@ impl LauncherApp {
             autocomplete_selected: 0,
             expanded_listeners: BTreeSet::new(),
             expanded_server_cards: BTreeSet::new(),
-            icon_texture,
             show_other_process_metrics: false,
             other_metrics: HashMap::new(),
             last_other_poll: Instant::now(),

@@ -48,20 +48,8 @@ pub mod wifi;
 use app::{LauncherApp, StartupSettings};
 use eframe::egui;
 
-pub fn load_app_icon() -> Option<egui::IconData> {
-    let png_bytes = include_bytes!("../assets/icon.png");
-    if let Ok(img) = image::load_from_memory(png_bytes) {
-        let rgba = img.to_rgba8();
-        let (width, height) = (rgba.width(), rgba.height());
-        Some(egui::IconData {
-            rgba: rgba.into_raw(),
-            width,
-            height,
-        })
-    } else {
-        None
-    }
-}
+#[path = "../../shared/app/icons.rs"]
+mod icons;
 
 #[cfg(target_os = "linux")]
 pub fn ensure_linux_desktop_integration() {
@@ -70,36 +58,7 @@ pub fn ensure_linux_desktop_integration() {
         Err(_) => return,
     };
 
-    let icon_512_bytes = include_bytes!("../assets/icon.png");
-    let icon_96_bytes = include_bytes!("../assets/icon_96.png");
-
-    // 1. Install icons into all standard XDG icon theme and pixmap locations.
-    // This ensures GNOME, KDE, XFCE, Cinnamon, and custom themes (such as MacTahoe)
-    // find the icon regardless of lookup method or icon size requested.
-    let icon_sizes = ["512x512", "256x256", "128x128", "64x64", "48x48", "32x32"];
-    for size in icon_sizes {
-        let size_dir = home.join(format!(".local/share/icons/hicolor/{}/apps", size));
-        if std::fs::create_dir_all(&size_dir).is_ok() {
-            let _ = std::fs::write(size_dir.join("server_launcher.png"), icon_512_bytes);
-        }
-    }
-
-    // 96x96
-    let dir_96 = home.join(".local/share/icons/hicolor/96x96/apps");
-    if std::fs::create_dir_all(&dir_96).is_ok() {
-        let _ = std::fs::write(dir_96.join("server_launcher.png"), icon_96_bytes);
-    }
-
-    // Fallbacks: direct ~/.local/share/icons/ and ~/.local/share/pixmaps/
-    let base_icon_dir = home.join(".local/share/icons");
-    if std::fs::create_dir_all(&base_icon_dir).is_ok() {
-        let _ = std::fs::write(base_icon_dir.join("server_launcher.png"), icon_512_bytes);
-    }
-
-    let pixmaps_dir = home.join(".local/share/pixmaps");
-    if std::fs::create_dir_all(&pixmaps_dir).is_ok() {
-        let _ = std::fs::write(pixmaps_dir.join("server_launcher.png"), icon_512_bytes);
-    }
+    icons::install_linux_icons(&home);
 
     // Primary absolute icon path for guaranteed loading across all desktop environments
     let primary_icon_path =
@@ -275,17 +234,13 @@ fn main() -> eframe::Result<()> {
     #[cfg(target_os = "linux")]
     ensure_linux_desktop_integration();
 
-    let mut viewport = egui::ViewportBuilder::default()
+    let viewport = icons::viewport()
         .with_app_id("server_launcher")
         .with_title("Server Launcher")
         .with_inner_size([1200.0, 780.0])
         .with_min_inner_size([800.0, 500.0])
         .with_transparent(false)
         .with_decorations(true);
-
-    if let Some(icon) = load_app_icon() {
-        viewport = viewport.with_icon(icon);
-    }
 
     let native_options = eframe::NativeOptions {
         viewport,
@@ -355,7 +310,7 @@ mod tests {
 
     #[test]
     fn test_load_app_icon() {
-        let icon = load_app_icon();
+        let icon = icons::window_icon();
         assert!(icon.is_some(), "Icon failed to load from memory!");
         let icon = icon.unwrap();
         println!(

@@ -25,6 +25,37 @@ pub(super) fn setup_ssh_host(
     host
 }
 
+/// A confirmed loopback route needs no package, desktop or service inventory.
+pub(crate) fn has_local_listener(host: &crate::config::SshRemoteHost, port: u16, timeout: Duration) -> bool {
+    let command = format!("ss -H -ltn 'sport = :{port}'");
+    ssh(&setup_ssh_host(host), &command, None, timeout).is_ok_and(|output| {
+        output.status.success() && local_listener(&output.stdout, port)
+    })
+}
+
+fn local_listener(output: &[u8], port: u16) -> bool {
+    let Ok(text) = std::str::from_utf8(output) else { return false };
+    let port = port.to_string();
+    text.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() == Some("LISTEN") && fields.nth(2)
+            .and_then(|field| field.rsplit_once(':'))
+            .is_some_and(|(address, bound)| {
+                bound == port && matches!(address, "127.0.0.1" | "0.0.0.0" | "*" | "[::]")
+            })
+    })
+}
+
+#[test]
+fn fast_viewer_route_requires_the_configured_local_listener() {
+    assert!(local_listener(b"LISTEN 0 32 127.0.0.1:5901 0.0.0.0:*", 5901));
+    assert!(local_listener(b"LISTEN 0 32 0.0.0.0:3389 0.0.0.0:*", 3389));
+    assert!(!local_listener(b"LISTEN 0 32 192.0.2.1:3389 0.0.0.0:*", 3389));
+    assert!(!local_listener(b"LISTEN 0 32 127.0.0.1:5902 0.0.0.0:*", 5901));
+    assert!(local_listener(b"LISTEN 0 32 *:3389 *:*", 3389));
+    assert!(!local_listener(b"ss unavailable", 5901));
+}
+
 pub(crate) fn scan(
     host: &crate::config::SshRemoteHost,
     timeout: Duration,

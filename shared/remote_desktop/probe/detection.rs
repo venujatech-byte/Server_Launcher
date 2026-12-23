@@ -271,7 +271,12 @@ pub(crate) fn tunnel_target_for_session(
 ) -> std::net::IpAddr {
     use std::net::{IpAddr, Ipv4Addr};
 
-    super::setup::detect::scan(host, Duration::from_secs(5))
+    let started = Instant::now();
+    let budget = Duration::from_secs(5);
+    if super::setup::detect::has_local_listener(host, port, budget) {
+        return IpAddr::V4(Ipv4Addr::LOCALHOST);
+    }
+    super::setup::detect::scan(host, budget.saturating_sub(started.elapsed()))
         .ok()
         .and_then(|report| tunnel_target(&report.service(protocol).listeners, port))
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))

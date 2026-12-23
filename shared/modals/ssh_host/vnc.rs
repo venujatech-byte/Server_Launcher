@@ -14,7 +14,7 @@ fn render_ssh_host_vnc_tab(
     let timeout = std::time::Duration::from_secs(u64::from(
         timeout_seconds.clamp(5, 120),
     ));
-    let open_desktop = legacy && state.server_detection.show(
+    let open_desktop = state.server_detection.show(
         ui,
         &detection_host,
         protocol,
@@ -108,9 +108,7 @@ fn render_ssh_host_vnc_tab(
 
     kit::strip_card(ui, palette, |ui| {
         ui.horizontal(|ui| {
-            if legacy {
             state.server_detection.show_strip(ui, &detection_host, protocol, timeout, palette);
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 crate::remote_desktop::editor::vnc_enable_switch(ui, &mut state.vnc, &state.host, desktop_defaults, palette);

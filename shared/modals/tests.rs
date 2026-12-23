@@ -3,6 +3,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn protected_desktop_tabs_display_service_scan() {
+        for render in [render_ssh_host_rdp_tab, render_ssh_host_vnc_tab] {
+            let ctx = egui::Context::default();
+            let mut state = SshHostModalState::default();
+            state.host = "example.invalid".into();
+            state.user = "fixture".into();
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render(
+                        ui, &mut state, &crate::theme::ThemeMode::Dark.palette(), 10,
+                        &Default::default(), std::path::Path::new("fixture"), false,
+                        &mut ModalAction::None,
+                    );
+                });
+            });
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Scan")
+            }));
+        }
+    }
+
+    #[test]
     fn test_apply_json_snippet_user_mcp_format() {
         let mut modal = AddEditModalState::default();
         let snippet = r#"{

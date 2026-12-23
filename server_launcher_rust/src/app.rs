@@ -801,12 +801,14 @@ pub(crate) fn render_titlebar(ctx: &Context, title: &str, p: &crate::theme::Them
                     if render_window_button(ui, WindowButtonKind::Minimize, p) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        render_app_logo(ui, 18.0);
-                        ui.add_space(6.0);
-                        ui.add(egui::Label::new(RichText::new(title).size(11.5).color(p.text_muted)).truncate())
-                            .hover_tip(title);
-                    });
+                    if !title.is_empty() {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            render_app_logo(ui, 18.0);
+                            ui.add_space(6.0);
+                            ui.add(egui::Label::new(RichText::new(title).size(11.5).color(p.text_muted)).truncate())
+                                .hover_tip(title);
+                        });
+                    }
                 });
             });
         });

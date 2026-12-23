@@ -98,7 +98,7 @@ impl eframe::App for LauncherApp {
         // ═════════════════════════════════════════════════════════════════════
         // 0. CUSTOM TITLE BAR
         // ═════════════════════════════════════════════════════════════════════
-        render_titlebar(ctx, "Server Launcher", &p);
+        render_titlebar(ctx, "", &p);
 
 
         self.show_toolbar(ctx, &p, listener_dialog_open);
